@@ -509,7 +509,7 @@ struct ParoleMenuApp: App {
         if let env = ProcessInfo.processInfo.environment["PAROLE_STORE_URL"], !env.isEmpty {
             return env
         }
-        return "https://agentparole.com/#buy"
+        return "https://parole.sh/#buy"
     }
 
     var body: some Scene {

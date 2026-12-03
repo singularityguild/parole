@@ -26,7 +26,7 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
-    // Works at domain root (`https://agentparole.com/api/checkout`) OR mounted under a subpath
+    // Works at domain root (`https://parole.sh/api/checkout`) OR mounted under a subpath
     // (`https://example.com/parole/api/checkout` or `https://parole.example.org/api/checkout`).
     if (url.pathname.endsWith("/api/checkout") && request.method === "POST") {
       return handleCreateCheckout(request, url, env);
@@ -133,7 +133,7 @@ async function handleRetrieveLicense(url: URL, env: Env): Promise<Response> {
   const email = (
     session.customer_details?.email ||
     session.customer_email ||
-    "licensed-user@agentparole.com"
+    "licensed-user@parole.sh"
   ).toLowerCase();
 
   const issuedAtUnix = typeof session.created === "number" ? session.created : Math.floor(Date.now() / 1000);
@@ -189,7 +189,7 @@ async function handleStripeWebhook(request: Request, env: Env): Promise<Response
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
-            from: env.RESEND_FROM_EMAIL || "Parole <licenses@agentparole.com>",
+            from: env.RESEND_FROM_EMAIL || "Parole <licenses@parole.sh>",
             to: [email],
             subject: "Your Parole.app Lifetime License Key (ML-DSA-87)",
             text: [
