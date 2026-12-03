@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>License Issued — Parole.app for macOS</title>
+  <style>
+    body {
+      background: #07090d; color: #e6edf7;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
+      display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 24px;
+    }
+    .box {
+      max-width: 680px; width: 100%; background: #0e121a; border: 1px solid #1e2738;
+      border-radius: 14px; padding: 34px;
+    }
+    h1 { font-size: 26px; margin-bottom: 8px; }
+    p { color: #8b98af; font-size: 14px; line-height: 1.55; margin-bottom: 18px; }
+    pre {
+      background: #07090d; border: 1px solid #1e2738; border-radius: 8px;
+      padding: 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px; word-break: break-all; white-space: pre-wrap; color: #22d3ee;
+      max-height: 180px; overflow-y: auto; margin-bottom: 16px;
+    }
+    .actions { display: flex; gap: 12px; flex-wrap: wrap; }
+    .btn {
+      padding: 10px 18px; border-radius: 8px; font-weight: 600; font-size: 14px;
+      cursor: pointer; border: none; text-decoration: none; display: inline-block;
+    }
+    .btn-primary { background: #e6edf7; color: #07090d; }
+    .btn-secondary { background: #131926; color: #e6edf7; border: 1px solid #1e2738; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>✓ Parole Pro Lifetime License Ready</h1>
+    <p id="sub">Verifying payment with Stripe and minting your offline NIST FIPS 204 ML-DSA-87 license key…</p>
+    <pre id="license-box">Loading…</pre>
+    <div class="actions">
+      <button class="btn btn-primary" onclick="copyKey()">Copy License Key</button>
+      <a class="btn btn-secondary" id="dmg-link" href="/downloads/Parole-macOS-arm64.dmg">Download Parole.app (.dmg)</a>
+    </div>
+  </div>
+  <script>
+    async function loadLicense() {
+      const params = new URLSearchParams(window.location.search);
+      const sessionId = params.get('session_id');
+      if (!sessionId) {
+        document.getElementById('license-box').innerText = 'Missing session_id parameter.';
+        return;
+      }
+      const res = await fetch(`/api/license?session_id=${encodeURIComponent(sessionId)}`);
+      const data = await res.json();
+      if (data.token) {
+        document.getElementById('sub').innerText =
+          `Licensed to ${data.claims.email} (${data.claims.license_id}) · Signed with ML-DSA-87. Open Parole.app → Pro tab → Paste & Activate.`;
+        document.getElementById('license-box').innerText = data.token;
+        if (data.download_url) {
+          document.getElementById('dmg-link').href = data.download_url;
+        }
+      } else {
+        document.getElementById('license-box').innerText = data.error || 'Unable to issue license.';
+      }
+    }
+    function copyKey() {
+      navigator.clipboard.writeText(document.getElementById('license-box').innerText);
+    }
+    loadLicense();
+  </script>
+</body>
+</html>

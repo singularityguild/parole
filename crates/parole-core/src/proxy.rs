@@ -1,0 +1,848 @@
+use crate::audit::AuditLedger;
+use crate::events::{EventVerdict, WiretapEvent};
+use crate::policy::{evaluate_l7_policy, LeaseManager, ParolePolicyConfig, PolicyVerdict};
+use crate::pqc::parole_pq_tls_provider;
+use crate::signer::{
+    inspect_and_inject_request, scrub_response, scrub_text_slice, CredentialTransform,
+};
+use crate::tls::MitmCertificateAuthority;
+use crate::touchid::{TouchIdGate, TouchIdOutcome};
+use crate::vault::{SecretRecord, VaultStore};
+use anyhow::{Context, Result};
+use bytes::Bytes;
+use chrono::Utc;
+use futures_util::stream;
+use http::{Method, Request, Response, StatusCode, Uri};
+use http_body_util::combinators::BoxBody;
+use http_body_util::{BodyExt, Full, Limited, StreamBody};
+use hyper::body::{Frame, Incoming};
+use hyper::service::service_fn;
+use hyper_rustls::HttpsConnectorBuilder;
+use hyper_util::client::legacy::{connect::HttpConnector, Client};
+use hyper_util::rt::{TokioExecutor, TokioIo};
+use parking_lot::RwLock;
+use rustls::pki_types::CertificateDer;
+use rustls::RootCertStore;
+use std::collections::BTreeMap;
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+use tokio::net::TcpListener;
+use tokio::sync::broadcast;
+use tokio_rustls::TlsAcceptor;
+use tracing::{debug, error, warn};
+
+/// Maximum buffered HTTP request body inspected in-memory (32 MiB DoS protection).
+pub const MAX_REQUEST_BODY_BYTES: usize = 32 * 1024 * 1024;
+
+type ProxyBody = BoxBody<Bytes, Infallible>;
+type UpstreamReqBody = Full<Bytes>;
+type UpstreamClient = Client<hyper_rustls::HttpsConnector<HttpConnector>, UpstreamReqBody>;
+
+fn full_body(bytes: Bytes) -> ProxyBody {
+    Full::new(bytes).boxed()
+}
+
+pub struct BrokerState {
+    pub parole_home: PathBuf,
+    pub ca: MitmCertificateAuthority,
+    pub secrets: RwLock<Vec<SecretRecord>>,
+    pub policy: RwLock<ParolePolicyConfig>,
+    pub leases: LeaseManager,
+    pub touchid: TouchIdGate,
+    pub audit: AuditLedger,
+    pub event_tx: broadcast::Sender<WiretapEvent>,
+    pub upstream_client: UpstreamClient,
+    /// Optional host -> SocketAddr overrides for local testing & `parole demo`
+    pub dns_overrides: RwLock<BTreeMap<String, SocketAddr>>,
+}
+
+impl BrokerState {
+    pub fn new(
+        parole_home: PathBuf,
+        ca: MitmCertificateAuthority,
+        secrets: Vec<SecretRecord>,
+        policy: ParolePolicyConfig,
+        touchid: TouchIdGate,
+        extra_upstream_roots: Vec<CertificateDer<'static>>,
+    ) -> Result<Self> {
+        let mut root_store = RootCertStore::empty();
+        root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        for cert in extra_upstream_roots {
+            root_store
+                .add(cert)
+                .context("failed to add custom root cert to upstream client")?;
+        }
+
+        // Use CNSA 2.0 / Post-Quantum Hybrid TLS 1.3 (`TLS13_AES_256_GCM_SHA384` + `X25519MLKEM768`)
+        let tls_cfg = rustls::ClientConfig::builder_with_provider(parole_pq_tls_provider())
+            .with_safe_default_protocol_versions()?
+            .with_root_certificates(root_store)
+            .with_no_client_auth();
+
+        let https = HttpsConnectorBuilder::new()
+            .with_tls_config(tls_cfg)
+            .https_or_http()
+            .enable_http1()
+            .enable_http2()
+            .build();
+
+        let upstream_client = Client::builder(TokioExecutor::new()).build(https);
+        let audit = AuditLedger::open(&parole_home)?;
+        let (event_tx, _) = broadcast::channel(1024);
+
+        Ok(Self {
+            parole_home,
+            ca,
+            secrets: RwLock::new(secrets),
+            policy: RwLock::new(policy),
+            leases: LeaseManager::new(),
+            touchid,
+            audit,
+            event_tx,
+            upstream_client,
+            dns_overrides: RwLock::new(BTreeMap::new()),
+        })
+    }
+
+    pub fn reload_from_disk(&self, project_config: Option<&std::path::Path>) -> Result<usize> {
+        let vault = VaultStore::open(&self.parole_home)?;
+        let loaded = vault.list_secrets()?;
+        let count = loaded.len();
+        *self.secrets.write() = loaded;
+        *self.policy.write() = ParolePolicyConfig::load_merged(&self.parole_home, project_config);
+        Ok(count)
+    }
+
+    /// Broadcasts an event to live wiretap subscribers AND appends a `SHA-384` + `ML-DSA-87`
+    /// post-quantum signed entry to `audit.jsonl`.
+    pub fn emit(&self, ev: WiretapEvent) {
+        if let Err(e) = self.audit.append(&ev) {
+            warn!("failed to append ML-DSA-87 audit entry: {}", e);
+        }
+        let _ = self.event_tx.send(ev);
+    }
+}
+
+pub async fn serve_proxy_listener(
+    listener: TcpListener,
+    state: Arc<BrokerState>,
+    mut shutdown_rx: broadcast::Receiver<()>,
+) -> Result<()> {
+    loop {
+        tokio::select! {
+            _ = shutdown_rx.recv() => {
+                break;
+            }
+            accept_res = listener.accept() => {
+                let (stream, _peer) = match accept_res {
+                    Ok(v) => v,
+                    Err(e) => {
+                        warn!("proxy accept error: {}", e);
+                        continue;
+                    }
+                };
+                let st = state.clone();
+                tokio::spawn(async move {
+                    let io = TokioIo::new(stream);
+                    let svc = service_fn(move |req: Request<Incoming>| {
+                        let st_inner = st.clone();
+                        async move { handle_outer_proxy_request(req, st_inner).await }
+                    });
+                    if let Err(err) = hyper::server::conn::http1::Builder::new()
+                        .preserve_header_case(true)
+                        .title_case_headers(true)
+                        .serve_connection(io, svc)
+                        .with_upgrades()
+                        .await
+                    {
+                        debug!("outer proxy connection closed: {}", err);
+                    }
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn handle_outer_proxy_request(
+    req: Request<Incoming>,
+    state: Arc<BrokerState>,
+) -> Result<Response<ProxyBody>, hyper::Error> {
+    if req.method() == Method::CONNECT {
+        let authority = req
+            .uri()
+            .authority()
+            .map(|a| a.as_str().to_string())
+            .unwrap_or_default();
+
+        if authority.is_empty() {
+            return Ok(json_error_response(
+                StatusCode::BAD_REQUEST,
+                "parole_bad_connect",
+                "CONNECT request missing host:port authority",
+            ));
+        }
+
+        tokio::spawn(async move {
+            match hyper::upgrade::on(req).await {
+                Ok(upgraded) => {
+                    if let Err(e) = serve_mitm_tunnel(upgraded, authority, state).await {
+                        debug!("MITM tunnel finished: {}", e);
+                    }
+                }
+                Err(e) => warn!("CONNECT upgrade failed: {}", e),
+            }
+        });
+
+        return Ok(Response::builder()
+            .status(StatusCode::OK)
+            .body(full_body(Bytes::new()))
+            .unwrap());
+    }
+
+    let scheme = req.uri().scheme_str().unwrap_or("http").to_string();
+    let authority = req
+        .uri()
+        .authority()
+        .map(|a| a.as_str().to_string())
+        .or_else(|| {
+            req.headers()
+                .get(http::header::HOST)
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.to_string())
+        })
+        .unwrap_or_default();
+
+    Ok(process_l7_request(req, &scheme, &authority, state).await)
+}
+
+async fn serve_mitm_tunnel(
+    upgraded: hyper::upgrade::Upgraded,
+    authority: String,
+    state: Arc<BrokerState>,
+) -> Result<()> {
+    let host_only = authority.split(':').next().unwrap_or(&authority);
+    let server_cfg = state.ca.server_config_for_host(host_only)?;
+    let acceptor = TlsAcceptor::from(server_cfg);
+
+    let tls_stream = acceptor
+        .accept(TokioIo::new(upgraded))
+        .await
+        .with_context(|| format!("TLS handshake with local client failed for {}", authority))?;
+
+    let io = TokioIo::new(tls_stream);
+    let auth_clone = authority.clone();
+    let svc = service_fn(move |req: Request<Incoming>| {
+        let st = state.clone();
+        let auth = auth_clone.clone();
+        async move { Ok::<_, hyper::Error>(process_l7_request(req, "https", &auth, st).await) }
+    });
+
+    hyper_util::server::conn::auto::Builder::new(TokioExecutor::new())
+        .serve_connection_with_upgrades(io, svc)
+        .await
+        .map_err(|e| anyhow::anyhow!("inner HTTPS connection error: {}", e))?;
+
+    Ok(())
+}
+
+async fn process_l7_request(
+    mut req: Request<Incoming>,
+    scheme: &str,
+    tunnel_authority: &str,
+    state: Arc<BrokerState>,
+) -> Response<ProxyBody> {
+    let started = Instant::now();
+    let method = req.method().as_str().to_string();
+    let host = if !tunnel_authority.is_empty() {
+        tunnel_authority.to_string()
+    } else {
+        req.headers()
+            .get(http::header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("unknown")
+            .to_string()
+    };
+
+    let mut path_and_query = req
+        .uri()
+        .path_and_query()
+        .map(|pq| pq.as_str().to_string())
+        .unwrap_or_else(|| "/".to_string());
+
+    let is_websocket_upgrade = req
+        .headers()
+        .get(http::header::UPGRADE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.eq_ignore_ascii_case("websocket"))
+        .unwrap_or(false);
+
+    // Extract client upgrade handle BEFORE consuming body if WebSocket
+    let client_upgrade = if is_websocket_upgrade {
+        Some(hyper::upgrade::on(&mut req))
+    } else {
+        None
+    };
+
+    let mut headers = req.headers().clone();
+    headers.remove("proxy-connection");
+    headers.remove(http::header::PROXY_AUTHORIZATION);
+
+    let mut body = if is_websocket_upgrade {
+        Bytes::new()
+    } else {
+        let limited = Limited::new(req.into_body(), MAX_REQUEST_BODY_BYTES);
+        match limited.collect().await {
+            Ok(c) => c.to_bytes(),
+            Err(e) => {
+                let msg = format!("{}", e);
+                if msg.contains("length limit exceeded") {
+                    return json_error_response(
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        "parole_payload_too_large",
+                        "Request body exceeds 32 MiB inspection limit",
+                    );
+                }
+                return json_error_response(
+                    StatusCode::BAD_GATEWAY,
+                    "parole_body_read_error",
+                    &format!("failed to read request body: {}", e),
+                );
+            }
+        }
+    };
+
+    let secrets_snapshot = state.secrets.read().clone();
+    let policy_snapshot = state.policy.read().clone();
+
+    // Step 1: Credential inspection, multi-encoding exfil scan, & SigV4 / Basic / Bearer injection
+    let transform = match inspect_and_inject_request(
+        &method,
+        &host,
+        &mut path_and_query,
+        &mut headers,
+        &mut body,
+        &secrets_snapshot,
+        &policy_snapshot.host_overrides,
+    ) {
+        Ok(t) => t,
+        Err(e) => {
+            error!("credential signing error: {}", e);
+            return json_error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "parole_signing_error",
+                &e.to_string(),
+            );
+        }
+    };
+
+    let (secrets_used, providers_used, sigv4_signed) = match transform {
+        CredentialTransform::ExfiltrationBlocked {
+            secret_name,
+            attempted_host,
+            allowed_hosts,
+            encoding_detected,
+            ..
+        } => {
+            let reason = format!(
+                "Blocked {} exfiltration of '{}' to unauthorized host '{}' (pinned to {:?})",
+                encoding_detected, secret_name, attempted_host, allowed_hosts
+            );
+            state.emit(WiretapEvent {
+                timestamp: Utc::now(),
+                verdict: EventVerdict::BlockedExfil,
+                method,
+                host: host.clone(),
+                path: path_only(&path_and_query),
+                status_code: 403,
+                latency_ms: started.elapsed().as_millis() as u64,
+                secrets_used: vec![secret_name],
+                sigv4_signed: false,
+                response_scrubbed: false,
+                reason: reason.clone(),
+                lease_id: None,
+            });
+            return json_error_response(
+                StatusCode::FORBIDDEN,
+                "parole_exfiltration_blocked",
+                &reason,
+            );
+        }
+        CredentialTransform::Passthrough => (Vec::new(), Vec::new(), false),
+        CredentialTransform::Injected {
+            secret_names,
+            providers,
+            sigv4_signed,
+        } => (secret_names, providers, sigv4_signed),
+    };
+
+    // Step 2: Evaluate L7 Semantic AST Policy
+    let l7_verdict = evaluate_l7_policy(
+        &policy_snapshot,
+        &providers_used,
+        &method,
+        &host,
+        &path_and_query,
+        &body,
+    );
+
+    let mut active_verdict = if secrets_used.is_empty() {
+        EventVerdict::AllowedPassthrough
+    } else {
+        EventVerdict::Allowed
+    };
+    let verdict_reason: String;
+    let mut active_lease_id: Option<String> = None;
+
+    match l7_verdict {
+        PolicyVerdict::Allow { reason } => {
+            verdict_reason = reason;
+        }
+        PolicyVerdict::Deny { reason } => {
+            state.emit(WiretapEvent {
+                timestamp: Utc::now(),
+                verdict: EventVerdict::BlockedPolicy,
+                method,
+                host,
+                path: path_only(&path_and_query),
+                status_code: 403,
+                latency_ms: started.elapsed().as_millis() as u64,
+                secrets_used,
+                sigv4_signed,
+                response_scrubbed: false,
+                reason: reason.clone(),
+                lease_id: None,
+            });
+            return json_error_response(StatusCode::FORBIDDEN, "parole_policy_denied", &reason);
+        }
+        PolicyVerdict::RequireTouchId {
+            scope_key,
+            human_prompt,
+            reason,
+        } => {
+            if let Some(existing) = state.leases.find_active(&scope_key) {
+                active_verdict = EventVerdict::AllowedLease;
+                active_lease_id = Some(existing.id.clone());
+                verdict_reason = format!("Covered by active capability lease #{}", existing.id);
+            } else {
+                match state
+                    .touchid
+                    .prompt(&human_prompt, policy_snapshot.lease_ttl_secs)
+                    .await
+                {
+                    TouchIdOutcome::Approved => {
+                        let lease = state.leases.grant(
+                            scope_key,
+                            human_prompt.clone(),
+                            policy_snapshot.lease_ttl_secs,
+                        );
+                        active_verdict = EventVerdict::ApprovedTouchId;
+                        active_lease_id = Some(lease.id.clone());
+                        verdict_reason = format!(
+                            "Approved via TouchID (minted {}s lease #{})",
+                            policy_snapshot.lease_ttl_secs, lease.id
+                        );
+                    }
+                    TouchIdOutcome::Denied => {
+                        let msg = format!("TouchID approval denied: {}", reason);
+                        state.emit(WiretapEvent {
+                            timestamp: Utc::now(),
+                            verdict: EventVerdict::DeniedTouchId,
+                            method,
+                            host,
+                            path: path_only(&path_and_query),
+                            status_code: 403,
+                            latency_ms: started.elapsed().as_millis() as u64,
+                            secrets_used,
+                            sigv4_signed,
+                            response_scrubbed: false,
+                            reason: msg.clone(),
+                            lease_id: None,
+                        });
+                        return json_error_response(
+                            StatusCode::FORBIDDEN,
+                            "parole_touchid_denied",
+                            &msg,
+                        );
+                    }
+                    TouchIdOutcome::Unavailable => {
+                        let msg = format!(
+                            "TouchID hardware/session unavailable — failing closed for high-risk action: {}",
+                            reason
+                        );
+                        state.emit(WiretapEvent {
+                            timestamp: Utc::now(),
+                            verdict: EventVerdict::DeniedTouchId,
+                            method,
+                            host,
+                            path: path_only(&path_and_query),
+                            status_code: 403,
+                            latency_ms: started.elapsed().as_millis() as u64,
+                            secrets_used,
+                            sigv4_signed,
+                            response_scrubbed: false,
+                            reason: msg.clone(),
+                            lease_id: None,
+                        });
+                        return json_error_response(
+                            StatusCode::FORBIDDEN,
+                            "parole_touchid_unavailable",
+                            &msg,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // Step 3: Forward upstream
+    let clean_host = host.split(':').next().unwrap_or(&host).to_ascii_lowercase();
+    let override_addr = state.dns_overrides.read().get(&clean_host).copied();
+
+    let upstream_resp = if let Some(sock_addr) = override_addr {
+        forward_to_override_addr(
+            scheme,
+            &clean_host,
+            sock_addr,
+            &method,
+            &path_and_query,
+            headers,
+            body,
+            &state,
+        )
+        .await
+    } else {
+        let target_uri_str = format!("{}://{}{}", scheme, host, path_and_query);
+        let target_uri: Uri = match target_uri_str.parse() {
+            Ok(u) => u,
+            Err(e) => {
+                return json_error_response(
+                    StatusCode::BAD_REQUEST,
+                    "parole_invalid_upstream_uri",
+                    &e.to_string(),
+                );
+            }
+        };
+
+        let mut builder = Request::builder().method(method.as_str()).uri(target_uri);
+        if let Some(h_map) = builder.headers_mut() {
+            *h_map = headers;
+            let host_hdr = normalize_host_header(scheme, &host);
+            if let Ok(hv) = http::HeaderValue::from_str(&host_hdr) {
+                h_map.insert(http::header::HOST, hv);
+            }
+        }
+        match builder.body(Full::new(body)) {
+            Ok(out_req) => state
+                .upstream_client
+                .request(out_req)
+                .await
+                .map_err(|e| anyhow::anyhow!("upstream request error: {}", e)),
+            Err(e) => Err(anyhow::anyhow!("failed to build upstream request: {}", e)),
+        }
+    };
+
+    match upstream_resp {
+        Ok(mut resp) => {
+            let status = resp.status();
+
+            // Handle WebSocket 101 Switching Protocols bidirectional bridge
+            if status == StatusCode::SWITCHING_PROTOCOLS && is_websocket_upgrade {
+                let mut resp_headers = resp.headers().clone();
+                let mut empty = Bytes::new();
+                let scrubbed = scrub_response(&mut resp_headers, &mut empty, &secrets_snapshot);
+
+                if let Some(client_upg_fut) = client_upgrade {
+                    let upstream_upg_fut = hyper::upgrade::on(&mut resp);
+                    tokio::spawn(async move {
+                        if let (Ok(c_io), Ok(u_io)) =
+                            tokio::join!(client_upg_fut, upstream_upg_fut)
+                        {
+                            let mut c_tok = TokioIo::new(c_io);
+                            let mut u_tok = TokioIo::new(u_io);
+                            let _ = tokio::io::copy_bidirectional(&mut c_tok, &mut u_tok).await;
+                        }
+                    });
+                }
+
+                state.emit(WiretapEvent {
+                    timestamp: Utc::now(),
+                    verdict: active_verdict,
+                    method,
+                    host,
+                    path: path_only(&path_and_query),
+                    status_code: status.as_u16(),
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    secrets_used,
+                    sigv4_signed,
+                    response_scrubbed: scrubbed,
+                    reason: format!("{} (WebSocket upgraded)", verdict_reason),
+                    lease_id: active_lease_id,
+                });
+
+                let mut out = Response::builder().status(status);
+                if let Some(hm) = out.headers_mut() {
+                    *hm = resp_headers;
+                }
+                return out.body(full_body(Bytes::new())).unwrap();
+            }
+
+            let mut resp_headers = resp.headers().clone();
+            let is_sse = resp_headers
+                .get(http::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .map(|ct| ct.to_ascii_lowercase().starts_with("text/event-stream"))
+                .unwrap_or(false);
+            let has_compression = resp_headers.contains_key(http::header::CONTENT_ENCODING);
+
+            // Step 4A: Zero-stall line-by-line streaming scrubber for SSE (`text/event-stream`)
+            if is_sse && !has_compression {
+                let mut empty = Bytes::new();
+                let hdr_scrubbed =
+                    scrub_response(&mut resp_headers, &mut empty, &secrets_snapshot);
+
+                state.emit(WiretapEvent {
+                    timestamp: Utc::now(),
+                    verdict: active_verdict,
+                    method,
+                    host,
+                    path: path_only(&path_and_query),
+                    status_code: status.as_u16(),
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    secrets_used,
+                    sigv4_signed,
+                    response_scrubbed: hdr_scrubbed,
+                    reason: format!("{} (SSE stream)", verdict_reason),
+                    lease_id: active_lease_id,
+                });
+
+                let stream_body =
+                    build_sse_scrubbing_stream(resp.into_body(), secrets_snapshot);
+                let mut out = Response::builder().status(status);
+                if let Some(hm) = out.headers_mut() {
+                    *hm = resp_headers;
+                }
+                return out.body(stream_body).unwrap();
+            }
+
+            // Step 4B: Standard buffered + gzip/deflate-aware response scrubber
+            let mut resp_body = match Limited::new(resp.into_body(), MAX_REQUEST_BODY_BYTES)
+                .collect()
+                .await
+            {
+                Ok(c) => c.to_bytes(),
+                Err(e) => {
+                    return json_error_response(
+                        StatusCode::BAD_GATEWAY,
+                        "parole_upstream_body_error",
+                        &format!("{}", e),
+                    );
+                }
+            };
+
+            let scrubbed = scrub_response(&mut resp_headers, &mut resp_body, &secrets_snapshot);
+
+            state.emit(WiretapEvent {
+                timestamp: Utc::now(),
+                verdict: active_verdict,
+                method,
+                host,
+                path: path_only(&path_and_query),
+                status_code: status.as_u16(),
+                latency_ms: started.elapsed().as_millis() as u64,
+                secrets_used,
+                sigv4_signed,
+                response_scrubbed: scrubbed,
+                reason: verdict_reason,
+                lease_id: active_lease_id,
+            });
+
+            let mut out = Response::builder().status(status);
+            if let Some(hm) = out.headers_mut() {
+                *hm = resp_headers;
+            }
+            out.body(full_body(resp_body)).unwrap()
+        }
+        Err(e) => {
+            state.emit(WiretapEvent {
+                timestamp: Utc::now(),
+                verdict: active_verdict,
+                method,
+                host,
+                path: path_only(&path_and_query),
+                status_code: 502,
+                latency_ms: started.elapsed().as_millis() as u64,
+                secrets_used,
+                sigv4_signed,
+                response_scrubbed: false,
+                reason: format!("Upstream connection failed: {}", e),
+                lease_id: active_lease_id,
+            });
+            json_error_response(StatusCode::BAD_GATEWAY, "parole_upstream_error", &e.to_string())
+        }
+    }
+}
+
+/// Streams `text/event-stream` chunks immediately on newline boundaries while scrubbing any
+/// echoed secrets across TCP packet splits.
+fn build_sse_scrubbing_stream(
+    incoming: Incoming,
+    secrets: Vec<SecretRecord>,
+) -> ProxyBody {
+    struct SseState {
+        body: Incoming,
+        pending: Vec<u8>,
+        secrets: Vec<SecretRecord>,
+        done: bool,
+    }
+
+    let init = SseState {
+        body: incoming,
+        pending: Vec::new(),
+        secrets,
+        done: false,
+    };
+
+    let s = stream::unfold(init, |mut st| async move {
+        if st.done {
+            return None;
+        }
+        loop {
+            match st.body.frame().await {
+                Some(Ok(frame)) => {
+                    if let Ok(data) = frame.into_data() {
+                        st.pending.extend_from_slice(&data);
+                        // Flush up through last '\n' immediately so SSE events have 0ms stall
+                        if let Some(last_nl) = st.pending.iter().rposition(|&b| b == b'\n') {
+                            let complete: Vec<u8> = st.pending.drain(..=last_nl).collect();
+                            let out_bytes = if let Ok(txt) = std::str::from_utf8(&complete) {
+                                let (scrubbed_txt, _) = scrub_text_slice(txt, &st.secrets);
+                                Bytes::from(scrubbed_txt)
+                            } else {
+                                Bytes::from(complete)
+                            };
+                            return Some((Ok::<_, Infallible>(Frame::data(out_bytes)), st));
+                        }
+                        // Safety flush if a line exceeds 64 KiB without newline
+                        if st.pending.len() > 65536 {
+                            let raw = std::mem::take(&mut st.pending);
+                            let out_bytes = if let Ok(txt) = std::str::from_utf8(&raw) {
+                                let (scrubbed_txt, _) = scrub_text_slice(txt, &st.secrets);
+                                Bytes::from(scrubbed_txt)
+                            } else {
+                                Bytes::from(raw)
+                            };
+                            return Some((Ok::<_, Infallible>(Frame::data(out_bytes)), st));
+                        }
+                    }
+                }
+                Some(Err(_)) | None => {
+                    st.done = true;
+                    if !st.pending.is_empty() {
+                        let tail = std::mem::take(&mut st.pending);
+                        let out_bytes = if let Ok(txt) = std::str::from_utf8(&tail) {
+                            let (scrubbed_txt, _) = scrub_text_slice(txt, &st.secrets);
+                            Bytes::from(scrubbed_txt)
+                        } else {
+                            Bytes::from(tail)
+                        };
+                        return Some((Ok::<_, Infallible>(Frame::data(out_bytes)), st));
+                    }
+                    return None;
+                }
+            }
+        }
+    });
+
+    StreamBody::new(s).boxed()
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn forward_to_override_addr(
+    scheme: &str,
+    sni_host: &str,
+    addr: SocketAddr,
+    method: &str,
+    path_and_query: &str,
+    mut headers: http::HeaderMap,
+    body: Bytes,
+    state: &Arc<BrokerState>,
+) -> Result<Response<Incoming>> {
+    let tcp = tokio::net::TcpStream::connect(addr).await?;
+    if let Ok(hv) = http::HeaderValue::from_str(sni_host) {
+        headers.insert(http::header::HOST, hv);
+    }
+
+    let mut req_builder = Request::builder().method(method).uri(path_and_query);
+    if let Some(hm) = req_builder.headers_mut() {
+        *hm = headers;
+    }
+    let out_req = req_builder.body(Full::new(body))?;
+
+    if scheme == "https" {
+        let mut root_store = RootCertStore::empty();
+        root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        root_store.add(state.ca.ca_cert_der())?;
+
+        let tls_cfg = rustls::ClientConfig::builder_with_provider(parole_pq_tls_provider())
+            .with_safe_default_protocol_versions()?
+            .with_root_certificates(root_store)
+            .with_no_client_auth();
+
+        let connector = tokio_rustls::TlsConnector::from(Arc::new(tls_cfg));
+        let server_name = rustls::pki_types::ServerName::try_from(sni_host.to_string())?;
+        let tls_stream = connector.connect(server_name, tcp).await?;
+
+        let (mut sender, conn) = hyper::client::conn::http1::Builder::new()
+            .preserve_header_case(true)
+            .handshake(TokioIo::new(tls_stream))
+            .await?;
+        tokio::spawn(async move {
+            let _ = conn.with_upgrades().await;
+        });
+        Ok(sender.send_request(out_req).await?)
+    } else {
+        let (mut sender, conn) = hyper::client::conn::http1::Builder::new()
+            .preserve_header_case(true)
+            .handshake(TokioIo::new(tcp))
+            .await?;
+        tokio::spawn(async move {
+            let _ = conn.with_upgrades().await;
+        });
+        Ok(sender.send_request(out_req).await?)
+    }
+}
+
+fn path_only(pq: &str) -> String {
+    pq.split('?').next().unwrap_or(pq).to_string()
+}
+
+fn normalize_host_header(scheme: &str, host: &str) -> String {
+    if scheme == "https" {
+        host.strip_suffix(":443").unwrap_or(host).to_string()
+    } else if scheme == "http" {
+        host.strip_suffix(":80").unwrap_or(host).to_string()
+    } else {
+        host.to_string()
+    }
+}
+
+fn json_error_response(status: StatusCode, code: &str, message: &str) -> Response<ProxyBody> {
+    let payload = serde_json::json!({
+        "error": {
+            "code": code,
+            "message": message,
+            "enforced_by": "parole"
+        }
+    });
+    let bytes = Bytes::from(serde_json::to_vec_pretty(&payload).unwrap_or_default());
+    Response::builder()
+        .status(status)
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .header("x-parole-blocked", code)
+        .body(full_body(bytes))
+        .unwrap()
+}

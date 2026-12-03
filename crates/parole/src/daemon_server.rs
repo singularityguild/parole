@@ -1,0 +1,353 @@
+use anyhow::{anyhow, Context, Result};
+use parole_core::events::{ControlRequest, ControlResponse};
+use parole_core::policy::ParolePolicyConfig;
+use parole_core::pqc::CNSA2_SUITE_ID;
+use parole_core::proxy::{serve_proxy_listener, BrokerState};
+use parole_core::tls::MitmCertificateAuthority;
+use parole_core::touchid::{TouchIdGate, TouchIdMode};
+use parole_core::vault::VaultStore;
+use serde::{Deserialize, Serialize};
+use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
+use std::os::unix::io::AsRawFd;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, UnixListener, UnixStream};
+use tokio::sync::broadcast;
+use tracing::{info, warn};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DaemonRuntimeInfo {
+    pub pid: u32,
+    pub proxy_port: u16,
+    pub control_sock: PathBuf,
+}
+
+pub fn runtime_info_path(parole_home: &Path) -> PathBuf {
+    parole_home.join("run").join("daemon.json")
+}
+
+pub fn control_sock_path(parole_home: &Path) -> PathBuf {
+    parole_home.join("run").join("control.sock")
+}
+
+pub async fn run_daemon(
+    parole_home: PathBuf,
+    port: u16,
+    project_config: Option<PathBuf>,
+    touchid_mode: TouchIdMode,
+) -> Result<()> {
+    let run_dir = parole_home.join("run");
+    fs::create_dir_all(&run_dir)?;
+    #[cfg(unix)]
+    fs::set_permissions(&run_dir, fs::Permissions::from_mode(0o700))?;
+
+    let sock_path = control_sock_path(&parole_home);
+    if sock_path.exists() {
+        let _ = fs::remove_file(&sock_path);
+    }
+
+    let vault = VaultStore::open(&parole_home)?;
+    let secrets = vault.list_secrets()?;
+    let ca = MitmCertificateAuthority::load_or_init(&parole_home)?;
+    let policy = ParolePolicyConfig::load_merged(&parole_home, project_config.as_deref());
+    let touchid = TouchIdGate::new(touchid_mode);
+
+    let state = Arc::new(BrokerState::new(
+        parole_home.clone(),
+        ca,
+        secrets,
+        policy,
+        touchid,
+        Vec::new(),
+    )?);
+
+    let tcp_listener = TcpListener::bind(("127.0.0.1", port))
+        .await
+        .with_context(|| format!("failed to bind proxy listener on 127.0.0.1:{}", port))?;
+    let actual_port = tcp_listener.local_addr()?.port();
+
+    let unix_listener = UnixListener::bind(&sock_path)
+        .with_context(|| format!("failed to bind control socket {}", sock_path.display()))?;
+    #[cfg(unix)]
+    fs::set_permissions(&sock_path, fs::Permissions::from_mode(0o600))?;
+
+    let info = DaemonRuntimeInfo {
+        pid: std::process::id(),
+        proxy_port: actual_port,
+        control_sock: sock_path.clone(),
+    };
+    fs::write(
+        runtime_info_path(&parole_home),
+        serde_json::to_string_pretty(&info)?,
+    )?;
+
+    info!(
+        "paroled listening on 127.0.0.1:{} (suite: {}, secrets: {})",
+        actual_port,
+        CNSA2_SUITE_ID,
+        state.secrets.read().len()
+    );
+
+    let (shutdown_tx, shutdown_rx) = broadcast::channel::<()>(4);
+
+    let ctrl_state = state.clone();
+    let ctrl_shutdown_tx = shutdown_tx.clone();
+    let project_cfg_clone = project_config.clone();
+    let ctrl_handle = tokio::spawn(async move {
+        let mut rx = ctrl_shutdown_tx.subscribe();
+        loop {
+            tokio::select! {
+                _ = rx.recv() => break,
+                acc = unix_listener.accept() => {
+                    match acc {
+                        Ok((stream, _)) => {
+                            let st = ctrl_state.clone();
+                            let stx = ctrl_shutdown_tx.clone();
+                            let pcfg = project_cfg_clone.clone();
+                            tokio::spawn(async move {
+                                let _ = handle_control_client(stream, actual_port, st, stx, pcfg).await;
+                            });
+                        }
+                        Err(e) => warn!("control socket accept error: {}", e),
+                    }
+                }
+            }
+        }
+    });
+
+    let sig_tx = shutdown_tx.clone();
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            let _ = sig_tx.send(());
+        }
+    });
+
+    serve_proxy_listener(tcp_listener, state, shutdown_rx).await?;
+    let _ = ctrl_handle.await;
+
+    let _ = fs::remove_file(&sock_path);
+    let _ = fs::remove_file(runtime_info_path(&parole_home));
+    Ok(())
+}
+
+async fn handle_control_client(
+    stream: UnixStream,
+    proxy_port: u16,
+    state: Arc<BrokerState>,
+    shutdown_tx: broadcast::Sender<()>,
+    project_config: Option<PathBuf>,
+) -> Result<()> {
+    let (reader, mut writer) = stream.into_split();
+    let mut lines = BufReader::new(reader).lines();
+
+    while let Some(line) = lines.next_line().await? {
+        let req: ControlRequest = match serde_json::from_str(&line) {
+            Ok(r) => r,
+            Err(e) => {
+                let resp = ControlResponse::Error {
+                    message: format!("invalid request: {}", e),
+                };
+                writer
+                    .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
+                    .await?;
+                continue;
+            }
+        };
+
+        match req {
+            ControlRequest::Ping => {
+                let resp = ControlResponse::Pong {
+                    pid: std::process::id(),
+                    proxy_addr: format!("127.0.0.1:{}", proxy_port),
+                    secrets_loaded: state.secrets.read().len(),
+                    active_leases: state.leases.list_active().len(),
+                    crypto_suite: CNSA2_SUITE_ID.to_string(),
+                };
+                writer
+                    .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
+                    .await?;
+            }
+            ControlRequest::ListLeases => {
+                let resp = ControlResponse::Leases {
+                    leases: state.leases.list_active(),
+                };
+                writer
+                    .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
+                    .await?;
+            }
+            ControlRequest::RevokeLease { id } => {
+                let hit = state.leases.revoke(&id);
+                let resp = ControlResponse::Revoked {
+                    count: if hit { 1 } else { 0 },
+                };
+                writer
+                    .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
+                    .await?;
+            }
+            ControlRequest::RevokeAllLeases => {
+                let count = state.leases.revoke_all();
+                let resp = ControlResponse::Revoked { count };
+                writer
+                    .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
+                    .await?;
+            }
+            ControlRequest::ReloadVault => {
+                let resp = match state.reload_from_disk(project_config.as_deref()) {
+                    Ok(n) => ControlResponse::Reloaded { secrets_loaded: n },
+                    Err(e) => ControlResponse::Error {
+                        message: e.to_string(),
+                    },
+                };
+                writer
+                    .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
+                    .await?;
+            }
+            ControlRequest::RecordExternalEvent { event } => {
+                state.emit(event);
+                let resp = ControlResponse::Ok;
+                writer
+                    .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
+                    .await?;
+            }
+            ControlRequest::Shutdown => {
+                let resp = ControlResponse::Ok;
+                writer
+                    .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
+                    .await?;
+                let _ = shutdown_tx.send(());
+                break;
+            }
+            ControlRequest::SubscribeEvents => {
+                let mut rx = state.event_tx.subscribe();
+                loop {
+                    match rx.recv().await {
+                        Ok(ev) => {
+                            let resp = ControlResponse::Event { event: ev };
+                            let line = format!("{}\n", serde_json::to_string(&resp)?);
+                            if writer.write_all(line.as_bytes()).await.is_err() {
+                                break;
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[allow(dead_code)]
+pub async fn send_control_request(
+    parole_home: &Path,
+    req: &ControlRequest,
+) -> Result<ControlResponse> {
+    let sock = control_sock_path(parole_home);
+    let stream = UnixStream::connect(&sock)
+        .await
+        .with_context(|| format!("paroled is not running (socket {} not found)", sock.display()))?;
+    let (reader, mut writer) = stream.into_split();
+    let payload = format!("{}\n", serde_json::to_string(req)?);
+    writer.write_all(payload.as_bytes()).await?;
+
+    let mut lines = BufReader::new(reader).lines();
+    let line = lines
+        .next_line()
+        .await?
+        .ok_or_else(|| anyhow!("control socket closed without response"))?;
+    Ok(serde_json::from_str(&line)?)
+}
+
+/// Ensures `paroled` is running using an advisory `flock(LOCK_EX)` file lock so concurrent
+/// subagent processes never race to spawn duplicate daemons.
+#[allow(dead_code)]
+pub async fn ensure_daemon_running_locked(home: &Path) -> Result<DaemonRuntimeInfo> {
+    if let Ok(ControlResponse::Pong { .. }) =
+        send_control_request(home, &ControlRequest::Ping).await
+    {
+        if let Ok(raw) = fs::read_to_string(runtime_info_path(home)) {
+            if let Ok(info) = serde_json::from_str::<DaemonRuntimeInfo>(&raw) {
+                return Ok(info);
+            }
+        }
+    }
+
+    let run_dir = home.join("run");
+    fs::create_dir_all(&run_dir)?;
+    #[cfg(unix)]
+    fs::set_permissions(&run_dir, fs::Permissions::from_mode(0o700))?;
+
+    let lock_file = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(run_dir.join("startup.lock"))?;
+
+    #[cfg(unix)]
+    unsafe {
+        libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX);
+    }
+
+    // Re-check under lock in case another process started `paroled` while we waited
+    if let Ok(ControlResponse::Pong { .. }) =
+        send_control_request(home, &ControlRequest::Ping).await
+    {
+        if let Ok(raw) = fs::read_to_string(runtime_info_path(home)) {
+            if let Ok(info) = serde_json::from_str::<DaemonRuntimeInfo>(&raw) {
+                #[cfg(unix)]
+                unsafe {
+                    libc::flock(lock_file.as_raw_fd(), libc::LOCK_UN);
+                }
+                return Ok(info);
+            }
+        }
+    }
+
+    let exe = std::env::current_exe().context("failed to locate parole executable")?;
+    let mut cmd = Command::new(exe);
+    cmd.arg("--home")
+        .arg(home)
+        .arg("daemon")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+
+    let project_cfg = PathBuf::from("parole.toml");
+    if project_cfg.exists() {
+        if let Ok(abs) = project_cfg.canonicalize() {
+            cmd.arg("--config").arg(abs);
+        }
+    }
+
+    cmd.spawn()
+        .context("failed to auto-start paroled background daemon")?;
+
+    let mut result = Err(anyhow!("timed out waiting for paroled daemon to start"));
+    for _ in 0..80 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        if let Ok(ControlResponse::Pong { .. }) =
+            send_control_request(home, &ControlRequest::Ping).await
+        {
+            if let Ok(raw) = fs::read_to_string(runtime_info_path(home)) {
+                if let Ok(info) = serde_json::from_str::<DaemonRuntimeInfo>(&raw) {
+                    result = Ok(info);
+                    break;
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    unsafe {
+        libc::flock(lock_file.as_raw_fd(), libc::LOCK_UN);
+    }
+    result
+}

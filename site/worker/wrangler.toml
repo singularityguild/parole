@@ -1,0 +1,20 @@
+name = "parole-site"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+[assets]
+directory = "../public"
+binding = "ASSETS"
+
+# Required secrets (set once via `npx wrangler secret put <NAME>`):
+# - STRIPE_SECRET_KEY          (sk_live_...)
+# - STRIPE_WEBHOOK_SECRET      (whsec_...)
+# - PAROLE_VENDOR_PRIVATE_KEY  (from `parole license keygen`)
+# Optional secrets / vars:
+# - RESEND_API_KEY             (re_... for backup email delivery)
+# - DMG_DOWNLOAD_URL           (GitHub Releases or Cloudflare R2 URL for Parole-macOS-arm64.dmg)
+
+[vars]
+PRICE_CENTS = "4900"
+PRODUCT_NAME = "Parole.app for macOS — Lifetime Pro License"
+DMG_DOWNLOAD_URL = "https://github.com/singularityguild/parole/releases/latest/download/Parole-macOS-arm64.dmg"

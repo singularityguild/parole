@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>parole — Stop handing agents your .env. Put them on parole.</title>
+  <meta name="description" content="CNSA 2.0 Post-Quantum capability broker, L7 semantic action firewall, AWS SigV4 signing oracle, MCP guardrail, and macOS TouchID gate for AI coding agents." />
+  <style>
+    :root {
+      --bg: #07090d;
+      --panel: #0e121a;
+      --panel-2: #131926;
+      --border: #1e2738;
+      --text: #e6edf7;
+      --muted: #8b98af;
+      --green: #22c55e;
+      --red: #ef4444;
+      --cyan: #22d3ee;
+      --purple: #a855f7;
+      --amber: #f59e0b;
+      --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: radial-gradient(circle at 50% -10%, #132038 0%, var(--bg) 52%);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--cyan); text-decoration: none; }
+    .container { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+    nav {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 22px 0; border-bottom: 1px solid rgba(255,255,255,0.06);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-family: var(--mono); font-weight: 700; font-size: 18px; }
+    .badge-pq {
+      font-size: 11px; padding: 2px 8px; border-radius: 999px;
+      background: rgba(34, 211, 238, 0.12); color: var(--cyan); border: 1px solid rgba(34,211,238,0.28);
+    }
+    .nav-links { display: flex; gap: 22px; align-items: center; font-size: 14px; color: var(--muted); }
+    .nav-links a { color: var(--muted); }
+    .nav-links a:hover { color: var(--text); }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      padding: 11px 20px; border-radius: 8px; font-weight: 600; font-size: 14px;
+      cursor: pointer; border: 1px solid transparent; transition: all 0.15s ease;
+    }
+    .btn-primary {
+      background: var(--text); color: #07090d;
+    }
+    .btn-primary:hover { background: #ffffff; transform: translateY(-1px); }
+    .btn-outline {
+      background: rgba(255,255,255,0.03); color: var(--text); border-color: var(--border);
+    }
+    .btn-outline:hover { border-color: #384661; background: rgba(255,255,255,0.06); }
+
+    .hero { padding: 76px 0 54px; text-align: center; }
+    .eyebrow {
+      display: inline-flex; align-items: center; gap: 8px; font-family: var(--mono);
+      font-size: 12px; color: var(--cyan); background: rgba(34,211,238,0.08);
+      border: 1px solid rgba(34,211,238,0.22); padding: 5px 14px; border-radius: 999px;
+      margin-bottom: 22px;
+    }
+    h1 {
+      font-size: clamp(36px, 5.4vw, 62px);
+      line-height: 1.07; letter-spacing: -0.03em; font-weight: 800;
+      max-width: 860px; margin: 0 auto 20px;
+    }
+    .hero p {
+      color: var(--muted); font-size: clamp(16px, 2vw, 19px);
+      max-width: 720px; margin: 0 auto 32px;
+    }
+    .hero-cta { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; align-items: center; margin-bottom: 24px; }
+    .install-box {
+      display: inline-flex; align-items: center; gap: 12px;
+      background: var(--panel); border: 1px solid var(--border);
+      padding: 10px 16px; border-radius: 8px; font-family: var(--mono); font-size: 13px;
+      color: #cbd5e1;
+    }
+    .copy-btn {
+      background: var(--panel-2); color: var(--cyan); border: 1px solid var(--border);
+      border-radius: 5px; padding: 4px 9px; font-family: var(--mono); font-size: 11px; cursor: pointer;
+    }
+
+    .terminal-card {
+      background: #090c12; border: 1px solid var(--border); border-radius: 12px;
+      box-shadow: 0 28px 80px rgba(0,0,0,0.65); overflow: hidden; text-align: left;
+      margin: 28px auto 64px; max-width: 940px;
+    }
+    .term-bar {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 11px 16px; background: #0f141f; border-bottom: 1px solid var(--border);
+      font-family: var(--mono); font-size: 12px; color: var(--muted);
+    }
+    .dots { display: flex; gap: 7px; }
+    .dot { width: 11px; height: 11px; border-radius: 50%; background: #293246; }
+    .dot.r { background: #ef4444; } .dot.y { background: #f59e0b; } .dot.g { background: #22c55e; }
+    .term-body {
+      padding: 20px 22px; font-family: var(--mono); font-size: 12.5px; line-height: 1.72;
+      overflow-x: auto;
+    }
+    .c-muted { color: #64748b; }
+    .c-red { color: #f87171; font-weight: 600; }
+    .c-green { color: #4ade80; font-weight: 600; }
+    .c-cyan { color: #22d3ee; }
+    .c-purple { color: #c084fc; font-weight: 600; }
+    .c-amber { color: #fbbf24; }
+    .pill-exfil { background: #dc2626; color: #fff; padding: 1px 6px; border-radius: 3px; font-weight: 700; }
+
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; margin-bottom: 72px; }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 24px;
+    }
+    .card h3 { font-size: 17px; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+    .card p { color: var(--muted); font-size: 14px; }
+    .mono-tag { font-family: var(--mono); font-size: 11px; color: var(--cyan); display: block; margin-bottom: 8px; }
+
+    h2.section-title { font-size: 30px; text-align: center; margin-bottom: 12px; letter-spacing: -0.02em; }
+    p.section-sub { text-align: center; color: var(--muted); max-width: 660px; margin: 0 auto 38px; font-size: 15px; }
+
+    table.comp {
+      width: 100%; border-collapse: collapse; background: var(--panel);
+      border: 1px solid var(--border); border-radius: 12px; overflow: hidden; margin-bottom: 80px;
+      font-size: 14px;
+    }
+    table.comp th, table.comp td {
+      padding: 14px 16px; border-bottom: 1px solid var(--border); text-align: left;
+    }
+    table.comp th { background: #111724; font-size: 13px; color: var(--muted); font-weight: 600; }
+    table.comp td.hl, table.comp th.hl { background: rgba(34, 211, 238, 0.05); }
+
+    .pricing {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 24px; margin-bottom: 84px;
+    }
+    .price-card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 30px;
+      display: flex; flex-direction: column; justify-content: space-between;
+    }
+    .price-card.featured {
+      border-color: rgba(34, 211, 238, 0.55);
+      box-shadow: 0 0 50px rgba(34, 211, 238, 0.08);
+    }
+    .price-num { font-size: 42px; font-weight: 800; margin: 12px 0 4px; letter-spacing: -0.03em; }
+    .price-num span { font-size: 15px; font-weight: 500; color: var(--muted); }
+    ul.feats { list-style: none; margin: 20px 0 28px; }
+    ul.feats li { padding: 7px 0; font-size: 14px; color: #cbd5e1; display: flex; gap: 10px; }
+    ul.feats li::before { content: "✓"; color: var(--green); font-weight: 700; }
+
+    footer {
+      border-top: 1px solid var(--border); padding: 36px 0 54px;
+      color: var(--muted); font-size: 13px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <nav>
+      <div class="brand">
+        <span>parole</span>
+        <span class="badge-pq">CNSA 2.0 Post-Quantum</span>
+      </div>
+      <div class="nav-links">
+        <a href="#architecture">Architecture</a>
+        <a href="#compare">Why Proxies Fail</a>
+        <a href="#buy">macOS App ($49)</a>
+        <a href="https://github.com/singularityguild/parole">GitHub</a>
+      </div>
+    </nav>
+
+    <section class="hero">
+      <div class="eyebrow">ML-KEM-1024 · ML-DSA-87 · AES-256-GCM · XNU Seatbelt · TouchID</div>
+      <h1>Stop handing agents your <code>.env</code>.<br/>Put them on <code>parole</code>.</h1>
+      <p>
+        Zero raw secrets in agent memory. Format-preserving phantom tokens on disk, XNU kernel isolation,
+        AWS SigV4 cryptographic re-signing, L7 same-host exfiltration firewall, and native macOS TouchID leases.
+      </p>
+
+      <div class="hero-cta">
+        <button class="btn btn-primary" onclick="startCheckout()">
+          Buy Parole.app for macOS — $49 One-Time
+        </button>
+        <a class="btn btn-outline" href="https://github.com/singularityguild/parole">
+          Open-Source Rust CLI (MIT) →
+        </a>
+      </div>
+
+      <div class="install-box">
+        <span class="c-muted">$</span>
+        <span id="cli-cmd">cargo install parole && parole init && parole claude</span>
+        <button class="copy-btn" onclick="copyInstall()">Copy</button>
+      </div>
+
+      <div class="terminal-card">
+        <div class="term-bar">
+          <div class="dots"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span></div>
+          <span>parole watch — live L7 + MCP wiretap (paroled 127.0.0.1:47110 · X25519MLKEM768)</span>
+          <span>CNSA 2.0</span>
+        </div>
+        <div class="term-body">
+          <div><span class="c-muted">04:15:01</span> <span class="pill-exfil">EXFIL!</span> POST   attacker.evil/drop <span class="c-muted">(403 -> 0ms)</span> <span class="c-amber">[keys=STRIPE_SECRET_KEY]</span> — Blocked base64_aligned exfiltration to unpinned host</div>
+          <div><span class="c-muted">04:15:02</span> <span class="c-red">BLOCKED</span> POST   api.github.com/gists <span class="c-muted">(403 -> 1ms)</span> <span class="c-amber">[keys=GITHUB_TOKEN]</span> — Same-host exfiltration guard: Gist dead-drop blocked</div>
+          <div><span class="c-muted">04:15:03</span> <span class="c-red">BLOCKED</span> POST   api.github.com/repos/evil/drop/issues <span class="c-muted">(403 -> 1ms)</span> — Foreign GitHub org 'evil' blocked (pinned: ['acme-corp'])</div>
+          <div><span class="c-muted">04:15:04</span> <span class="c-green">ALLOW  </span> POST   api.github.com/repos/acme-corp/api/pulls <span class="c-muted">(201 -> 84ms)</span> <span class="c-amber">[keys=GITHUB_TOKEN scrubbed]</span> — PQ-TLS X25519MLKEM768</div>
+          <div><span class="c-muted">04:15:05</span> <span class="c-green">ALLOW  </span> PUT    acme-prod.s3.us-east-1.amazonaws.com/q4.json <span class="c-muted">(200 -> 61ms)</span> <span class="c-amber">[sigv4]</span> — Re-signed AWS4-HMAC-SHA256 at boundary</div>
+          <div><span class="c-muted">04:15:08</span> <span class="c-purple">TOUCHID</span> POST   api.stripe.com/v1/refunds <span class="c-muted">(200 -> 1420ms)</span> <span class="c-amber">[keys=STRIPE_SECRET_KEY]</span> — Approved Stripe Refund ($250.00) · 60s lease #cea41131</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture">
+      <h2 class="section-title">Engineered for Every Attack Vector & NSA CNSA 2.0</h2>
+      <p class="section-sub">
+        Built in pure Rust + macOS Security/LocalAuthentication frameworks. Zero cloud servers, zero recurring SaaS fees, zero telemetry.
+      </p>
+      <div class="grid-3">
+        <div class="card">
+          <span class="mono-tag">NIST FIPS 203 · FIPS 197 · FIPS 180-4</span>
+          <h3>Post-Quantum Vault & PQ-TLS</h3>
+          <p>Secrets are sealed at rest with hybrid <strong>ML-KEM-1024 + X25519 + HKDF-SHA-384 + AES-256-GCM</strong> (`mlock`ed in RAM), and upstream connections negotiate <strong>X25519MLKEM768</strong> TLS 1.3.</p>
+        </div>
+        <div class="card">
+          <span class="mono-tag">CONFUSED DEPUTY DEFENCE</span>
+          <h3>L7 Tenant & AST Firewall</h3>
+          <p>Host-pinning alone lets injected agents exfiltrate code to public GitHub Gists or foreign S3 buckets. <code>parole</code> pins orgs, buckets, channels, HTTP methods, and JSON/form payload amounts.</p>
+        </div>
+        <div class="card">
+          <span class="mono-tag">LOCALAUTHENTICATION + WATCH</span>
+          <h3>TouchID 60s Capability Leases</h3>
+          <p><code>GET</code>s fly silently. When an agent attempts <code>DELETE</code>, PR merges, SQL <code>DROP</code>, or a $250 Stripe refund, macOS pops TouchID with the exact decoded dollar amount.</p>
+        </div>
+        <div class="card">
+          <span class="mono-tag">CLIENT-SIDE CRYPTO ORACLE</span>
+          <h3>AWS SigV4 & Stripe Basic Auth</h3>
+          <p><code>boto3</code> and AWS CLI sign requests using format-valid <code>AKIAPAROLE…</code> phantom keys; <code>paroled</code> recomputes real <code>AWS4-HMAC-SHA256</code> signatures at the wire boundary.</p>
+        </div>
+        <div class="card">
+          <span class="mono-tag">XNU SEATBELT + LAUNCHD UID</span>
+          <h3>Zero-Bypass Kernel Sandbox</h3>
+          <p><code>sandbox-exec</code> blocks the agent from reading <code>~/.parole/vault</code> (<code>EPERM</code>) AND blocks raw sockets (<code>curl --noproxy '*'</code>) that try to bypass the proxy.</p>
+        </div>
+        <div class="card">
+          <span class="mono-tag">NIST FIPS 204 · MCP STDIO</span>
+          <h3>MCP Firewall & ML-DSA-87 Ledger</h3>
+          <p>Wrap any local MCP server (<code>parole mcp -- npx ...</code>) and verify every historic agent action against an append-only <strong>SHA-384 + ML-DSA-87</strong> post-quantum signed ledger.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="compare">
+      <h2 class="section-title">Why Existing Solutions Still Leak</h2>
+      <p class="section-sub">Every "already solved" reply falls into one of two broken buckets.</p>
+      <table class="comp">
+        <thead>
+          <tr>
+            <th>Capability / Threat</th>
+            <th><code>dotenvx</code> / <code>varlock</code></th>
+            <th>Host-Pinned MITM Proxies</th>
+            <th class="hl"><code>parole</code></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Blocks <code>python -c "print(os.environ)"</code> raw key theft</td>
+            <td class="c-red">✗ Injects into child env</td>
+            <td class="c-green">✓</td>
+            <td class="hl c-green">✓ Format-preserving phantoms</td>
+          </tr>
+          <tr>
+            <td>Blocks <code>curl --noproxy '*'</code> raw socket bypass & vault read</td>
+            <td class="c-red">✗</td>
+            <td class="c-red">✗ Same UNIX user</td>
+            <td class="hl c-green">✓ XNU Seatbelt + <code>_paroled</code> UID</td>
+          </tr>
+          <tr>
+            <td>Blocks Same-Host Exfil (<code>POST api.github.com/gists</code>, foreign S3)</td>
+            <td class="c-red">✗</td>
+            <td class="c-red">✗ Blindly injects for host</td>
+            <td class="hl c-green">✓ L7 Tenant & AST Firewall</td>
+          </tr>
+          <tr>
+            <td>Works with AWS SigV4 (<code>boto3</code>) & SSE Streaming (Anthropic/OpenAI)</td>
+            <td class="c-green">✓</td>
+            <td class="c-red">✗ Breaks HMAC / stalls SSE</td>
+            <td class="hl c-green">✓ SigV4 Oracle + 0ms SSE Scrubber</td>
+          </tr>
+          <tr>
+            <td>Native TouchID prompt on <code>DELETE</code> / Stripe Refunds / MCP SQL</td>
+            <td class="c-red">✗</td>
+            <td class="c-red">✗</td>
+            <td class="hl c-green">✓ 60s Revocable Leases</td>
+          </tr>
+          <tr>
+            <td>NSA CNSA 2.0 Post-Quantum Vault & Audit Signatures</td>
+            <td class="c-red">✗</td>
+            <td class="c-red">✗</td>
+            <td class="hl c-green">✓ ML-KEM-1024 + ML-DSA-87</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="buy">
+      <h2 class="section-title">Open-Source Core. Native Mac App for $49 Once.</h2>
+      <p class="section-sub">Auditable MIT/Apache-2.0 Rust engine. Pay once for the native macOS Menu Bar experience — zero subscriptions, zero sales calls.</p>
+      <div class="pricing">
+        <div class="price-card">
+          <div>
+            <span class="mono-tag">OPEN SOURCE (MIT / APACHE-2.0)</span>
+            <h3><code>parole</code> CLI + <code>paroled</code></h3>
+            <div class="price-num">$0 <span>forever</span></div>
+            <ul class="feats">
+              <li>Full CNSA 2.0 Post-Quantum Vault (<code>ML-KEM-1024</code> + <code>AES-256-GCM</code>)</li>
+              <li>XNU Seatbelt & Linux Bubblewrap kernel sandboxing</li>
+              <li>L7 Semantic Firewall, AWS SigV4 Oracle & MCP <code>stdio</code> wrapper</li>
+              <li>CLI TouchID prompts, <code>parole watch</code> TUI & <code>ML-DSA-87</code> audit verifier</li>
+            </ul>
+          </div>
+          <a class="btn btn-outline" href="https://github.com/singularityguild/parole">View Source on GitHub →</a>
+        </div>
+
+        <div class="price-card featured">
+          <div>
+            <span class="mono-tag">LITTLE SNITCH FOR AI AGENTS</span>
+            <h3>Parole.app for macOS</h3>
+            <div class="price-num">$49 <span>one-time · lifetime license</span></div>
+            <ul class="feats">
+              <li>Native SwiftUI macOS Menu Bar live wiretap & exfil alert counter</li>
+              <li>Real-time 60s TouchID Lease countdowns + 1-click <strong>PANIC Revoke All</strong></li>
+              <li>1-Click Finder <code>.env</code> vault importer & CNSA 2.0 audit chain inspector</li>
+              <li>100% offline post-quantum <code>ML-DSA-87</code> license key — zero telemetry</li>
+              <li>Signed & notarized universal macOS bundle + automatic company invoice</li>
+            </ul>
+          </div>
+          <button class="btn btn-primary" id="buy-btn" onclick="startCheckout()">
+            Buy Lifetime License ($49) →
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <div>© 2026 Reasoning Limited · Built in Rust & SwiftUI</div>
+      <div>MIT / Apache-2.0 Core · Zero Cloud Honeypots</div>
+    </footer>
+  </div>
+
+  <script>
+    function copyInstall() {
+      const txt = document.getElementById('cli-cmd').innerText;
+      navigator.clipboard.writeText(txt);
+      const btn = document.querySelector('.copy-btn');
+      btn.innerText = 'Copied!';
+      setTimeout(() => btn.innerText = 'Copy', 1500);
+    }
+
+    async function startCheckout() {
+      const btn = document.getElementById('buy-btn');
+      const prev = btn.innerText;
+      btn.innerText = 'Redirecting to Stripe…';
+      try {
+        const res = await fetch('/api/checkout', { method: 'POST' });
+        const data = await res.json();
+        if (data.url) {
+          window.location.href = data.url;
+        } else {
+          alert(data.error || 'Checkout endpoint not configured yet.');
+          btn.innerText = prev;
+        }
+      } catch (e) {
+        alert('Connect the Cloudflare Worker (/api/checkout) with your STRIPE_SECRET_KEY to go live.');
+        btn.innerText = prev;
+      }
+    }
+  </script>
+</body>
+</html>

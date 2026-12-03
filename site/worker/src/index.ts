@@ -1,0 +1,272 @@
+import { ml_dsa87 } from "@noble/post-quantum/ml-dsa.js";
+
+export interface Env {
+  ASSETS: Fetcher;
+  STRIPE_SECRET_KEY: string;
+  STRIPE_WEBHOOK_SECRET: string;
+  PAROLE_VENDOR_PRIVATE_KEY: string;
+  RESEND_API_KEY?: string;
+  PRICE_CENTS: string;
+  PRODUCT_NAME: string;
+  DMG_DOWNLOAD_URL: string;
+}
+
+const LICENSE_CTX = new TextEncoder().encode("parole.pro.license.mldsa87.v1");
+const LICENSE_PREFIX = "PAROLE1.";
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+
+    // 1. Create $49 One-Time Stripe Checkout Session (with automatic PDF tax invoices)
+    if (url.pathname === "/api/checkout" && request.method === "POST") {
+      return handleCreateCheckout(request, env);
+    }
+
+    // 2. Instant post-redirect license retrieval (stateless, verified against Stripe API)
+    if (url.pathname === "/api/license" && request.method === "GET") {
+      return handleRetrieveLicense(url, env);
+    }
+
+    // 3. Stripe Webhook (`checkout.session.completed`) -> backup email delivery
+    if (url.pathname === "/api/webhook/stripe" && request.method === "POST") {
+      return handleStripeWebhook(request, env);
+    }
+
+    // 4. Static storefront assets (`index.html`, `success.html`)
+    return env.ASSETS.fetch(request);
+  },
+};
+
+async function handleCreateCheckout(request: Request, env: Env): Promise<Response> {
+  if (!env.STRIPE_SECRET_KEY) {
+    return jsonResp({ error: "Missing STRIPE_SECRET_KEY on Worker" }, 500);
+  }
+
+  const origin = new URL(request.url).origin;
+  const body = new URLSearchParams({
+    mode: "payment",
+    success_url: `${origin}/success.html?session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${origin}/#buy`,
+    "line_items[0][price_data][currency]": "usd",
+    "line_items[0][price_data][unit_amount]": env.PRICE_CENTS || "4900",
+    "line_items[0][price_data][product_data][name]":
+      env.PRODUCT_NAME || "Parole.app for macOS — Lifetime License",
+    "line_items[0][price_data][product_data][description]":
+      "Native macOS Menu Bar Wiretap, TouchID Lease Control & Offline NIST FIPS 204 ML-DSA-87 License Key.",
+    "line_items[0][quantity]": "1",
+    // Eliminates manual invoice/receipt support emails completely
+    "invoice_creation[enabled]": "true",
+    "automatic_tax[enabled]": "true",
+    allow_promotion_codes: "true",
+  });
+
+  const stripeRes = await fetch("https://api.stripe.com/v1/checkout/sessions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`,
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body: body.toString(),
+  });
+
+  const session: any = await stripeRes.json();
+  if (!stripeRes.ok) {
+    return jsonResp({ error: session?.error?.message || "Stripe error" }, 502);
+  }
+  return jsonResp({ url: session.url });
+}
+
+async function handleRetrieveLicense(url: URL, env: Env): Promise<Response> {
+  const sessionId = url.searchParams.get("session_id") || "";
+  if (!sessionId.startsWith("cs_")) {
+    return jsonResp({ error: "Invalid Stripe session_id" }, 400);
+  }
+
+  const stripeRes = await fetch(
+    `https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`,
+    {
+      headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}` },
+    }
+  );
+  const session: any = await stripeRes.json();
+  if (!stripeRes.ok || session.payment_status !== "paid") {
+    return jsonResp({ error: "Checkout session is not paid yet." }, 402);
+  }
+
+  const email = (
+    session.customer_details?.email ||
+    session.customer_email ||
+    "licensed-user@parole.sh"
+  ).toLowerCase();
+
+  const issued = await mintMlDsa87License(env.PAROLE_VENDOR_PRIVATE_KEY, email, session.id);
+  return jsonResp({
+    token: issued.token,
+    claims: issued.claims,
+    download_url: env.DMG_DOWNLOAD_URL,
+  });
+}
+
+async function handleStripeWebhook(request: Request, env: Env): Promise<Response> {
+  const sigHeader = request.headers.get("stripe-signature") || "";
+  const rawBody = await request.text();
+
+  const valid = await verifyStripeWebhookSignature(
+    rawBody,
+    sigHeader,
+    env.STRIPE_WEBHOOK_SECRET
+  );
+  if (!valid) {
+    return jsonResp({ error: "Invalid Stripe webhook signature" }, 400);
+  }
+
+  const event: any = JSON.parse(rawBody);
+  if (event.type === "checkout.session.completed") {
+    const session = event.data.object;
+    if (session.payment_status === "paid") {
+      const email = (
+        session.customer_details?.email ||
+        session.customer_email ||
+        ""
+      ).toLowerCase();
+
+      if (email && env.RESEND_API_KEY) {
+        const issued = await mintMlDsa87License(
+          env.PAROLE_VENDOR_PRIVATE_KEY,
+          email,
+          session.id
+        );
+        await fetch("https://api.resend.com/emails", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${env.RESEND_API_KEY}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            from: "Parole <licenses@parole.sh>",
+            to: [email],
+            subject: "Your Parole.app Lifetime License Key (ML-DSA-87)",
+            text: [
+              "Thanks for buying Parole.app for macOS!",
+              "",
+              `Download Parole.app (.dmg): ${env.DMG_DOWNLOAD_URL}`,
+              "",
+              "Open Parole in your macOS Menu Bar -> Pro tab -> Paste your offline ML-DSA-87 license key:",
+              "",
+              issued.token,
+              "",
+              "— the maintainer",
+            ].join("\n"),
+          }),
+        });
+      }
+    }
+  }
+
+  return jsonResp({ received: true });
+}
+
+/**
+ * Mints a NIST FIPS 204 ML-DSA-87 post-quantum license token byte-for-byte compatible
+ * with `parole_core::license::verify_license_token` in Rust.
+ */
+async function mintMlDsa87License(
+  privateKeyB64Url: string,
+  email: string,
+  stripeSessionId: string
+) {
+  const skBytes = base64UrlDecode(privateKeyB64Url.trim());
+  // Deterministic license_id per Stripe session so refreshing `/success.html` is idempotent
+  const sessionDigest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(stripeSessionId)
+  );
+  const shortHex = Array.from(new Uint8Array(sessionDigest).slice(0, 6))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+
+  const claims = {
+    license_id: `lic_${shortHex}`,
+    email,
+    tier: "pro_lifetime",
+    issued_at: new Date().toISOString(),
+    stripe_session_id: stripeSessionId,
+  };
+
+  const claimsBytes = new TextEncoder().encode(JSON.stringify(claims));
+  const signature = ml_dsa87.sign(claimsBytes, skBytes, { context: LICENSE_CTX });
+
+  const token = `${LICENSE_PREFIX}${base64UrlEncode(claimsBytes)}.${base64UrlEncode(signature)}`;
+  return { token, claims };
+}
+
+async function verifyStripeWebhookSignature(
+  payload: string,
+  sigHeader: string,
+  secret: string
+): Promise<boolean> {
+  if (!sigHeader || !secret) return false;
+  const parts = Object.fromEntries(
+    sigHeader.split(",").map((kv) => {
+      const idx = kv.indexOf("=");
+      return idx > 0 ? [kv.slice(0, idx).trim(), kv.slice(idx + 1).trim()] : ["", ""];
+    })
+  );
+  const timestamp = parts["t"];
+  const v1 = parts["v1"];
+  if (!timestamp || !v1) return false;
+
+  // Reject replay attacks older than 5 minutes
+  const ageSec = Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp));
+  if (!Number.isFinite(ageSec) || ageSec > 300) return false;
+
+  const signedPayload = `${timestamp}.${payload}`;
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(signedPayload));
+  const expectedHex = Array.from(new Uint8Array(mac))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+
+  return timingSafeEqualAscii(expectedHex, v1);
+}
+
+function timingSafeEqualAscii(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function base64UrlEncode(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64UrlDecode(str: string): Uint8Array {
+  const padded = str.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((str.length + 3) % 4);
+  const binary = atob(padded);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function jsonResp(obj: unknown, status = 200): Response {
+  return new Response(JSON.stringify(obj), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}

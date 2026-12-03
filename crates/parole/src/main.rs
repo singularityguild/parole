@@ -1,0 +1,699 @@
+mod daemon_server;
+mod demo;
+mod mcp_runner;
+
+use anyhow::{anyhow, Context, Result};
+use clap::{Parser, Subcommand};
+use daemon_server::{
+    control_sock_path, ensure_daemon_running_locked, run_daemon, send_control_request,
+};
+use parole_core::audit::{verify_audit_ledger, SignedAuditEntry};
+use parole_core::events::{ControlRequest, ControlResponse, EventVerdict, WiretapEvent};
+use parole_core::license::{generate_vendor_keypair, issue_license_token, verify_license_token};
+use parole_core::policy::ParolePolicyConfig;
+use parole_core::sandbox::{
+    child_proxy_env, generate_launchd_plist, generate_linux_bwrap_args,
+    generate_macos_seatbelt_profile,
+};
+use parole_core::tls::MitmCertificateAuthority;
+use parole_core::touchid::TouchIdMode;
+use parole_core::vault::{migrate_dotenv_file, VaultStore};
+use parole_core::{default_parole_home, DEFAULT_PROXY_PORT};
+use std::fs;
+use std::io::{self, BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "parole",
+    version,
+    about = "Stop handing agents your .env. Put them on parole.",
+    long_about = "CNSA 2.0 Post-Quantum capability broker, L7 semantic action firewall, MCP guardrail, SigV4 signing oracle, and macOS TouchID gate."
+)]
+struct Cli {
+    /// Override Parole state directory (default: ~/.parole)
+    #[arg(long, global = true)]
+    home: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand, Debug)]
+enum Commands {
+    /// Scan a .env file, move real secrets into the CNSA 2.0 encrypted vault, and write phantom tokens
+    Init {
+        #[arg(long, default_value = ".env")]
+        env: PathBuf,
+
+        #[arg(long = "github-org")]
+        github_orgs: Vec<String>,
+
+        #[arg(long = "s3-bucket")]
+        s3_buckets: Vec<String>,
+    },
+
+    /// Store or update a secret directly in the CNSA 2.0 vault without touching .env history
+    Set {
+        name: String,
+
+        #[arg(long)]
+        value: Option<String>,
+
+        #[arg(long = "host")]
+        hosts: Vec<String>,
+
+        #[arg(long)]
+        paired_key: Option<String>,
+    },
+
+    /// List vaulted secrets, phantom tokens, and pinned hosts (`--json` supported for UI apps)
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Remove a secret from the vault
+    Rm { name: String },
+
+    /// Run an agent or command inside Parole's kernel sandbox & capability proxy
+    Run {
+        #[arg(long)]
+        no_sandbox: bool,
+
+        #[arg(long)]
+        allow_localhost: bool,
+
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        argv: Vec<String>,
+    },
+
+    /// Wrap a Model Context Protocol (MCP) `stdio` server with L7 tool gating & TouchID leases
+    Mcp {
+        #[arg(long)]
+        no_sandbox: bool,
+
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        argv: Vec<String>,
+    },
+
+    /// Live Little-Snitch-style wiretap of every HTTP & MCP call, block, and TouchID lease
+    Watch,
+
+    /// Verify or inspect the tamper-evident `SHA-384` + `ML-DSA-87` post-quantum audit ledger
+    Audit {
+        #[command(subcommand)]
+        action: AuditAction,
+    },
+
+    /// Manage or verify offline `ML-DSA-87` post-quantum Pro licenses (`Parole.app`)
+    License {
+        #[command(subcommand)]
+        action: LicenseAction,
+    },
+
+    /// List active TouchID capability leases
+    Leases,
+
+    /// Instantly revoke an active lease (or `--all`)
+    Revoke {
+        id: Option<String>,
+
+        #[arg(long)]
+        all: bool,
+    },
+
+    /// Run the `paroled` broker daemon in the foreground
+    Daemon {
+        #[arg(long, default_value_t = DEFAULT_PROXY_PORT)]
+        port: u16,
+
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
+
+    /// Check `paroled` broker & CNSA 2.0 cryptographic status
+    Status,
+
+    /// Stop the running `paroled` daemon
+    Stop,
+
+    /// Print macOS `launchd` plist for dedicated `_paroled` UID separation
+    Service {
+        #[arg(long, default_value_t = DEFAULT_PROXY_PORT)]
+        port: u16,
+    },
+
+    /// Run the end-to-end 8-stage CNSA 2.0 Post-Quantum & Prompt-Injection live showcase
+    Demo {
+        #[arg(long)]
+        headless: bool,
+    },
+
+    /// Shorthand: `parole claude` -> `parole run -- claude`
+    #[command(external_subcommand)]
+    External(Vec<String>),
+}
+
+#[derive(Subcommand, Debug)]
+enum AuditAction {
+    /// Cryptographically verify every SHA-384 link & ML-DSA-87 signature in audit.jsonl
+    Verify,
+    /// Show the most recent N signed audit entries
+    Tail {
+        #[arg(short = 'n', long, default_value_t = 20)]
+        limit: usize,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum LicenseAction {
+    /// Generate a fresh vendor `ML-DSA-87` keypair for signing $49 Parole Pro licenses
+    Keygen,
+    /// Issue a signed offline `PAROLE1....` license key (used by Stripe webhook or CLI)
+    Issue {
+        #[arg(long, env = "PAROLE_VENDOR_PRIVATE_KEY")]
+        private_key: String,
+        #[arg(long)]
+        email: String,
+        #[arg(long, default_value = "pro_lifetime")]
+        tier: String,
+        #[arg(long)]
+        stripe_session: Option<String>,
+    },
+    /// Verify a `PAROLE1....` license token offline against an `ML-DSA-87` public key
+    Verify {
+        #[arg(long, env = "PAROLE_VENDOR_PUBLIC_KEY")]
+        public_key: String,
+        token: String,
+    },
+    /// Activate and persist a `PAROLE1....` license locally for `Parole.app`
+    Activate {
+        #[arg(long, env = "PAROLE_VENDOR_PUBLIC_KEY")]
+        public_key: String,
+        token: String,
+    },
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "parole=warn,parole_core=warn".into()),
+        )
+        .init();
+
+    let cli = Cli::parse();
+    let home = match cli.home {
+        Some(h) => h,
+        None => default_parole_home()?,
+    };
+
+    match cli.command {
+        Commands::Init {
+            env,
+            github_orgs,
+            s3_buckets,
+        } => cmd_init(&home, &env, github_orgs, s3_buckets).await,
+        Commands::Set {
+            name,
+            value,
+            hosts,
+            paired_key,
+        } => cmd_set(&home, &name, value, hosts, paired_key).await,
+        Commands::List { json } => cmd_list(&home, json),
+        Commands::Rm { name } => cmd_rm(&home, &name).await,
+        Commands::Run {
+            no_sandbox,
+            allow_localhost,
+            argv,
+        } => cmd_run(&home, no_sandbox, allow_localhost, &argv).await,
+        Commands::Mcp { no_sandbox, argv } => {
+            mcp_runner::run_mcp_stdio_firewall(&home, no_sandbox, &argv).await
+        }
+        Commands::External(argv) => cmd_run(&home, false, true, &argv).await,
+        Commands::Watch => cmd_watch(&home).await,
+        Commands::Audit { action } => cmd_audit(&home, action),
+        Commands::License { action } => cmd_license(&home, action),
+        Commands::Leases => cmd_leases(&home).await,
+        Commands::Revoke { id, all } => cmd_revoke(&home, id, all).await,
+        Commands::Daemon { port, config } => {
+            run_daemon(home, port, config, TouchIdMode::from_env()).await
+        }
+        Commands::Status => cmd_status(&home).await,
+        Commands::Stop => cmd_stop(&home).await,
+        Commands::Service { port } => cmd_service(&home, port),
+        Commands::Demo { headless } => demo::run_live_demo(headless).await,
+    }
+}
+
+async fn cmd_init(
+    home: &Path,
+    dotenv_path: &Path,
+    github_orgs: Vec<String>,
+    s3_buckets: Vec<String>,
+) -> Result<()> {
+    let vault = VaultStore::open(home)?;
+    let _ca = MitmCertificateAuthority::load_or_init(home)?;
+
+    if dotenv_path.exists() {
+        let migrated = migrate_dotenv_file(dotenv_path, &vault)?;
+        if migrated.is_empty() {
+            println!(
+                "\x1b[33m!\x1b[0m No unmigrated secrets found in {} (already phantomized or empty).",
+                dotenv_path.display()
+            );
+        } else {
+            println!(
+                "\x1b[1;32m✓ Vaulted {} secret(s) from {}\x1b[0m [{}]:",
+                migrated.len(),
+                dotenv_path.display(),
+                vault.crypto_suite()
+            );
+            for m in &migrated {
+                println!(
+                    "  • \x1b[1m{:<24}\x1b[0m -> \x1b[36m{}\x1b[0m  \x1b[90m(pinned: {:?})\x1b[0m",
+                    m.name, m.phantom_token, m.allowed_hosts
+                );
+            }
+        }
+    } else {
+        println!(
+            "\x1b[33m!\x1b[0m No {} found in current directory; initialized CNSA 2.0 vault at {}.",
+            dotenv_path.display(),
+            home.display()
+        );
+    }
+
+    let policy_path = PathBuf::from("parole.toml");
+    if !policy_path.exists() || !github_orgs.is_empty() || !s3_buckets.is_empty() {
+        let mut cfg = ParolePolicyConfig::load_merged(home, Some(&policy_path));
+        if !github_orgs.is_empty() {
+            cfg.github.allowed_orgs = github_orgs;
+        }
+        if !s3_buckets.is_empty() {
+            cfg.aws.allowed_s3_buckets = s3_buckets;
+        }
+        let toml_str = toml::to_string_pretty(&cfg)?;
+        fs::write(&policy_path, toml_str)?;
+        let global_cfg = home.join("parole.toml");
+        if !global_cfg.exists() {
+            let _ = fs::copy(&policy_path, &global_cfg);
+        }
+        println!("\x1b[1;32m✓ Wrote L7 capability policy to parole.toml\x1b[0m");
+    }
+
+    let _ = send_control_request(home, &ControlRequest::ReloadVault).await;
+
+    println!("\nNext: run your agent on parole:\n  \x1b[1;97mparole claude\x1b[0m   or   \x1b[1;97mparole run -- <cmd>\x1b[0m");
+    Ok(())
+}
+
+async fn cmd_set(
+    home: &Path,
+    name: &str,
+    value: Option<String>,
+    hosts: Vec<String>,
+    paired_key: Option<String>,
+) -> Result<()> {
+    let secret_val = match value {
+        Some(v) => v,
+        None => {
+            eprint!("Enter secret value for {}: ", name);
+            io::stderr().flush()?;
+            let mut line = String::new();
+            io::stdin().read_line(&mut line)?;
+            line.trim_end_matches(&['\r', '\n'][..]).to_string()
+        }
+    };
+    if secret_val.is_empty() {
+        return Err(anyhow!("secret value cannot be empty"));
+    }
+
+    let vault = VaultStore::open(home)?;
+    let explicit_hosts = if hosts.is_empty() { None } else { Some(hosts) };
+    let rec = vault.upsert_secret(name, &secret_val, explicit_hosts, paired_key)?;
+    let _ = send_control_request(home, &ControlRequest::ReloadVault).await;
+
+    println!(
+        "\x1b[1;32m✓ Stored {}\x1b[0m [{} | {}]",
+        rec.name,
+        rec.provider.as_str(),
+        vault.crypto_suite()
+    );
+    println!(
+        "  Phantom token for .env: \x1b[36m{}={}\x1b[0m",
+        rec.name, rec.phantom_token
+    );
+    println!("  Pinned hosts:           {:?}", rec.allowed_hosts);
+    Ok(())
+}
+
+fn cmd_list(home: &Path, json_out: bool) -> Result<()> {
+    let vault = VaultStore::open(home)?;
+    let secrets = vault.list_secrets()?;
+    if json_out {
+        let safe_items: Vec<serde_json::Value> = secrets
+            .iter()
+            .map(|s| {
+                serde_json::json!({
+                    "name": s.name,
+                    "provider": s.provider.as_str(),
+                    "phantom_token": s.phantom_token,
+                    "allowed_hosts": s.allowed_hosts,
+                    "created_at": s.created_at,
+                })
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&safe_items)?);
+        return Ok(());
+    }
+    if secrets.is_empty() {
+        println!(
+            "No secrets stored in {}. Run `parole init` or `parole set <NAME>`.",
+            home.display()
+        );
+        return Ok(());
+    }
+    println!(
+        "\x1b[1m{:<26} {:<15} {:<38} {}\x1b[0m",
+        "NAME", "PROVIDER", "PHANTOM TOKEN", "PINNED HOSTS"
+    );
+    for s in secrets {
+        println!(
+            "{:<26} {:<15} \x1b[36m{:<38}\x1b[0m {:?}",
+            s.name,
+            s.provider.as_str(),
+            s.phantom_token,
+            s.allowed_hosts
+        );
+    }
+    Ok(())
+}
+
+async fn cmd_rm(home: &Path, name: &str) -> Result<()> {
+    let vault = VaultStore::open(home)?;
+    if vault.remove_secret(name)? {
+        let _ = send_control_request(home, &ControlRequest::ReloadVault).await;
+        println!("\x1b[1;32m✓ Removed {}\x1b[0m", name);
+    } else {
+        println!("Secret '{}' not found.", name);
+    }
+    Ok(())
+}
+
+async fn cmd_run(
+    home: &Path,
+    no_sandbox: bool,
+    allow_localhost: bool,
+    argv: &[String],
+) -> Result<()> {
+    if argv.is_empty() {
+        return Err(anyhow!("missing command to run"));
+    }
+
+    let ca = MitmCertificateAuthority::load_or_init(home)?;
+    let daemon_info = ensure_daemon_running_locked(home).await?;
+    let _ = send_control_request(home, &ControlRequest::ReloadVault).await;
+
+    let envs = child_proxy_env(
+        daemon_info.proxy_port,
+        &ca.ca_cert_path,
+        &ca.ca_bundle_path,
+    );
+
+    let mut child_cmd = if !no_sandbox && cfg!(target_os = "macos") {
+        let profile =
+            generate_macos_seatbelt_profile(home, daemon_info.proxy_port, allow_localhost);
+        let mut c = Command::new("/usr/bin/sandbox-exec");
+        c.arg("-p").arg(profile).args(argv);
+        c
+    } else if !no_sandbox && cfg!(target_os = "linux") && Path::new("/usr/bin/bwrap").exists() {
+        let bwrap_args = generate_linux_bwrap_args(home, argv);
+        let mut c = Command::new("/usr/bin/bwrap");
+        c.args(bwrap_args);
+        c
+    } else {
+        let mut c = Command::new(&argv[0]);
+        if argv.len() > 1 {
+            c.args(&argv[1..]);
+        }
+        c
+    };
+
+    for (k, v) in envs {
+        child_cmd.env(k, v);
+    }
+
+    let vault = VaultStore::open(home)?;
+    for sec in vault.list_secrets()? {
+        if std::env::var_os(&sec.name).is_none() {
+            child_cmd.env(&sec.name, &sec.phantom_token);
+        }
+    }
+
+    let status = child_cmd
+        .status()
+        .with_context(|| format!("failed to execute '{}'", argv[0]))?;
+    std::process::exit(status.code().unwrap_or(1));
+}
+
+async fn cmd_watch(home: &Path) -> Result<()> {
+    let info = ensure_daemon_running_locked(home).await?;
+    println!(
+        "\x1b[1;36m● parole wiretap\x1b[0m connected to paroled (pid {}, proxy 127.0.0.1:{}) — Ctrl+C to exit\n",
+        info.pid, info.proxy_port
+    );
+
+    let sock = control_sock_path(home);
+    let stream = UnixStream::connect(&sock).await?;
+    let (reader, mut writer) = stream.into_split();
+    let sub = format!("{}\n", serde_json::to_string(&ControlRequest::SubscribeEvents)?);
+    writer.write_all(sub.as_bytes()).await?;
+
+    let mut lines = BufReader::new(reader).lines();
+    while let Some(line) = lines.next_line().await? {
+        if let Ok(ControlResponse::Event { event }) = serde_json::from_str::<ControlResponse>(&line)
+        {
+            print_wiretap_event(&event);
+        }
+    }
+    Ok(())
+}
+
+fn print_wiretap_event(ev: &WiretapEvent) {
+    let ts = ev.timestamp.format("%H:%M:%S");
+    let (badge, color) = match ev.verdict {
+        EventVerdict::Allowed => ("ALLOW  ", "\x1b[1;32m"),
+        EventVerdict::AllowedPassthrough => ("PASS   ", "\x1b[90m"),
+        EventVerdict::AllowedLease => ("LEASE  ", "\x1b[1;36m"),
+        EventVerdict::ApprovedTouchId => ("TOUCHID", "\x1b[1;35m"),
+        EventVerdict::DeniedTouchId => ("DENIED ", "\x1b[1;31m"),
+        EventVerdict::BlockedPolicy => ("BLOCKED", "\x1b[1;31m"),
+        EventVerdict::BlockedExfil => ("EXFIL! ", "\x1b[1;41;97m"),
+    };
+
+    let mut tags = Vec::new();
+    if !ev.secrets_used.is_empty() {
+        tags.push(format!("keys={}", ev.secrets_used.join(",")));
+    }
+    if ev.sigv4_signed {
+        tags.push("sigv4".to_string());
+    }
+    if ev.response_scrubbed {
+        tags.push("scrubbed".to_string());
+    }
+    let tag_str = if tags.is_empty() {
+        String::new()
+    } else {
+        format!(" \x1b[33m[{}]\x1b[0m", tags.join(" "))
+    };
+
+    println!(
+        "\x1b[90m{}\x1b[0m {}{}\x1b[0m {:<6} {}{} \x1b[90m({} -> {}ms)\x1b[0m{} — {}",
+        ts,
+        color,
+        badge,
+        ev.method,
+        ev.host,
+        ev.path,
+        ev.status_code,
+        ev.latency_ms,
+        tag_str,
+        ev.reason
+    );
+}
+
+fn cmd_audit(home: &Path, action: AuditAction) -> Result<()> {
+    match action {
+        AuditAction::Verify => {
+            let report = verify_audit_ledger(home)?;
+            println!("\x1b[1;32m✓ CNSA 2.0 Audit Ledger Verified\x1b[0m");
+            println!("  Entries verified:       {}", report.entries_verified);
+            println!("  Signature algorithm:    ML-DSA-87 (NIST FIPS 204)");
+            println!("  Hash chain algorithm:   SHA-384 (NIST FIPS 180-4)");
+            println!("  Public key fingerprint: {}", report.public_key_fingerprint_sha384);
+            println!("  Tip hash (SHA-384):     {}", report.tip_hash_sha384);
+        }
+        AuditAction::Tail { limit } => {
+            let log_path = home.join("audit.jsonl");
+            if !log_path.exists() {
+                println!("No audit entries recorded yet at {}.", log_path.display());
+                return Ok(());
+            }
+            let file = fs::File::open(&log_path)?;
+            let all_lines: Vec<String> = io::BufReader::new(file)
+                .lines()
+                .map_while(Result::ok)
+                .filter(|l| !l.trim().is_empty())
+                .collect();
+            let start = all_lines.len().saturating_sub(limit);
+            for l in &all_lines[start..] {
+                if let Ok(entry) = serde_json::from_str::<SignedAuditEntry>(l) {
+                    print!("#{:05} [sha384:{}..] ", entry.seq, &entry.entry_hash_sha384[..12]);
+                    print_wiretap_event(&entry.event);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn cmd_license(home: &Path, action: LicenseAction) -> Result<()> {
+    match action {
+        LicenseAction::Keygen => {
+            let kp = generate_vendor_keypair()?;
+            println!("{}", serde_json::to_string_pretty(&kp)?);
+        }
+        LicenseAction::Issue {
+            private_key,
+            email,
+            tier,
+            stripe_session,
+        } => {
+            let (token, claims) =
+                issue_license_token(&private_key, &email, &tier, stripe_session)?;
+            let out = serde_json::json!({
+                "token": token,
+                "claims": claims,
+                "algorithm": "ML-DSA-87"
+            });
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        LicenseAction::Verify { public_key, token } => {
+            let claims = verify_license_token(&public_key, &token)?;
+            println!("\x1b[1;32m✓ Valid ML-DSA-87 Parole Pro License\x1b[0m");
+            println!("{}", serde_json::to_string_pretty(&claims)?);
+        }
+        LicenseAction::Activate { public_key, token } => {
+            let claims = verify_license_token(&public_key, &token)?;
+            fs::create_dir_all(home)?;
+            let saved = serde_json::json!({
+                "token": token.trim(),
+                "public_key": public_key.trim(),
+                "claims": claims,
+            });
+            let path = home.join("pro_license.json");
+            fs::write(&path, serde_json::to_string_pretty(&saved)?)?;
+            println!(
+                "\x1b[1;32m✓ Activated Parole Pro ({}) for {}\x1b[0m",
+                claims.tier, claims.email
+            );
+        }
+    }
+    Ok(())
+}
+
+async fn cmd_leases(home: &Path) -> Result<()> {
+    match send_control_request(home, &ControlRequest::ListLeases).await? {
+        ControlResponse::Leases { leases } => {
+            if leases.is_empty() {
+                println!("No active capability leases.");
+            } else {
+                println!(
+                    "\x1b[1m{:<10} {:<12} {:<36} {}\x1b[0m",
+                    "ID", "EXPIRES IN", "SCOPE", "SUMMARY"
+                );
+                let now = chrono::Utc::now();
+                for l in leases {
+                    let rem = (l.expires_at - now).num_seconds().max(0);
+                    println!(
+                        "\x1b[36m{:<10}\x1b[0m {:<12} {:<36} {}",
+                        l.id,
+                        format!("{}s", rem),
+                        l.scope_key,
+                        l.summary
+                    );
+                }
+            }
+        }
+        other => println!("{:?}", other),
+    }
+    Ok(())
+}
+
+async fn cmd_revoke(home: &Path, id: Option<String>, all: bool) -> Result<()> {
+    let req = if all {
+        ControlRequest::RevokeAllLeases
+    } else if let Some(lease_id) = id {
+        ControlRequest::RevokeLease { id: lease_id }
+    } else {
+        return Err(anyhow!("specify a lease ID or pass `--all`"));
+    };
+
+    match send_control_request(home, &req).await? {
+        ControlResponse::Revoked { count } => {
+            println!("\x1b[1;32m✓ Revoked {} lease(s)\x1b[0m", count);
+        }
+        other => println!("{:?}", other),
+    }
+    Ok(())
+}
+
+async fn cmd_status(home: &Path) -> Result<()> {
+    match send_control_request(home, &ControlRequest::Ping).await {
+        Ok(ControlResponse::Pong {
+            pid,
+            proxy_addr,
+            secrets_loaded,
+            active_leases,
+            crypto_suite,
+        }) => {
+            println!("\x1b[1;32m● paroled is running\x1b[0m");
+            println!("  PID:            {}", pid);
+            println!("  Proxy:          http://{}", proxy_addr);
+            println!("  Crypto suite:   {}", crypto_suite);
+            println!("  Secrets loaded: {}", secrets_loaded);
+            println!("  Active leases:  {}", active_leases);
+        }
+        _ => {
+            println!(
+                "\x1b[90m○ paroled is stopped\x1b[0m (auto-starts on `parole run` or `parole watch`)"
+            );
+        }
+    }
+    Ok(())
+}
+
+async fn cmd_stop(home: &Path) -> Result<()> {
+    match send_control_request(home, &ControlRequest::Shutdown).await {
+        Ok(_) => println!("\x1b[1;32m✓ Stopped paroled\x1b[0m"),
+        Err(_) => println!("paroled is not running."),
+    }
+    Ok(())
+}
+
+fn cmd_service(home: &Path, port: u16) -> Result<()> {
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("/usr/local/bin/paroled"));
+    let paroled_bin = exe.with_file_name("paroled");
+    let plist = generate_launchd_plist(&paroled_bin, home, port);
+    println!(
+        "# Save to /Library/LaunchDaemons/sh.parole.paroled.plist for multi-UID separation:\n"
+    );
+    println!("{}", plist);
+    Ok(())
+}
