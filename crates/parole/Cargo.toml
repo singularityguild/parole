@@ -1,6 +1,7 @@
 [package]
 name = "parole"
-description = "Stop handing agents your .env. Put them on parole — zero-secret capability broker, L7 action firewall, and TouchID gate."
+description = "Stop handing agents your .env. Local secret broker, same-site misuse firewall, and Touch ID gate for AI agents."
+readme = "../../README.md"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

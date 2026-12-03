@@ -36,12 +36,31 @@ pub fn control_sock_path(parole_home: &Path) -> PathBuf {
     parole_home.join("run").join("control.sock")
 }
 
+/// macOS limits Unix socket paths to 104 bytes (Linux: 108). Past that, `bind` fails inside the
+/// detached daemon and the client used to just time out, so check up front with a clear message.
+pub fn check_control_sock_path(parole_home: &Path) -> Result<()> {
+    const MAX_SUN_PATH: usize = if cfg!(target_os = "macos") { 103 } else { 107 };
+    let p = control_sock_path(parole_home);
+    let len = p.as_os_str().len();
+    if len > MAX_SUN_PATH {
+        anyhow::bail!(
+            "parole home path is too long for a Unix socket ({} bytes, limit {}): {}\n\
+             Use a shorter --home / PAROLE_HOME.",
+            len,
+            MAX_SUN_PATH,
+            p.display()
+        );
+    }
+    Ok(())
+}
+
 pub async fn run_daemon(
     parole_home: PathBuf,
     port: u16,
     project_config: Option<PathBuf>,
     touchid_mode: TouchIdMode,
 ) -> Result<()> {
+    check_control_sock_path(&parole_home)?;
     let run_dir = parole_home.join("run");
     fs::create_dir_all(&run_dir)?;
     #[cfg(unix)]
@@ -67,9 +86,22 @@ pub async fn run_daemon(
         Vec::new(),
     )?);
 
-    let tcp_listener = TcpListener::bind(("127.0.0.1", port))
-        .await
-        .with_context(|| format!("failed to bind proxy listener on 127.0.0.1:{}", port))?;
+    // The default port may be held by another parole home's daemon (or anything else): fall
+    // back to a free port. Clients read the real port from runtime info, and the sandbox
+    // profile is generated from it.
+    let tcp_listener = match TcpListener::bind(("127.0.0.1", port)).await {
+        Ok(l) => l,
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && port != 0 => {
+            warn!("port {} in use; using a free port instead", port);
+            TcpListener::bind(("127.0.0.1", 0))
+                .await
+                .context("failed to bind proxy listener on a free port")?
+        }
+        Err(e) => {
+            return Err(e)
+                .with_context(|| format!("failed to bind proxy listener on 127.0.0.1:{}", port))
+        }
+    };
     let actual_port = tcp_listener.local_addr()?.port();
 
     let unix_listener = UnixListener::bind(&sock_path)
@@ -162,13 +194,56 @@ async fn handle_control_client(
 
         match req {
             ControlRequest::Ping => {
+                let egress_mode = state.policy.read().egress.mode;
                 let resp = ControlResponse::Pong {
                     pid: std::process::id(),
                     proxy_addr: format!("127.0.0.1:{}", proxy_port),
                     secrets_loaded: state.secrets.read().len(),
                     active_leases: state.leases.list_active().len(),
                     crypto_suite: CNSA2_SUITE_ID.to_string(),
+                    egress_mode,
                 };
+                writer
+                    .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
+                    .await?;
+            }
+            ControlRequest::SetEgressMode { mode } => {
+                {
+                    let mut pol = state.policy.write();
+                    pol.egress.mode = mode;
+                    persist_global_policy(&state.parole_home, &pol);
+                }
+                let resp = ControlResponse::Ok;
+                writer
+                    .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
+                    .await?;
+            }
+            ControlRequest::AllowHost { host } => {
+                let clean = host.split(':').next().unwrap_or(&host).trim().to_ascii_lowercase();
+                if !clean.is_empty() {
+                    let mut pol = state.policy.write();
+                    pol.egress.blocked_hosts.retain(|h| !h.eq_ignore_ascii_case(&clean));
+                    if !pol.egress.allowed_hosts.iter().any(|h| h.eq_ignore_ascii_case(&clean)) {
+                        pol.egress.allowed_hosts.push(clean);
+                    }
+                    persist_global_policy(&state.parole_home, &pol);
+                }
+                let resp = ControlResponse::Ok;
+                writer
+                    .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
+                    .await?;
+            }
+            ControlRequest::BlockHost { host } => {
+                let clean = host.split(':').next().unwrap_or(&host).trim().to_ascii_lowercase();
+                if !clean.is_empty() {
+                    let mut pol = state.policy.write();
+                    pol.egress.allowed_hosts.retain(|h| !h.eq_ignore_ascii_case(&clean));
+                    if !pol.egress.blocked_hosts.iter().any(|h| h.eq_ignore_ascii_case(&clean)) {
+                        pol.egress.blocked_hosts.push(clean);
+                    }
+                    persist_global_policy(&state.parole_home, &pol);
+                }
+                let resp = ControlResponse::Ok;
                 writer
                     .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
                     .await?;
@@ -245,6 +320,12 @@ async fn handle_control_client(
     Ok(())
 }
 
+fn persist_global_policy(parole_home: &Path, cfg: &ParolePolicyConfig) {
+    if let Ok(s) = toml::to_string_pretty(cfg) {
+        let _ = fs::write(parole_home.join("parole.toml"), s);
+    }
+}
+
 #[allow(dead_code)]
 pub async fn send_control_request(
     parole_home: &Path,
@@ -270,6 +351,7 @@ pub async fn send_control_request(
 /// subagent processes never race to spawn duplicate daemons.
 #[allow(dead_code)]
 pub async fn ensure_daemon_running_locked(home: &Path) -> Result<DaemonRuntimeInfo> {
+    check_control_sock_path(home)?;
     if let Ok(ControlResponse::Pong { .. }) =
         send_control_request(home, &ControlRequest::Ping).await
     {
@@ -319,6 +401,11 @@ pub async fn ensure_daemon_running_locked(home: &Path) -> Result<DaemonRuntimeIn
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    // Keep the daemon's errors so a failed start can say why instead of just timing out.
+    let log_path = run_dir.join("daemon.log");
+    if let Ok(log) = fs::File::create(&log_path) {
+        cmd.stderr(Stdio::from(log));
+    }
 
     let project_cfg = PathBuf::from("parole.toml");
     if project_cfg.exists() {
@@ -348,6 +435,13 @@ pub async fn ensure_daemon_running_locked(home: &Path) -> Result<DaemonRuntimeIn
     #[cfg(unix)]
     unsafe {
         libc::flock(lock_file.as_raw_fd(), libc::LOCK_UN);
+    }
+    if result.is_err() {
+        let tail = fs::read_to_string(&log_path).unwrap_or_default();
+        let tail = tail.trim();
+        if !tail.is_empty() {
+            return Err(anyhow!("paroled failed to start:\n{}", tail));
+        }
     }
     result
 }

@@ -1,4 +1,5 @@
 use crate::sigv4::{compute_sigv4_authorization, parse_sigv4_authorization};
+use crate::policy::InjectionPolicy;
 use crate::vault::{host_matches_pattern, ProviderKind, SecretRecord};
 use anyhow::Result;
 use base64::{
@@ -94,6 +95,22 @@ fn find_encoded_exfil<'a>(
     None
 }
 
+/// Headers into which a phantom token is swapped for the real value by default. A phantom found
+/// anywhere else (other headers, the query string, the body) is forwarded unchanged: swapping
+/// it there would let an agent write the real key into data the service stores and later
+/// returns in a form the response scrubber does not recognise (an issue body, a commit
+/// message, base64 file contents).
+pub const DEFAULT_INJECTION_HEADERS: &[&str] = &[
+    "authorization",
+    "x-api-key",
+    "api-key",
+    "x-auth-token",
+    "x-access-token",
+    "x-api-token",
+    "private-token",
+    "x-goog-api-key",
+];
+
 pub fn inspect_and_inject_request(
     method: &str,
     host: &str,
@@ -102,6 +119,29 @@ pub fn inspect_and_inject_request(
     body: &mut Bytes,
     secrets: &[SecretRecord],
     extra_host_overrides: &std::collections::BTreeMap<String, Vec<String>>,
+) -> Result<CredentialTransform> {
+    inspect_and_inject_request_with(
+        method,
+        host,
+        path_and_query,
+        headers,
+        body,
+        secrets,
+        extra_host_overrides,
+        &InjectionPolicy::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn inspect_and_inject_request_with(
+    method: &str,
+    host: &str,
+    path_and_query: &mut String,
+    headers: &mut HeaderMap,
+    body: &mut Bytes,
+    secrets: &[SecretRecord],
+    extra_host_overrides: &std::collections::BTreeMap<String, Vec<String>>,
+    injection: &InjectionPolicy,
 ) -> Result<CredentialTransform> {
     if secrets.is_empty() {
         return Ok(CredentialTransform::Passthrough);
@@ -263,7 +303,7 @@ pub fn inspect_and_inject_request(
                     encoding_detected: enc,
                 });
             }
-            if path_and_query.contains(&rec.phantom_token) {
+            if injection.allows_query(&rec.name) && path_and_query.contains(&rec.phantom_token) {
                 *path_and_query = path_and_query.replace(&rec.phantom_token, &rec.real_value);
                 push_unique(&mut matched_secrets, rec.name.clone());
                 if !matched_providers.contains(&rec.provider) {
@@ -273,7 +313,8 @@ pub fn inspect_and_inject_request(
         }
 
         // Headers
-        for (_h_name, h_val) in headers.iter_mut() {
+        for (h_name, h_val) in headers.iter_mut() {
+            let inject_here = injection.allows_header(h_name.as_str());
             if let Ok(s) = h_val.to_str() {
                 if let Some(enc) = find_encoded_exfil(s, &sigs) {
                     if !allowed {
@@ -285,7 +326,7 @@ pub fn inspect_and_inject_request(
                             encoding_detected: enc,
                         });
                     }
-                    if s.contains(&rec.phantom_token) {
+                    if inject_here && s.contains(&rec.phantom_token) {
                         let replaced = s.replace(&rec.phantom_token, &rec.real_value);
                         if let Ok(new_hv) = HeaderValue::from_str(&replaced) {
                             *h_val = new_hv;
@@ -312,7 +353,7 @@ pub fn inspect_and_inject_request(
                     });
                 }
                 if let Ok(orig_body_str) = std::str::from_utf8(body) {
-                    if orig_body_str.contains(&rec.phantom_token) {
+                    if injection.allows_body(&rec.name) && orig_body_str.contains(&rec.phantom_token) {
                         let replaced = orig_body_str.replace(&rec.phantom_token, &rec.real_value);
                         *body = Bytes::from(replaced);
                         if headers.contains_key(http::header::CONTENT_LENGTH) {

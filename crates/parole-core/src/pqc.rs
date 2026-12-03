@@ -169,7 +169,7 @@ impl CnsaVaultKeyring {
     }
 
     /// Seals plaintext bytes using a fresh per-write hybrid encapsulation:
-    /// `ML-KEM-1024.Encaps` + ephemeral `X25519` + OS Keychain pepper -> `HKDF-SHA-384` -> `AES-256-GCM`
+    /// `ML-KEM-1024.Encaps` + ephemeral `X25519` + vault master-key pepper -> `HKDF-SHA-384` -> `AES-256-GCM`
     pub fn seal(&self, plaintext: &[u8], aad_context: &[u8]) -> Result<Cnsa2EncryptedEnvelope> {
         let mut ek_arr = [0u8; ml_kem_1024::EK_LEN];
         ek_arr.copy_from_slice(&self.mlkem_ek_bytes);

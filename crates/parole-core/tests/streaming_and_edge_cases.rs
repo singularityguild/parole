@@ -40,9 +40,11 @@ async fn sse_event_stream_flushes_immediately_and_scrubs_split_secrets() {
     let tls_cfg = ca.server_config_for_host("api.anthropic.com").unwrap();
     let acceptor = TlsAcceptor::from(tls_cfg);
 
+    // Accept every connection: Parole probes the upstream's TLS key exchange with its own
+    // handshake before forwarding, so the request arrives on a second connection.
     tokio::spawn(async move {
-        if let Ok((stream, _)) = up_listener.accept().await {
-            let tls = acceptor.accept(stream).await.unwrap();
+        while let Ok((stream, _)) = up_listener.accept().await {
+            let Ok(tls) = acceptor.accept(stream).await else { continue };
             let svc = service_fn(|_req: Request<Incoming>| async move {
                 // Split the secret mid-token across two separate TCP chunks before '\n'!
                 let chunks = vec![

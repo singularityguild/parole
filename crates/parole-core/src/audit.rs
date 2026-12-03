@@ -1,4 +1,10 @@
-//! Tamper-Evident CNSA 2.0 Audit Ledger (`SHA-384` Hash Chain + `ML-DSA-87` FIPS 204 Signatures)
+//! Tamper-evident audit ledger: `SHA-384` hash chain, each entry signed twice.
+//!
+//! Entries carry a hybrid signature: `ML-DSA-87` (FIPS 204, lattice-based, post-quantum) AND
+//! `Ed25519` (classical, elliptic curve). Forging an entry needs both broken. That matters
+//! because the December 2026 NSA advisory followed AI-assisted research that weakens
+//! confidence in the lattice math behind ML-DSA; if lattices fall, Ed25519 still holds, and if
+//! a quantum computer breaks Ed25519, ML-DSA still holds.
 
 use crate::events::WiretapEvent;
 use crate::pqc::{mlock_slice, sha384_hex};
@@ -26,7 +32,48 @@ pub struct SignedAuditEntry {
     pub entry_hash_sha384: String,
     pub signature_alg: String,
     pub mldsa87_sig_b64: String,
+    /// Ed25519 signature over the same entry (hybrid). Absent on entries written before
+    /// hybrid signing; once one entry has it, every later entry must.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ed25519_sig_b64: Option<String>,
     pub event: WiretapEvent,
+}
+
+const ED25519_DOMAIN_CTX: &[u8] = b"parole.audit.ed25519.v1|";
+pub const HYBRID_SIGNATURE_ALG: &str = "ML-DSA-87+Ed25519/SHA-384";
+
+fn ed25519_message(entry_hash: &str) -> Vec<u8> {
+    let mut m = ED25519_DOMAIN_CTX.to_vec();
+    m.extend_from_slice(entry_hash.as_bytes());
+    m
+}
+
+/// Loads or creates the Ed25519 audit key: PKCS#8 private key in `vault/` (sandbox-denied),
+/// raw public key next to the ML-DSA public key.
+fn load_or_create_ed25519(parole_home: &Path) -> Result<ring::signature::Ed25519KeyPair> {
+    use ring::signature::KeyPair;
+    let sk_path = parole_home.join("vault").join("audit_ed25519.pk8");
+    let pk_path = parole_home.join("audit_ed25519.pub");
+    let pkcs8 = if sk_path.exists() {
+        B64.decode(fs::read_to_string(&sk_path)?.trim())
+            .context("corrupted audit_ed25519.pk8")?
+    } else {
+        let rng = ring::rand::SystemRandom::new();
+        let doc = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng)
+            .map_err(|_| anyhow!("Ed25519 keygen failed"))?;
+        let v = doc.as_ref().to_vec();
+        fs::write(&sk_path, B64.encode(&v))?;
+        #[cfg(unix)]
+        fs::set_permissions(&sk_path, fs::Permissions::from_mode(0o600))?;
+        v
+    };
+    let kp = ring::signature::Ed25519KeyPair::from_pkcs8(&pkcs8)
+        .map_err(|_| anyhow!("invalid Ed25519 audit key"))?;
+    let pk_b64 = B64.encode(kp.public_key().as_ref());
+    if fs::read_to_string(&pk_path).map(|s| s.trim() != pk_b64).unwrap_or(true) {
+        fs::write(&pk_path, &pk_b64)?;
+    }
+    Ok(kp)
 }
 
 struct ChainState {
@@ -38,7 +85,24 @@ pub struct AuditLedger {
     log_path: PathBuf,
     sk_bytes: Vec<u8>,
     pub pk_bytes: Vec<u8>,
+    ed25519: ring::signature::Ed25519KeyPair,
+    tip_path: PathBuf,
     chain: Mutex<ChainState>,
+}
+
+/// The chain tip (`seq` and hash of the last entry) is also written inside `vault/`, which the
+/// sandboxed agent can neither read nor write. `audit.jsonl` alone cannot reveal a deleted
+/// tail; comparing against this anchor can.
+pub fn audit_tip_path(parole_home: &Path) -> PathBuf {
+    parole_home.join("vault").join("audit.tip")
+}
+
+fn read_tip(path: &Path) -> Option<(u64, String)> {
+    let raw = fs::read_to_string(path).ok()?;
+    let mut it = raw.split_whitespace();
+    let seq = it.next()?.parse().ok()?;
+    let hash = it.next()?.to_string();
+    Some((seq, hash))
 }
 
 impl Drop for AuditLedger {
@@ -98,7 +162,11 @@ impl AuditLedger {
             }
         }
 
+        let ed25519 = load_or_create_ed25519(parole_home)?;
+
         Ok(Self {
+            ed25519,
+            tip_path: audit_tip_path(parole_home),
             log_path,
             sk_bytes,
             pk_bytes,
@@ -132,8 +200,11 @@ impl AuditLedger {
             seq,
             prev_hash_sha384: prev_hash,
             entry_hash_sha384: entry_hash.clone(),
-            signature_alg: "ML-DSA-87-SHA-384".into(),
+            signature_alg: HYBRID_SIGNATURE_ALG.into(),
             mldsa87_sig_b64: B64.encode(sig),
+            ed25519_sig_b64: Some(B64.encode(
+                self.ed25519.sign(&ed25519_message(&entry_hash)).as_ref(),
+            )),
             event: event.clone(),
         };
 
@@ -146,6 +217,10 @@ impl AuditLedger {
             .open(&self.log_path)?;
         file.write_all(line.as_bytes())?;
 
+        let tmp = self.tip_path.with_extension("tip.tmp");
+        fs::write(&tmp, format!("{} {}\n", seq, entry_hash))?;
+        fs::rename(&tmp, &self.tip_path)?;
+
         guard.next_seq = seq + 1;
         guard.last_hash_sha384 = entry_hash;
         Ok(entry)
@@ -155,6 +230,11 @@ impl AuditLedger {
 #[derive(Debug, Clone)]
 pub struct AuditVerificationReport {
     pub entries_verified: u64,
+    /// Entries carrying both ML-DSA-87 and Ed25519 signatures
+    pub hybrid_entries: u64,
+    /// Older entries signed with ML-DSA-87 only
+    pub mldsa_only_entries: u64,
+    pub ed25519_fingerprint_sha384: Option<String>,
     pub tip_hash_sha384: String,
     pub public_key_fingerprint_sha384: String,
 }
@@ -181,9 +261,26 @@ pub fn verify_audit_ledger(parole_home: &Path) -> Result<AuditVerificationReport
     let pk = ml_dsa_87::PublicKey::try_from_bytes(pk_arr)
         .map_err(|e| anyhow!("invalid ML-DSA-87 public key: {}", e))?;
 
+    let ed_pk: Option<Vec<u8>> = fs::read_to_string(parole_home.join("audit_ed25519.pub"))
+        .ok()
+        .and_then(|s| B64.decode(s.trim()).ok());
+    let ed_fp = ed_pk.as_ref().map(|k| sha384_hex(k)[..24].to_string());
+    let mut hybrid_entries = 0u64;
+    let mut mldsa_only_entries = 0u64;
+    let mut seen_hybrid = false;
+
     if !log_path.exists() {
+        if let Some((tip_seq, _)) = read_tip(&audit_tip_path(parole_home)) {
+            return Err(anyhow!(
+                "audit.jsonl is missing but the vault anchor records {} entries",
+                tip_seq
+            ));
+        }
         return Ok(AuditVerificationReport {
             entries_verified: 0,
+            hybrid_entries: 0,
+            mldsa_only_entries: 0,
+            ed25519_fingerprint_sha384: ed_fp,
             tip_hash_sha384: GENESIS_PREV_HASH.into(),
             public_key_fingerprint_sha384: pk_fp,
         });
@@ -243,12 +340,49 @@ pub fn verify_audit_ledger(parole_home: &Path) -> Result<AuditVerificationReport
             ));
         }
 
+        match &entry.ed25519_sig_b64 {
+            Some(sig_b64) => {
+                let pk = ed_pk.as_ref().ok_or_else(|| {
+                    anyhow!("seq {} has an Ed25519 signature but audit_ed25519.pub is missing", entry.seq)
+                })?;
+                let sig = B64
+                    .decode(sig_b64)
+                    .with_context(|| format!("invalid Ed25519 signature encoding at seq {}", entry.seq))?;
+                ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, pk)
+                    .verify(&ed25519_message(&entry.entry_hash_sha384), &sig)
+                    .map_err(|_| anyhow!("Ed25519 signature verification FAILED at seq {}", entry.seq))?;
+                seen_hybrid = true;
+                hybrid_entries += 1;
+            }
+            None if seen_hybrid => {
+                return Err(anyhow!(
+                    "seq {} is missing its Ed25519 signature after hybrid signing began (stripped?)",
+                    entry.seq
+                ));
+            }
+            None => mldsa_only_entries += 1,
+        }
+
         expected_prev = entry.entry_hash_sha384;
         expected_seq += 1;
     }
 
+    if let Some((tip_seq, tip_hash)) = read_tip(&audit_tip_path(parole_home)) {
+        let last_seq = expected_seq - 1;
+        if tip_seq != last_seq || tip_hash != expected_prev {
+            return Err(anyhow!(
+                "audit log truncated or replaced: vault anchor says the last entry is seq {} but audit.jsonl ends at seq {}",
+                tip_seq,
+                last_seq
+            ));
+        }
+    }
+
     Ok(AuditVerificationReport {
         entries_verified: expected_seq - 1,
+        hybrid_entries,
+        mldsa_only_entries,
+        ed25519_fingerprint_sha384: ed_fp,
         tip_hash_sha384: expected_prev,
         public_key_fingerprint_sha384: pk_fp,
     })

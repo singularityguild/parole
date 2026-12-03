@@ -37,46 +37,53 @@ impl MitmCertificateAuthority {
         let ca_cert_path = parole_home.join("ca.crt.pem");
         let ca_bundle_path = parole_home.join("ca-bundle.pem");
 
-        let ca_key = if ca_key_path.exists() {
-            let pem = fs::read_to_string(&ca_key_path)
+        let (ca_key, ca_cert, ca_cert_der) = if ca_key_path.exists() && ca_cert_path.exists() {
+            let key_pem = fs::read_to_string(&ca_key_path)
                 .with_context(|| format!("failed to read {}", ca_key_path.display()))?;
-            KeyPair::from_pem(&pem).context("failed to parse CA private key PEM")?
+            let cert_pem = fs::read_to_string(&ca_cert_path)
+                .with_context(|| format!("failed to read {}", ca_cert_path.display()))?;
+            let kp = KeyPair::from_pem(&key_pem).context("failed to parse CA private key PEM")?;
+            let params = CertificateParams::from_ca_cert_pem(&cert_pem)
+                .context("failed to parse existing CA certificate PEM")?;
+            let cert_obj = params
+                .self_signed(&kp)
+                .context("failed to reconstruct CA signer")?;
+            let mut reader = std::io::BufReader::new(cert_pem.as_bytes());
+            let der = rustls_pemfile::certs(&mut reader)
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("no certificate found in ca.crt.pem"))?
+                .context("invalid PEM in ca.crt.pem")?;
+            if !ca_bundle_path.exists() {
+                write_combined_ca_bundle(&ca_bundle_path, &cert_pem)?;
+            }
+            (kp, cert_obj, der)
         } else {
-            // Use CNSA-aligned ECDSA P-384 + SHA-384 for local X.509 CA
             let kp = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384)
                 .context("failed to generate ECDSA P-384 CA keypair")?;
             fs::write(&ca_key_path, kp.serialize_pem())?;
             #[cfg(unix)]
             fs::set_permissions(&ca_key_path, fs::Permissions::from_mode(0o600))?;
-            kp
+
+            let mut ca_params = CertificateParams::default();
+            let mut dn = DistinguishedName::new();
+            dn.push(DnType::OrganizationName, "Parole Capability Broker");
+            dn.push(DnType::CommonName, "Parole Local Root CA");
+            ca_params.distinguished_name = dn;
+            ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+            ca_params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+            ca_params.use_authority_key_identifier_extension = true;
+            ca_params.not_before = rcgen::date_time_ymd(2024, 1, 1);
+            ca_params.not_after = rcgen::date_time_ymd(2035, 1, 1);
+
+            let cert_obj = ca_params
+                .self_signed(&kp)
+                .context("failed to self-sign Parole Root CA")?;
+            let ca_pem = cert_obj.pem();
+            fs::write(&ca_cert_path, &ca_pem)?;
+            write_combined_ca_bundle(&ca_bundle_path, &ca_pem)?;
+            let der = cert_obj.der().clone();
+            (kp, cert_obj, der)
         };
-
-        // Build deterministic CA params so reloads match issuer DN & public key
-        let mut ca_params = CertificateParams::default();
-        let mut dn = DistinguishedName::new();
-        dn.push(DnType::OrganizationName, "Parole Capability Broker");
-        dn.push(DnType::CommonName, "Parole Local Root CA");
-        ca_params.distinguished_name = dn;
-        ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-        ca_params.key_usages = vec![
-            KeyUsagePurpose::KeyCertSign,
-            KeyUsagePurpose::CrlSign,
-            KeyUsagePurpose::DigitalSignature,
-        ];
-        ca_params.use_authority_key_identifier_extension = false;
-        ca_params.not_before = rcgen::date_time_ymd(2024, 1, 1);
-        ca_params.not_after = rcgen::date_time_ymd(2035, 1, 1);
-
-        let ca_cert = ca_params
-            .self_signed(&ca_key)
-            .context("failed to self-sign Parole Root CA")?;
-
-        // Always write matching ca.crt.pem so serial & bytes match active signer
-        let ca_pem = ca_cert.pem();
-        fs::write(&ca_cert_path, &ca_pem)?;
-        write_combined_ca_bundle(&ca_bundle_path, &ca_pem)?;
-
-        let ca_cert_der = ca_cert.der().clone();
 
         Ok(Self {
             ca_cert,
@@ -111,13 +118,13 @@ impl MitmCertificateAuthority {
         dn.push(DnType::CommonName, host.clone());
         params.distinguished_name = dn;
         params.is_ca = IsCa::NoCa;
-        params.use_authority_key_identifier_extension = false;
+        // Python 3.13+ verifies with VERIFY_X509_STRICT, which rejects leaf certificates
+        // without an Authority Key Identifier.
+        params.use_authority_key_identifier_extension = true;
         params.not_before = rcgen::date_time_ymd(2024, 1, 1);
         params.not_after = rcgen::date_time_ymd(2035, 1, 1);
-        params.key_usages = vec![
-            KeyUsagePurpose::DigitalSignature,
-            KeyUsagePurpose::KeyEncipherment,
-        ];
+        // RFC 5480: ECDSA TLS server leaf keys use DigitalSignature only (not KeyEncipherment)
+        params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
         params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
 
         if let Ok(ip) = host.parse::<IpAddr>() {

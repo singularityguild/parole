@@ -29,8 +29,8 @@ struct WiretapEventModel: Codable, Identifiable {
         verdict == "blocked_exfil" || verdict == "blocked_policy" || verdict == "denied_touch_id"
     }
 
-    var isTouchId: Bool {
-        verdict == "approved_touch_id" || verdict == "denied_touch_id" || verdict == "allowed_lease"
+    var cleanHost: String {
+        host.components(separatedBy: ":").first ?? host
     }
 }
 
@@ -147,11 +147,12 @@ final class ParoleMonitorViewModel: ObservableObject {
     @Published var isRunning = false
     @Published var daemonPid: Int = 0
     @Published var proxyAddr: String = "127.0.0.1:47110"
-    @Published var cryptoSuite: String = "CNSA-2.0-HYBRID-ML-KEM-1024"
+    @Published var egressMode: String = "open"
     @Published var events: [WiretapEventModel] = []
     @Published var activeLeases: [CapabilityLeaseModel] = []
     @Published var secrets: [VaultSecretSummary] = []
     @Published var blockedCount: Int = 0
+    @Published var soundOnExfil: Bool = true
     @Published var auditStatusText: String = "Not checked yet"
     @Published var auditVerifiedOk: Bool = true
     @Published var savedLicense: SavedProLicense? = nil
@@ -212,7 +213,7 @@ final class ParoleMonitorViewModel: ObservableObject {
             let running = (pong?["type"] as? String) == "pong"
             let pid = pong?["pid"] as? Int ?? 0
             let addr = pong?["proxy_addr"] as? String ?? "127.0.0.1:47110"
-            let suite = pong?["crypto_suite"] as? String ?? "CNSA-2.0"
+            let mode = pong?["egress_mode"] as? String ?? "open"
 
             await MainActor.run { [weak self] in
                 guard let self = self else { return }
@@ -220,22 +221,52 @@ final class ParoleMonitorViewModel: ObservableObject {
                 if running {
                     self.daemonPid = pid
                     self.proxyAddr = addr
-                    self.cryptoSuite = suite
+                    self.egressMode = mode
                 }
                 self.activeLeases = finalLeases
             }
         }
     }
 
+    func setEgressMode(_ mode: String) {
+        self.egressMode = mode
+        Task.detached { [weak self] in
+            _ = UnixSocketRPC.sendOneShot("{\"cmd\":\"set_egress_mode\",\"mode\":\"\(mode)\"}")
+            await MainActor.run { [weak self] in
+                self?.statusBanner = "Egress firewall set to \(mode)"
+            }
+        }
+    }
+
+    func allowHost(_ host: String) {
+        let escaped = host.replacingOccurrences(of: "\"", with: "")
+        Task.detached { [weak self] in
+            _ = UnixSocketRPC.sendOneShot("{\"cmd\":\"allow_host\",\"host\":\"\(escaped)\"}")
+            await MainActor.run { [weak self] in
+                self?.statusBanner = "Allowed outbound host: \(escaped)"
+            }
+        }
+    }
+
+    func blockHost(_ host: String) {
+        let escaped = host.replacingOccurrences(of: "\"", with: "")
+        Task.detached { [weak self] in
+            _ = UnixSocketRPC.sendOneShot("{\"cmd\":\"block_host\",\"host\":\"\(escaped)\"}")
+            await MainActor.run { [weak self] in
+                self?.statusBanner = "Blocked outbound host: \(escaped)"
+            }
+        }
+    }
+
     func reloadVaultList() {
         let bin = bundledParoleBin
-        Task.detached {
+        Task.detached { [weak self] in
             let out = Self.runCLI(bin, args: ["list", "--json"])
             if let data = out.stdout.data(using: .utf8),
                let parsed = try? JSONDecoder().decode([VaultSecretSummary].self, from: data)
             {
-                await MainActor.run {
-                    self.secrets = parsed
+                await MainActor.run { [weak self] in
+                    self?.secrets = parsed
                 }
             }
         }
@@ -243,9 +274,10 @@ final class ParoleMonitorViewModel: ObservableObject {
 
     func verifyAuditChain() {
         let bin = bundledParoleBin
-        Task.detached {
+        Task.detached { [weak self] in
             let res = Self.runCLI(bin, args: ["audit", "verify"])
-            await MainActor.run {
+            await MainActor.run { [weak self] in
+                guard let self = self else { return }
                 self.auditVerifiedOk = (res.exitCode == 0)
                 let clean = res.stdout
                     .replacingOccurrences(of: "\u{001B}\\[[0-9;]*m", with: "", options: .regularExpression)
@@ -257,8 +289,7 @@ final class ParoleMonitorViewModel: ObservableObject {
 
     func startDaemon() {
         let bin = bundledParoleBin
-        Task.detached {
-            _ = Self.runCLI(bin, args: ["status"]) // status or watch/run; spawn daemon directly:
+        Task.detached { [weak self] in
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: bin)
             proc.arguments = ["daemon"]
@@ -266,58 +297,58 @@ final class ParoleMonitorViewModel: ObservableObject {
             proc.standardError = FileHandle.nullDevice
             try? proc.run()
             try? await Task.sleep(nanoseconds: 350_000_000)
-            await MainActor.run {
-                self.pollStatusAndLeases()
-                self.restartStream()
+            await MainActor.run { [weak self] in
+                self?.pollStatusAndLeases()
+                self?.restartStream()
             }
         }
     }
 
     func stopDaemon() {
-        Task.detached {
+        Task.detached { [weak self] in
             _ = UnixSocketRPC.sendOneShot("{\"cmd\":\"shutdown\"}")
             try? await Task.sleep(nanoseconds: 200_000_000)
-            await MainActor.run {
-                self.isRunning = false
-                self.activeLeases = []
+            await MainActor.run { [weak self] in
+                self?.isRunning = false
+                self?.activeLeases = []
             }
         }
     }
 
     func revokeAllLeases() {
-        Task.detached {
+        Task.detached { [weak self] in
             _ = UnixSocketRPC.sendOneShot("{\"cmd\":\"revoke_all_leases\"}")
-            await MainActor.run {
-                self.pollStatusAndLeases()
-                self.statusBanner = "Revoked all active capability leases."
+            await MainActor.run { [weak self] in
+                self?.pollStatusAndLeases()
+                self?.statusBanner = "Revoked all active Touch ID leases."
             }
         }
     }
 
     func revokeLease(_ id: String) {
-        Task.detached {
+        Task.detached { [weak self] in
             _ = UnixSocketRPC.sendOneShot("{\"cmd\":\"revoke_lease\",\"id\":\"\(id)\"}")
-            await MainActor.run {
-                self.pollStatusAndLeases()
+            await MainActor.run { [weak self] in
+                self?.pollStatusAndLeases()
             }
         }
     }
 
     func importDotenvViaPanel() {
         let panel = NSOpenPanel()
-        panel.title = "Select .env file to vault with Parole (CNSA 2.0)"
+        panel.title = "Select .env file to vault with Parole"
         panel.showsHiddenFiles = true
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         if panel.runModal() == .OK, let url = panel.url {
             let bin = bundledParoleBin
-            Task.detached {
+            Task.detached { [weak self] in
                 let res = Self.runCLI(bin, args: ["init", "--env", url.path])
-                await MainActor.run {
-                    self.reloadVaultList()
-                    self.statusBanner = res.exitCode == 0
-                        ? "Migrated \(url.lastPathComponent) into CNSA 2.0 vault."
+                await MainActor.run { [weak self] in
+                    self?.reloadVaultList()
+                    self?.statusBanner = res.exitCode == 0
+                        ? "Vaulted secrets from \(url.lastPathComponent)."
                         : "Import failed: \(res.stderr)"
                 }
             }
@@ -337,13 +368,14 @@ final class ParoleMonitorViewModel: ObservableObject {
         let bin = bundledParoleBin
         let tok = licenseInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !tok.isEmpty else { return }
-        Task.detached {
+        Task.detached { [weak self] in
             let res = Self.runCLI(bin, args: ["license", "activate", "--public-key", vendorPublicKey, tok])
-            await MainActor.run {
+            await MainActor.run { [weak self] in
+                guard let self = self else { return }
                 if res.exitCode == 0 {
                     self.loadLicenseFromDisk()
                     self.licenseInput = ""
-                    self.statusBanner = "Parole Pro lifetime license activated (ML-DSA-87 verified)."
+                    self.statusBanner = "Parole Pro lifetime license activated."
                 } else {
                     self.statusBanner = "Invalid license: \(res.stderr.trimmingCharacters(in: .whitespacesAndNewlines))"
                 }
@@ -391,6 +423,9 @@ final class ParoleMonitorViewModel: ObservableObject {
                                 }
                                 if ev.isBlocked {
                                     strong.blockedCount += 1
+                                    if strong.soundOnExfil && ev.verdict == "blocked_exfil" {
+                                        NSSound.beep()
+                                    }
                                 }
                             }
                         }
@@ -428,6 +463,7 @@ enum AppTab: String, CaseIterable {
     case wiretap = "Wiretap"
     case leases = "Leases"
     case vault = "Vault"
+    case setup = "Setup"
     case pro = "Pro"
 }
 
@@ -436,8 +472,8 @@ struct ParoleMenuApp: App {
     @StateObject private var vm = ParoleMonitorViewModel()
     @State private var selectedTab: AppTab = .wiretap
     @State private var filterBlockedOnly = false
+    @State private var searchQuery = ""
 
-    // Default vendor ML-DSA-87 public key (overrideable via PAROLE_VENDOR_PUBLIC_KEY env)
     private var vendorPubKey: String {
         ProcessInfo.processInfo.environment["PAROLE_VENDOR_PUBLIC_KEY"] ?? ""
     }
@@ -446,6 +482,7 @@ struct ParoleMenuApp: App {
         MenuBarExtra {
             VStack(spacing: 0) {
                 headerBar
+                egressBar
                 Divider()
                 tabPicker
                 Divider()
@@ -458,6 +495,8 @@ struct ParoleMenuApp: App {
                         leasesView
                     case .vault:
                         vaultView
+                    case .setup:
+                        setupView
                     case .pro:
                         proLicenseView
                     }
@@ -485,7 +524,7 @@ struct ParoleMenuApp: App {
                 Divider()
                 footerBar
             }
-            .frame(width: 450, height: 560)
+            .frame(width: 470, height: 590)
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: vm.isRunning
@@ -508,7 +547,7 @@ struct ParoleMenuApp: App {
                 HStack(spacing: 6) {
                     Text("parole")
                         .font(.system(size: 15, weight: .bold, design: .monospaced))
-                    Text("CNSA 2.0 PQ")
+                    Text("Touch ID + L7 Firewall")
                         .font(.system(size: 9, weight: .semibold, design: .monospaced))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
@@ -518,7 +557,7 @@ struct ParoleMenuApp: App {
                 }
                 Text(vm.isRunning
                     ? "Armed on \(vm.proxyAddr) (PID \(vm.daemonPid))"
-                    : "Broker stopped — raw sockets unguarded")
+                    : "Broker stopped — start broker before launching agents")
                     .font(.caption2)
                     .foregroundColor(.secondary)
             }
@@ -534,7 +573,29 @@ struct ParoleMenuApp: App {
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
+    }
+
+    private var egressBar: some View {
+        HStack(spacing: 8) {
+            Text("Egress:")
+                .font(.caption2.bold())
+                .foregroundColor(.secondary)
+            Picker("", selection: Binding(
+                get: { vm.egressMode },
+                set: { vm.setEgressMode($0) }
+            )) {
+                Text("Keys Only").tag("open")
+                Text("Ask via Touch ID").tag("touchid_unknown")
+                Text("Strict Allowlist").tag("allowlist")
+            }
+            .pickerStyle(.segmented)
+            .controlSize(.small)
+            .disabled(!vm.isRunning)
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 8)
     }
 
     private var tabPicker: some View {
@@ -542,6 +603,7 @@ struct ParoleMenuApp: App {
             Text("Wiretap (\(vm.events.count))").tag(AppTab.wiretap)
             Text("Leases (\(vm.activeLeases.count))").tag(AppTab.leases)
             Text("Vault (\(vm.secrets.count))").tag(AppTab.vault)
+            Text("Setup").tag(AppTab.setup)
             Text(vm.savedLicense != nil ? "Pro ✓" : "Pro").tag(AppTab.pro)
         }
         .pickerStyle(.segmented)
@@ -551,11 +613,13 @@ struct ParoleMenuApp: App {
 
     private var wiretapView: some View {
         VStack(spacing: 0) {
-            HStack {
-                Toggle("Blocked / Exfil only", isOn: $filterBlockedOnly)
+            HStack(spacing: 8) {
+                TextField("Filter host or path…", text: $searchQuery)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
+                Toggle("Blocked", isOn: $filterBlockedOnly)
                     .toggleStyle(.checkbox)
                     .font(.caption)
-                Spacer()
                 if !vm.events.isEmpty {
                     Button("Clear") {
                         vm.events.removeAll()
@@ -568,17 +632,27 @@ struct ParoleMenuApp: App {
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
 
-            let filtered = filterBlockedOnly ? vm.events.filter { $0.isBlocked } : vm.events
+            let filtered = vm.events.filter { ev in
+                if filterBlockedOnly && !ev.isBlocked { return false }
+                if !searchQuery.isEmpty {
+                    let q = searchQuery.lowercased()
+                    return ev.host.lowercased().contains(q)
+                        || ev.path.lowercased().contains(q)
+                        || ev.reason.lowercased().contains(q)
+                }
+                return true
+            }
+
             if filtered.isEmpty {
                 VStack(spacing: 8) {
                     Spacer()
                     Image(systemName: "waveform.path.ecg.rectangle")
                         .font(.system(size: 28))
                         .foregroundColor(.secondary)
-                    Text("Listening for agent API & MCP calls...")
+                    Text("Listening for agent HTTP & MCP calls…")
                         .font(.callout)
                         .foregroundColor(.secondary)
-                    Text("Run `parole claude` in your terminal")
+                    Text("Run `parole claude` or `parole codex` in your terminal")
                         .font(.system(.caption, design: .monospaced))
                         .foregroundColor(.secondary)
                     Spacer()
@@ -613,6 +687,20 @@ struct ParoleMenuApp: App {
                                 .font(.caption2)
                                 .foregroundColor(.secondary)
                                 .lineLimit(1)
+                            Spacer()
+                            if !ev.host.hasPrefix("mcp://") {
+                                Menu("Host") {
+                                    Button("Allow \(ev.cleanHost)") {
+                                        vm.allowHost(ev.cleanHost)
+                                    }
+                                    Button("Block \(ev.cleanHost)", role: .destructive) {
+                                        vm.blockHost(ev.cleanHost)
+                                    }
+                                }
+                                .menuStyle(.borderlessButton)
+                                .fixedSize()
+                                .font(.caption2)
+                            }
                         }
                     }
                     .padding(.vertical, 3)
@@ -625,7 +713,7 @@ struct ParoleMenuApp: App {
     private var leasesView: some View {
         VStack(spacing: 10) {
             HStack {
-                Text("Active 60s TouchID Capability Leases")
+                Text("Active 60s Touch ID Capability Leases")
                     .font(.caption)
                     .foregroundColor(.secondary)
                 Spacer()
@@ -647,10 +735,10 @@ struct ParoleMenuApp: App {
                 Image(systemName: "touchid")
                     .font(.system(size: 30))
                     .foregroundColor(.secondary)
-                Text("Zero active TouchID leases")
+                Text("Zero active Touch ID leases")
                     .font(.callout)
                     .foregroundColor(.secondary)
-                Text("High-risk actions (DELETE, refunds, merges) pause for TouchID.")
+                Text("Refunds, deletes, PR merges, SQL DROP & unknown hosts pause for Touch ID.")
                     .font(.caption2)
                     .foregroundColor(.secondary)
                 Spacer()
@@ -683,9 +771,9 @@ struct ParoleMenuApp: App {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("ML-KEM-1024 + AES-256-GCM Vault")
+                    Text("Encrypted Local Secret Vault")
                         .font(.caption.bold())
-                    Text("Audit chain signed with NIST FIPS 204 ML-DSA-87 + SHA-384")
+                    Text("Sandboxed from agents · Signed tamper-evident audit log")
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 }
@@ -759,6 +847,50 @@ struct ParoleMenuApp: App {
         }
     }
 
+    private var setupView: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                snippetCard(
+                    title: "1. Wrap Claude Code & Codex in .zshrc",
+                    subtitle: "Runs agents inside Seatbelt with phantom keys & Touch ID gates:",
+                    code: "alias claude=\"parole claude\"\nalias codex=\"parole codex\""
+                )
+                snippetCard(
+                    title: "2. Protect Local MCP Servers (.cursor/mcp.json)",
+                    subtitle: "Gates destructive MCP tools & scrubs leaked tokens from stdout:",
+                    code: "{\n  \"mcpServers\": {\n    \"github\": {\n      \"command\": \"parole\",\n      \"args\": [\"mcp\", \"--\", \"npx\", \"-y\", \"@modelcontextprotocol/server-github\"]\n    }\n  }\n}"
+                )
+                Toggle("Beep on blocked exfiltration attempt", isOn: $vm.soundOnExfil)
+                    .font(.caption)
+            }
+            .padding(14)
+        }
+    }
+
+    private func snippetCard(title: String, subtitle: String, code: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title).font(.caption.bold())
+                Spacer()
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(code, forType: .string)
+                    vm.statusBanner = "Copied snippet to clipboard."
+                }
+                .controlSize(.mini)
+            }
+            Text(subtitle)
+                .font(.caption2)
+                .foregroundColor(.secondary)
+            Text(code)
+                .font(.system(size: 10, design: .monospaced))
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.black.opacity(0.25))
+                .cornerRadius(6)
+        }
+    }
+
     private var proLicenseView: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let lic = vm.savedLicense {
@@ -768,7 +900,7 @@ struct ParoleMenuApp: App {
                         .foregroundColor(.green)
                     Text("Licensed to: \(lic.claims.email)")
                         .font(.caption)
-                    Text("License ID: \(lic.claims.license_id) · Verified offline via ML-DSA-87")
+                    Text("License ID: \(lic.claims.license_id) · Verified offline")
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(.secondary)
                 }
@@ -780,7 +912,7 @@ struct ParoleMenuApp: App {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Parole.app for macOS — $49 One-Time")
                         .font(.headline)
-                    Text("No subscriptions. Zero cloud telemetry. Offline post-quantum ML-DSA-87 license key.")
+                    Text("No subscriptions. Zero cloud telemetry. 100% offline cryptographic license key.")
                         .font(.caption)
                         .foregroundColor(.secondary)
                     Button("Buy Lifetime License ($49) →") {
