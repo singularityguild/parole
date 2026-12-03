@@ -16,9 +16,7 @@ categories = ["command-line-utilities", "cryptography", "network-programming"]
 [workspace.dependencies]
 ring = "0.17"
 aes-gcm = "0.10"
-aho-corasick = "1.1"
 anyhow = "1.0"
-argon2 = "0.5"
 base64 = "0.22"
 bytes = "1.7"
 chacha20poly1305 = "0.10"

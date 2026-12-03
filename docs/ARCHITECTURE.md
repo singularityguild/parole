@@ -1,0 +1,120 @@
+# Parole — Technical Architecture Reference
+
+This document describes the internal architecture, file formats, IPC protocol, and cryptographic wire formats of `parole` and `paroled`.
+
+---
+
+## 1. Process & Privilege Topology
+
+```
+┌─────────────────────────────────────────────────────────────────────────┐
+│ Sandboxed Child Process Tree (`parole run -- claude` / `parole claude`) │
+│  • Wrapped in `/usr/bin/sandbox-exec -p <profile>` (macOS Seatbelt)     │
+│  • Sees ONLY phantom tokens (`ghp_parole_…`, `sk_live_parole_…`)        │
+│  • `HTTPS_PROXY=http://127.0.0.1:47110` + `ca-bundle.pem` + Node proxy  │
+│  • Kernel-denied (`EPERM`):                                             │
+│     - Reading/writing `~/.parole/vault` or `~/.parole/run`              │
+│     - Writing `~/.parole/*` or `./parole.toml`                          │
+│     - Reading `~/.aws`, `~/.ssh`, `~/.config/gh`, `~/.config/stripe`, … │
+│     - Connecting to Docker/OrbStack/Colima or `$SSH_AUTH_SOCK` sockets  │
+│     - Sending AppleEvents (`osascript`) via Mach lookup                 │
+│     - Opening direct outbound TCP/UDP sockets bypassing `127.0.0.1:PORT`│
+└───────────────────────────────────┬─────────────────────────────────────┘
+                                    │ HTTP / HTTPS CONNECT (127.0.0.1:47110)
+                                    ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│ `paroled` Capability Broker (runs outside Seatbelt sandbox)             │
+│  1. Terminates inner TLS using dynamic ECDSA P-384 leaf cert            │
+│  2. Scans path/headers/body for raw, Base64 (all 3 alignments),         │
+│     Base64URL, Hex, and Percent-encoded phantoms -> blocks unpinned     │
+│  3. Swaps real credentials into `DEFAULT_INJECTION_HEADERS` (or signs   │
+│     `AWS4-HMAC-SHA256` SigV4 / decodes+re-encodes HTTP Basic Auth)      │
+│  4. Evaluates Host Egress Policy (`open` / `touchid_unknown` /          │
+│     `allowlist` / `blocked_hosts`) + Mutation Rate Circuit Breaker      │
+│  5. Evaluates L7 AST Policy (GitHub orgs & Gists, Stripe $ threshold,   │
+│     S3 buckets, Slack channels, Supabase filterless writes, Resend)     │
+│  6. Prompts native macOS Touch ID (`LocalAuthentication`) when gated    │
+│     -> mints revocable 60-second `CapabilityLease`                      │
+│  7. Connects upstream over TLS 1.3 offering `X25519MLKEM768` (`0x11ec`) │
+│  8. Scrubs echoed real secrets from responses (including `gzip`,        │
+│     `deflate`, and 0ms line-buffered `text/event-stream` SSE streams)   │
+│  9. Appends `SHA-384` + `ML-DSA-87` + `Ed25519` signed audit entry      │
+└───────────────────────────────────┬─────────────────────────────────────┘
+                                    │ Unix Domain Socket (`run/control.sock`)
+                                    ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│ Operator Clients (`parole watch`, `parole egress`, `Parole.app` UI)     │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 2. State Directory Layout (`~/.parole` or `$PAROLE_HOME`)
+
+Note: macOS limits `AF_UNIX` `sun_path` to 104 bytes; keep custom `--home` paths concise.
+
+```
+~/.parole/
+├── ca.crt.pem              # Public ECDSA P-384 Root CA (world-readable inside sandbox)
+├── ca-bundle.pem           # System root bundle (/etc/ssl/cert.pem) + Parole Root CA
+├── audit_mldsa87.pub       # Public ML-DSA-87 audit verification key (base64)
+├── audit_ed25519.pub       # Public Ed25519 hybrid audit verification key (base64)
+├── audit.jsonl             # Append-only signed audit log (read-only inside sandbox)
+├── parole.toml             # Global L7 & egress policy (read-only inside sandbox)
+├── pro_license.json        # Optional activated Parole.app lifetime license
+├── vault/                  # 0700 — COMPLETELY HIDDEN FROM SANDBOX (file + socket deny)
+│   ├── master.key          # 0600 — 32-byte hex hardware/vault pepper
+│   ├── cnsa2_kem.json      # 0600 — ML-KEM-1024 + X25519 static keypair
+│   ├── vault.enc           # 0600 — Encrypted secrets envelope (v2)
+│   ├── ca.key.pem          # 0600 — Private key for local MITM Root CA
+│   ├── audit_mldsa87.sk    # 0600 — ML-DSA-87 audit signing key
+│   ├── audit_ed25519.sk    # 0600 — Ed25519 audit signing key
+│   ├── audit.tip           # 0600 — Latest (seq, sha384) anchor to detect tail truncation
+│   └── trusted_policies    # SHA-384 allowlist of user-approved project `parole.toml` files
+└── run/                    # 0700 — COMPLETELY HIDDEN FROM SANDBOX (file + net deny)
+    ├── startup.lock        # Advisory `flock(LOCK_EX)` preventing daemon spawn races
+    ├── daemon.json         # `{ pid, proxy_port, control_sock }`
+    └── control.sock        # 0600 — Newline-delimited JSON control & live event bus
+```
+
+---
+
+## 3. Control Socket RPC Protocol (`run/control.sock`)
+
+Line-delimited UTF-8 JSON (`crates/parole-core/src/events.rs`), used by both the `parole` CLI and `Parole.app`:
+
+### Requests (`ControlRequest`)
+- `{"cmd":"ping"}` -> `{"type":"pong","pid":…,"proxy_addr":"127.0.0.1:47110","secrets_loaded":…,"active_leases":…,"crypto_suite":"…","egress_mode":"open"}`
+- `{"cmd":"subscribe_events"}` -> keeps socket open and streams `{"type":"event","event":{…WiretapEvent…}}` lines in real time.
+- `{"cmd":"list_leases"}` -> `{"type":"leases","leases":[…]}`
+- `{"cmd":"revoke_lease","id":"a1b2c3d4"}` -> `{"type":"revoked","count":1}`
+- `{"cmd":"revoke_all_leases"}` -> `{"type":"revoked","count":N}`
+- `{"cmd":"reload_vault"}` -> reloads `vault.enc` and merged `parole.toml` from disk.
+- `{"cmd":"set_egress_mode","mode":"open"|"touchid_unknown"|"allowlist"}` -> updates in-memory policy and writes `~/.parole/parole.toml`.
+- `{"cmd":"allow_host","host":"example.com"}` / `{"cmd":"block_host","host":"evil.com"}` -> mutates `egress.allowed_hosts` / `egress.blocked_hosts` live and persists to `~/.parole/parole.toml`.
+- `{"cmd":"record_external_event","event":{…}}` -> used by `parole mcp` to record MCP `stdio` verdicts into `audit.jsonl` and broadcast to `parole watch` / `Parole.app`.
+- `{"cmd":"shutdown"}` -> cleanly stops `paroled`.
+
+---
+
+## 4. Cryptographic Formats & Cross-Language Interop
+
+### 4.1 Vault Envelope v2 (`vault.rs` & `pqc.rs`)
+- **Key Establishment:** `ML-KEM-1024.Encaps(ek)` (`32B` PQ shared secret) + ephemeral `X25519` ECDH (`32B` classical shared secret) + `master.key` (`32B` pepper) -> `96B` IKM fed into `HKDF-SHA-384(salt=48B, info="parole.cnsa2.vault.aes256gcm.v2")` -> `32B` `AES-256-GCM` key.
+- **Authenticated Encryption:** `AES-256-GCM` with `96-bit` random nonce and `AAD = suite_id || 0x00 || "parole.vault.secrets.v2"`, plus outer `ciphertext_sha384` integrity field.
+- Decapsulation keys and `master.key` are pinned in RAM via `libc::mlock` and wiped on drop with `zeroize`.
+
+### 4.2 Hybrid Tamper-Evident Audit Ledger (`audit.rs`)
+- Canonical string per entry: `"{seq}|{prev_hash_sha384}|{event_json}"` -> `entry_hash_sha384 = hex(SHA384(canonical))`.
+- Dual-signed over `entry_hash_sha384.as_bytes()` with:
+  1. **NIST FIPS 204 `ML-DSA-87`** (`context = b"parole.cnsa2.audit.mldsa87.v1"`)
+  2. **Ed25519** (`domain_prefix || entry_hash_sha384`)
+- `verify_audit_ledger` verifies **both** signatures on every row, verifies hash-chain continuity from genesis (`96` zeros), and checks `vault/audit.tip` so truncating the end of `audit.jsonl` or deleting `audit.jsonl` is caught immediately.
+
+### 4.3 Offline \$49 Pro License Format (`license.rs` & `site/worker/src/index.ts`)
+- Token wire format:
+  `PAROLE1.<base64url_nopad(claims_json)>.<base64url_nopad(mldsa87_sig)>`
+- Signature algorithm: `ML-DSA-87` (`SK_LEN = 4896`, `PK_LEN = 2592`, `SIG_LEN = 4627`) with FIPS 204 domain context `"parole.pro.license.mldsa87.v1"`.
+- Byte-for-byte interoperability is verified between:
+  - **Rust (`parole-core`):** `fips204::ml_dsa_87`
+  - **Cloudflare Worker (`site/worker`):** `@noble/post-quantum/ml-dsa.js` (`ml_dsa87.sign(claimsBytes, skBytes, { context })` — note `message` is arg 1 and `secretKey` is arg 2 in `@noble/post-quantum >= 0.5`).

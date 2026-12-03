@@ -315,9 +315,11 @@ fn egress_modes_enforce_allowlist_touchid_unknown_and_blocklist() {
 
 #[test]
 fn supabase_unbounded_writes_and_resend_recipient_domains_are_guarded() {
-    let mut cfg = ParolePolicyConfig::default();
-    cfg.resend = ResendPolicy {
-        allowed_to_domains: vec!["acme.com".into()],
+    let cfg = ParolePolicyConfig {
+        resend: ResendPolicy {
+            allowed_to_domains: vec!["acme.com".into()],
+        },
+        ..Default::default()
     };
 
     // Unfiltered PATCH /rest/v1/users wipes/updates every row -> RequireTouchId
@@ -381,4 +383,144 @@ fn mutation_rate_tracker_trips_on_runaway_agent_loops() {
     assert!(tracker.check_and_record(3));
     // 4th mutation within 60s exceeds limit of 3 -> trips circuit breaker
     assert!(!tracker.check_and_record(3));
+}
+
+#[test]
+fn l7_path_normalization_blocks_double_slash_dot_traversal_and_percent_evasion() {
+    let mut cfg = ParolePolicyConfig::default();
+    cfg.github.allowed_orgs = vec!["acme-corp".into()];
+    cfg.github.block_gists = true;
+    cfg.stripe.touchid_amount_threshold_cents = 5000;
+    cfg.resend = ResendPolicy {
+        allowed_to_domains: vec!["acme.com".into()],
+    };
+
+    // 1. Double-slash and percent-encoded Gist dead-drops must be denied
+    for evasive_path in ["//gists", "/%67ists", "/a/../gists/", "/gists/%2e%2e/gists"] {
+        assert!(
+            matches!(
+                evaluate_l7_policy(
+                    &cfg,
+                    &[ProviderKind::Github],
+                    "POST",
+                    "api.github.com",
+                    evasive_path,
+                    b"{}"
+                ),
+                PolicyVerdict::Deny { .. }
+            ),
+            "Failed to block evasive Gist path: {}",
+            evasive_path
+        );
+    }
+
+    // 2. Dot-segment traversal from allowed GitHub org into attacker org must be denied
+    assert!(matches!(
+        evaluate_l7_policy(
+            &cfg,
+            &[ProviderKind::Github],
+            "POST",
+            "api.github.com",
+            "/repos/acme-corp/../evil-org/drop/issues",
+            b"{}"
+        ),
+        PolicyVerdict::Deny { .. }
+    ));
+
+    // 3. Stripe HTTP Parameter Pollution (`amount=100&amount=5000000`) & percent-encoded `%61mount`
+    //    must take the maximum ($50,000 >= $50 threshold) and require Touch ID!
+    assert!(matches!(
+        evaluate_l7_policy(
+            &cfg,
+            &[ProviderKind::Stripe],
+            "POST",
+            "api.stripe.com",
+            "//v1//refunds/",
+            b"amount=100&amount=5000000"
+        ),
+        PolicyVerdict::RequireTouchId { .. }
+    ));
+    assert!(matches!(
+        evaluate_l7_policy(
+            &cfg,
+            &[ProviderKind::Stripe],
+            "POST",
+            "api.stripe.com",
+            "/v1/%72efunds",
+            b"%61mount=5000000"
+        ),
+        PolicyVerdict::RequireTouchId { .. }
+    ));
+    // Malformed `amount=abc` fails closed -> RequireTouchId
+    assert!(matches!(
+        evaluate_l7_policy(
+            &cfg,
+            &[ProviderKind::Stripe],
+            "POST",
+            "api.stripe.com",
+            "/v1/refunds",
+            b"amount=abc"
+        ),
+        PolicyVerdict::RequireTouchId { .. }
+    ));
+
+    // 4. Supabase PostgREST fake query params (`?foo`, `?id=`, `?apikey=xyz`) and `/rest/v1/rpc/../users`
+    //    must still require Touch ID
+    for query_path in [
+        "/rest/v1/users?foo",
+        "/rest/v1/users?id=",
+        "/rest/v1/users?apikey=anon",
+        "/rest/v1/rpc/../users",
+    ] {
+        assert!(
+            matches!(
+                evaluate_l7_policy(
+                    &cfg,
+                    &[ProviderKind::Supabase],
+                    "DELETE",
+                    "xyzcompany.supabase.co",
+                    query_path,
+                    b""
+                ),
+                PolicyVerdict::RequireTouchId { .. }
+            ),
+            "Failed to guard Supabase unbounded delete for {}",
+            query_path
+        );
+    }
+
+    // 5. Resend `bcc` smuggling and `/emails/batch` array smuggling must be denied
+    assert!(matches!(
+        evaluate_l7_policy(
+            &cfg,
+            &[ProviderKind::Resend],
+            "POST",
+            "api.resend.com",
+            "/emails",
+            br#"{"to":["ops@acme.com"],"bcc":["leak@evil.org"]}"#
+        ),
+        PolicyVerdict::Deny { .. }
+    ));
+    assert!(matches!(
+        evaluate_l7_policy(
+            &cfg,
+            &[ProviderKind::Resend],
+            "POST",
+            "api.resend.com",
+            "/emails/batch",
+            br#"[{"to":["ops@acme.com"]},{"to":["leak@evil.org"]}]"#
+        ),
+        PolicyVerdict::Deny { .. }
+    ));
+}
+
+#[test]
+fn embedded_vendor_public_key_is_valid_mldsa87_key() {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine as _};
+    use parole_core::license::{resolve_vendor_public_key, DEFAULT_VENDOR_PUBLIC_KEY_B64URL};
+
+    let pk = resolve_vendor_public_key(None);
+    assert_eq!(pk, DEFAULT_VENDOR_PUBLIC_KEY_B64URL);
+    let raw = B64URL.decode(pk).expect("valid base64url vendor pubkey");
+    assert_eq!(raw.len(), 2592, "ML-DSA-87 public key must be 2592 bytes");
 }

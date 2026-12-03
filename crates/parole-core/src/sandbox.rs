@@ -1,8 +1,12 @@
 use std::path::{Path, PathBuf};
 
-/// Environment variables removed from every sandboxed child: Parole's own key overrides must
-/// never be inherited by the agent.
-pub const STRIPPED_CHILD_ENV: &[&str] = &["PAROLE_MASTER_KEY", "PAROLE_VENDOR_PRIVATE_KEY"];
+/// Environment variables removed from every sandboxed child: Parole's own key and Touch ID
+/// overrides must never be inherited by the agent.
+pub const STRIPPED_CHILD_ENV: &[&str] = &[
+    "PAROLE_MASTER_KEY",
+    "PAROLE_VENDOR_PRIVATE_KEY",
+    "PAROLE_TOUCHID_MODE",
+];
 
 /// Credential stores outside Parole that an agent could otherwise read and use directly
 /// (relative to the user's home directory). Parole can only protect keys it holds, so the

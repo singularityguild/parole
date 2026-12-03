@@ -49,6 +49,11 @@ pub enum ControlRequest {
     AllowHost { host: String },
     BlockHost { host: String },
     RecordExternalEvent { event: WiretapEvent },
+    EvaluateMcpToolCall {
+        server_label: String,
+        tool_name: String,
+        arguments: serde_json::Value,
+    },
     Shutdown,
 }
 
@@ -74,6 +79,11 @@ pub enum ControlResponse {
     },
     Event {
         event: WiretapEvent,
+    },
+    McpVerdict {
+        allowed: bool,
+        code_tag: String,
+        reason: String,
     },
     Ok,
     Error {

@@ -173,7 +173,7 @@ pub fn sha256_hex(data: &[u8]) -> String {
 }
 
 fn collapse_whitespace(s: &str) -> String {
-    s.trim().split_whitespace().collect::<Vec<_>>().join(" ")
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn canonicalize_uri_path(path: &str) -> String {

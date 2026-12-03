@@ -290,6 +290,155 @@ async fn handle_control_client(
                     .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
                     .await?;
             }
+            ControlRequest::EvaluateMcpToolCall {
+                server_label,
+                tool_name,
+                arguments,
+            } => {
+                let started = std::time::Instant::now();
+                let pol = state.policy.read().clone();
+                let verdict =
+                    parole_core::mcp::evaluate_mcp_tool_call(&pol, &tool_name, &arguments);
+                let host = format!("mcp://{}", server_label);
+                let path = format!("/tools/{}", tool_name);
+
+                let resp = match verdict {
+                    parole_core::policy::PolicyVerdict::Allow { reason } => {
+                        state.emit(parole_core::events::WiretapEvent {
+                            timestamp: chrono::Utc::now(),
+                            verdict: parole_core::events::EventVerdict::Allowed,
+                            method: "MCP".into(),
+                            host,
+                            path,
+                            status_code: 200,
+                            latency_ms: started.elapsed().as_millis() as u64,
+                            secrets_used: Vec::new(),
+                            sigv4_signed: false,
+                            response_scrubbed: false,
+                            reason: reason.clone(),
+                            lease_id: None,
+                            upstream_kx: None,
+                        });
+                        ControlResponse::McpVerdict {
+                            allowed: true,
+                            code_tag: String::new(),
+                            reason,
+                        }
+                    }
+                    parole_core::policy::PolicyVerdict::Deny { reason } => {
+                        state.emit(parole_core::events::WiretapEvent {
+                            timestamp: chrono::Utc::now(),
+                            verdict: parole_core::events::EventVerdict::BlockedPolicy,
+                            method: "MCP".into(),
+                            host,
+                            path,
+                            status_code: 403,
+                            latency_ms: started.elapsed().as_millis() as u64,
+                            secrets_used: Vec::new(),
+                            sigv4_signed: false,
+                            response_scrubbed: false,
+                            reason: reason.clone(),
+                            lease_id: None,
+                            upstream_kx: None,
+                        });
+                        ControlResponse::McpVerdict {
+                            allowed: false,
+                            code_tag: "parole_mcp_policy_denied".into(),
+                            reason,
+                        }
+                    }
+                    parole_core::policy::PolicyVerdict::RequireTouchId {
+                        scope_key,
+                        human_prompt,
+                        reason,
+                    } => {
+                        if let Some(existing) = state.leases.find_active(&scope_key) {
+                            let msg = format!("Covered by active MCP lease #{}", existing.id);
+                            state.emit(parole_core::events::WiretapEvent {
+                                timestamp: chrono::Utc::now(),
+                                verdict: parole_core::events::EventVerdict::AllowedLease,
+                                method: "MCP".into(),
+                                host,
+                                path,
+                                status_code: 200,
+                                latency_ms: started.elapsed().as_millis() as u64,
+                                secrets_used: Vec::new(),
+                                sigv4_signed: false,
+                                response_scrubbed: false,
+                                reason: msg.clone(),
+                                lease_id: Some(existing.id),
+                                upstream_kx: None,
+                            });
+                            ControlResponse::McpVerdict {
+                                allowed: true,
+                                code_tag: String::new(),
+                                reason: msg,
+                            }
+                        } else {
+                            match state
+                                .touchid
+                                .prompt(&human_prompt, pol.lease_ttl_secs)
+                                .await
+                            {
+                                parole_core::touchid::TouchIdOutcome::Approved => {
+                                    let l = state.leases.grant(
+                                        scope_key,
+                                        human_prompt,
+                                        pol.lease_ttl_secs,
+                                    );
+                                    let msg = format!("Approved via TouchID (lease #{})", l.id);
+                                    state.emit(parole_core::events::WiretapEvent {
+                                        timestamp: chrono::Utc::now(),
+                                        verdict: parole_core::events::EventVerdict::ApprovedTouchId,
+                                        method: "MCP".into(),
+                                        host,
+                                        path,
+                                        status_code: 200,
+                                        latency_ms: started.elapsed().as_millis() as u64,
+                                        secrets_used: Vec::new(),
+                                        sigv4_signed: false,
+                                        response_scrubbed: false,
+                                        reason: msg.clone(),
+                                        lease_id: Some(l.id),
+                                        upstream_kx: None,
+                                    });
+                                    ControlResponse::McpVerdict {
+                                        allowed: true,
+                                        code_tag: String::new(),
+                                        reason: msg,
+                                    }
+                                }
+                                parole_core::touchid::TouchIdOutcome::Denied
+                                | parole_core::touchid::TouchIdOutcome::Unavailable => {
+                                    state.emit(parole_core::events::WiretapEvent {
+                                        timestamp: chrono::Utc::now(),
+                                        verdict: parole_core::events::EventVerdict::DeniedTouchId,
+                                        method: "MCP".into(),
+                                        host,
+                                        path,
+                                        status_code: 403,
+                                        latency_ms: started.elapsed().as_millis() as u64,
+                                        secrets_used: Vec::new(),
+                                        sigv4_signed: false,
+                                        response_scrubbed: false,
+                                        reason: reason.clone(),
+                                        lease_id: None,
+                                        upstream_kx: None,
+                                    });
+                                    ControlResponse::McpVerdict {
+                                        allowed: false,
+                                        code_tag: "parole_mcp_touchid_denied".into(),
+                                        reason,
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                writer
+                    .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
+                    .await?;
+            }
             ControlRequest::Shutdown => {
                 let resp = ControlResponse::Ok;
                 writer

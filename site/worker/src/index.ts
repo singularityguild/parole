@@ -6,6 +6,7 @@ export interface Env {
   STRIPE_WEBHOOK_SECRET: string;
   PAROLE_VENDOR_PRIVATE_KEY: string;
   RESEND_API_KEY?: string;
+  RESEND_FROM_EMAIL?: string;
   PRICE_CENTS: string;
   PRODUCT_NAME: string;
   DMG_DOWNLOAD_URL: string;
@@ -14,40 +15,62 @@ export interface Env {
 const LICENSE_CTX = new TextEncoder().encode("parole.pro.license.mldsa87.v1");
 const LICENSE_PREFIX = "PAROLE1.";
 
+const SECURITY_HEADERS: Record<string, string> = {
+  "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+};
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
-    // 1. Create $49 One-Time Stripe Checkout Session (with automatic PDF tax invoices)
-    if (url.pathname === "/api/checkout" && request.method === "POST") {
-      return handleCreateCheckout(request, env);
+    // Works at domain root (`https://agentparole.com/api/checkout`) OR mounted under a subpath
+    // (`https://example.com/parole/api/checkout` or `https://parole.example.org/api/checkout`).
+    if (url.pathname.endsWith("/api/checkout") && request.method === "POST") {
+      return handleCreateCheckout(request, url, env);
     }
 
-    // 2. Instant post-redirect license retrieval (stateless, verified against Stripe API)
-    if (url.pathname === "/api/license" && request.method === "GET") {
+    if (url.pathname.endsWith("/api/license") && request.method === "GET") {
       return handleRetrieveLicense(url, env);
     }
 
-    // 3. Stripe Webhook (`checkout.session.completed`) -> backup email delivery
-    if (url.pathname === "/api/webhook/stripe" && request.method === "POST") {
+    if (url.pathname.endsWith("/api/webhook/stripe") && request.method === "POST") {
       return handleStripeWebhook(request, env);
     }
 
-    // 4. Static storefront assets (`index.html`, `success.html`)
-    return env.ASSETS.fetch(request);
+    // Strip optional subpath prefix when serving static assets (`index.html`, `success.html`)
+    let assetReq = request;
+    if (url.pathname === "/parole" || url.pathname.startsWith("/parole/")) {
+      const stripped = new URL(request.url);
+      stripped.pathname = url.pathname.slice("/parole".length) || "/";
+      assetReq = new Request(stripped.toString(), request);
+    }
+
+    const assetResp = await env.ASSETS.fetch(assetReq);
+    return withSecurityHeaders(assetResp);
   },
 };
 
-async function handleCreateCheckout(request: Request, env: Env): Promise<Response> {
+function baseSiteUrl(url: URL, suffix: string): string {
+  const basePath = url.pathname.slice(0, url.pathname.length - suffix.length).replace(/\/+$/, "");
+  return `${url.origin}${basePath}`;
+}
+
+async function handleCreateCheckout(request: Request, url: URL, env: Env): Promise<Response> {
   if (!env.STRIPE_SECRET_KEY) {
     return jsonResp({ error: "Missing STRIPE_SECRET_KEY on Worker" }, 500);
   }
+  if (!env.PAROLE_VENDOR_PRIVATE_KEY) {
+    return jsonResp({ error: "Missing PAROLE_VENDOR_PRIVATE_KEY on Worker" }, 500);
+  }
 
-  const origin = new URL(request.url).origin;
+  const base = baseSiteUrl(url, "/api/checkout");
   const body = new URLSearchParams({
     mode: "payment",
-    success_url: `${origin}/success.html?session_id={CHECKOUT_SESSION_ID}`,
-    cancel_url: `${origin}/#buy`,
+    success_url: `${base}/success.html?session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${base}/#buy`,
     "line_items[0][price_data][currency]": "usd",
     "line_items[0][price_data][unit_amount]": env.PRICE_CENTS || "4900",
     "line_items[0][price_data][product_data][name]":
@@ -77,10 +100,23 @@ async function handleCreateCheckout(request: Request, env: Env): Promise<Respons
   return jsonResp({ url: session.url });
 }
 
+function isSessionSettled(session: any): boolean {
+  if (!session || session.mode !== "payment") return false;
+  if (session.payment_status === "paid") return true;
+  // Supports 100%-off Stripe promotion codes cleanly
+  if (session.payment_status === "no_payment_required" && session.status === "complete") {
+    return true;
+  }
+  return false;
+}
+
 async function handleRetrieveLicense(url: URL, env: Env): Promise<Response> {
   const sessionId = url.searchParams.get("session_id") || "";
   if (!sessionId.startsWith("cs_")) {
     return jsonResp({ error: "Invalid Stripe session_id" }, 400);
+  }
+  if (!env.STRIPE_SECRET_KEY || !env.PAROLE_VENDOR_PRIVATE_KEY) {
+    return jsonResp({ error: "Worker secrets not configured" }, 500);
   }
 
   const stripeRes = await fetch(
@@ -90,17 +126,23 @@ async function handleRetrieveLicense(url: URL, env: Env): Promise<Response> {
     }
   );
   const session: any = await stripeRes.json();
-  if (!stripeRes.ok || session.payment_status !== "paid") {
+  if (!stripeRes.ok || !isSessionSettled(session)) {
     return jsonResp({ error: "Checkout session is not paid yet." }, 402);
   }
 
   const email = (
     session.customer_details?.email ||
     session.customer_email ||
-    "licensed-user@parole.sh"
+    "licensed-user@agentparole.com"
   ).toLowerCase();
 
-  const issued = await mintMlDsa87License(env.PAROLE_VENDOR_PRIVATE_KEY, email, session.id);
+  const issuedAtUnix = typeof session.created === "number" ? session.created : Math.floor(Date.now() / 1000);
+  const issued = await mintMlDsa87License(
+    env.PAROLE_VENDOR_PRIVATE_KEY,
+    email,
+    session.id,
+    issuedAtUnix
+  );
   return jsonResp({
     token: issued.token,
     claims: issued.claims,
@@ -124,18 +166,21 @@ async function handleStripeWebhook(request: Request, env: Env): Promise<Response
   const event: any = JSON.parse(rawBody);
   if (event.type === "checkout.session.completed") {
     const session = event.data.object;
-    if (session.payment_status === "paid") {
+    if (isSessionSettled(session)) {
       const email = (
         session.customer_details?.email ||
         session.customer_email ||
         ""
       ).toLowerCase();
 
-      if (email && env.RESEND_API_KEY) {
+      if (email && env.RESEND_API_KEY && env.PAROLE_VENDOR_PRIVATE_KEY) {
+        const issuedAtUnix =
+          typeof session.created === "number" ? session.created : Math.floor(Date.now() / 1000);
         const issued = await mintMlDsa87License(
           env.PAROLE_VENDOR_PRIVATE_KEY,
           email,
-          session.id
+          session.id,
+          issuedAtUnix
         );
         await fetch("https://api.resend.com/emails", {
           method: "POST",
@@ -144,7 +189,7 @@ async function handleStripeWebhook(request: Request, env: Env): Promise<Response
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
-            from: "Parole <licenses@parole.sh>",
+            from: env.RESEND_FROM_EMAIL || "Parole <licenses@agentparole.com>",
             to: [email],
             subject: "Your Parole.app Lifetime License Key (ML-DSA-87)",
             text: [
@@ -168,16 +213,18 @@ async function handleStripeWebhook(request: Request, env: Env): Promise<Response
 }
 
 /**
- * Mints a NIST FIPS 204 ML-DSA-87 post-quantum license token byte-for-byte compatible
+ * Mints a deterministic NIST FIPS 204 ML-DSA-87 post-quantum license token byte-for-byte compatible
  * with `parole_core::license::verify_license_token` in Rust.
  */
 async function mintMlDsa87License(
   privateKeyB64Url: string,
   email: string,
-  stripeSessionId: string
+  stripeSessionId: string,
+  issuedAtUnixSec: number
 ) {
   const skBytes = base64UrlDecode(privateKeyB64Url.trim());
-  // Deterministic license_id per Stripe session so refreshing `/success.html` is idempotent
+  // Deterministic license_id and timestamp per Stripe session so refreshing `success.html`
+  // and the backup webhook email yield the exact same signed token.
   const sessionDigest = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(stripeSessionId)
@@ -190,7 +237,7 @@ async function mintMlDsa87License(
     license_id: `lic_${shortHex}`,
     email,
     tier: "pro_lifetime",
-    issued_at: new Date().toISOString(),
+    issued_at: new Date(issuedAtUnixSec * 1000).toISOString(),
     stripe_session_id: stripeSessionId,
   };
 
@@ -264,9 +311,25 @@ function base64UrlDecode(str: string): Uint8Array {
   return out;
 }
 
+function withSecurityHeaders(resp: Response): Response {
+  const headers = new Headers(resp.headers);
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+    headers.set(k, v);
+  }
+  return new Response(resp.body, {
+    status: resp.status,
+    statusText: resp.statusText,
+    headers,
+  });
+}
+
 function jsonResp(obj: unknown, status = 200): Response {
   return new Response(JSON.stringify(obj), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+      ...SECURITY_HEADERS,
+    },
   });
 }

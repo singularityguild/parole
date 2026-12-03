@@ -19,14 +19,23 @@ struct WiretapEventModel: Codable, Identifiable {
     let response_scrubbed: Bool
     let reason: String
     let lease_id: String?
+    let upstream_kx: String?
 
     enum CodingKeys: String, CodingKey {
         case timestamp, verdict, method, host, path, status_code, latency_ms
-        case secrets_used, sigv4_signed, response_scrubbed, reason, lease_id
+        case secrets_used, sigv4_signed, response_scrubbed, reason, lease_id, upstream_kx
     }
 
     var isBlocked: Bool {
-        verdict == "blocked_exfil" || verdict == "blocked_policy" || verdict == "denied_touch_id"
+        verdict == "blocked_exfil"
+            || verdict == "blocked_policy"
+            || verdict == "denied_touch_id"
+            || verdict == "pq_downgrade"
+    }
+
+    var isPostQuantumKx: Bool? {
+        guard let kx = upstream_kx, !kx.isEmpty else { return nil }
+        return kx.uppercased().contains("MLKEM")
     }
 
     var cleanHost: String {
@@ -138,6 +147,15 @@ enum UnixSocketRPC {
         }
         return obj
     }
+
+    static func sendCommand(_ payload: [String: Any]) -> [String: Any]? {
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let str = String(data: data, encoding: .utf8)
+        else {
+            return nil
+        }
+        return sendOneShot(str)
+    }
 }
 
 // MARK: - ViewModel
@@ -173,6 +191,10 @@ final class ParoleMonitorViewModel: ObservableObject {
         let bundleMacOS = (Bundle.main.bundlePath as NSString).appendingPathComponent("Contents/MacOS/parole")
         if FileManager.default.isExecutableFile(atPath: bundleMacOS) {
             return bundleMacOS
+        }
+        let brewArm = "/opt/homebrew/bin/parole"
+        if FileManager.default.isExecutableFile(atPath: brewArm) {
+            return brewArm
         }
         let cargoBin = (NSHomeDirectory() as NSString).appendingPathComponent(".cargo/bin/parole")
         if FileManager.default.isExecutableFile(atPath: cargoBin) {
@@ -231,7 +253,7 @@ final class ParoleMonitorViewModel: ObservableObject {
     func setEgressMode(_ mode: String) {
         self.egressMode = mode
         Task.detached { [weak self] in
-            _ = UnixSocketRPC.sendOneShot("{\"cmd\":\"set_egress_mode\",\"mode\":\"\(mode)\"}")
+            _ = UnixSocketRPC.sendCommand(["cmd": "set_egress_mode", "mode": mode])
             await MainActor.run { [weak self] in
                 self?.statusBanner = "Egress firewall set to \(mode)"
             }
@@ -239,21 +261,21 @@ final class ParoleMonitorViewModel: ObservableObject {
     }
 
     func allowHost(_ host: String) {
-        let escaped = host.replacingOccurrences(of: "\"", with: "")
+        let clean = host.trimmingCharacters(in: .whitespacesAndNewlines)
         Task.detached { [weak self] in
-            _ = UnixSocketRPC.sendOneShot("{\"cmd\":\"allow_host\",\"host\":\"\(escaped)\"}")
+            _ = UnixSocketRPC.sendCommand(["cmd": "allow_host", "host": clean])
             await MainActor.run { [weak self] in
-                self?.statusBanner = "Allowed outbound host: \(escaped)"
+                self?.statusBanner = "Allowed outbound host: \(clean)"
             }
         }
     }
 
     func blockHost(_ host: String) {
-        let escaped = host.replacingOccurrences(of: "\"", with: "")
+        let clean = host.trimmingCharacters(in: .whitespacesAndNewlines)
         Task.detached { [weak self] in
-            _ = UnixSocketRPC.sendOneShot("{\"cmd\":\"block_host\",\"host\":\"\(escaped)\"}")
+            _ = UnixSocketRPC.sendCommand(["cmd": "block_host", "host": clean])
             await MainActor.run { [weak self] in
-                self?.statusBanner = "Blocked outbound host: \(escaped)"
+                self?.statusBanner = "Blocked outbound host: \(clean)"
             }
         }
     }
@@ -327,7 +349,7 @@ final class ParoleMonitorViewModel: ObservableObject {
 
     func revokeLease(_ id: String) {
         Task.detached { [weak self] in
-            _ = UnixSocketRPC.sendOneShot("{\"cmd\":\"revoke_lease\",\"id\":\"\(id)\"}")
+            _ = UnixSocketRPC.sendCommand(["cmd": "revoke_lease", "id": id])
             await MainActor.run { [weak self] in
                 self?.pollStatusAndLeases()
             }
@@ -474,8 +496,20 @@ struct ParoleMenuApp: App {
     @State private var filterBlockedOnly = false
     @State private var searchQuery = ""
 
+    private static let defaultVendorPubKey = "Jh_nAMIDyr4GthMtKP7aJZ-3ALeSVF45WaQNSxqo5iwvu9EMkN3hxWpWhc_rMf2FxOh7jUoc2DEld8xsT28s7U4DiOoOo2l9jl_69ShLpmJ9X4tapKLiW8DIPj9hGjuePa_NjZVlHo4_RVrgiT8Pz9uZBw42PnUWkqUgjFt1gOcKs8MxERYetiyL08ej7pwk7FIlwVm-xuqYhQobDG7tV6mffB6H5BzHbQ6aIMSJhYvp3Hk9ve-P68JUXHhC255zPz7rlxzthCBpdVWBYaVgmc9HHwD4ghoNG0H3sBYCR-xw0vVgVszudnJqmh2iHhDsMHGOuTjdgWSGz34QUXlWqD4g-ZEtRYu9egbIWwVCTQA1aKdbLVkk7rtFm9X58HYuoYykeYZu_FkciPsKzQzEfIdZiuHpiFuOt9Z21S6pCoq8-mgq-g6y42kQccvVpwhUXS4Z1QlwvSXeoQ9Gd7RqzLW0LJM02mMdAL1dFXiy5JebNGeKZZziSfQIG0TQZ7R8pJUMyoUyLv4vnMmYPkIWl6p13dotcDY6dhn0cwXL0YSaMokbRAj9wsFkepVJHKwHLsWd4RN4g-2f0hg5IM_WDXbwYjCVtDkItqFuPS41b9qJf4TM7YXD0bZVSmaEAWQhpcbnM-375bSRNhDJBf-Q49DtbXu8OxYCPIqP1DSQHKF8JYv2MBR-k47LON6avKxMgZRiSXyI_B0QyECmcT_hOikw28WxMB5RlajCJCkv3JKeywgz2DciFO0fYK53sh7ul-Fl5lZ8Fo-7p7F7tBKmEVJOLtXvh_J7R3bImwUW62li5ioRw_KjWrxGxEOQXvnWJvfDPeCu_hgR9deQnkXKmbgA9qqPV9eTTmOTeNXwx5BOTvGSF8NweWeD08qAwivgU0ANdR9ElCnYU9Srt1MNJL60OTxfu14zi1RL4d2O3AbM9fF-MTtk83QL-_wkKak7DYR2UpHv0B4wx2E985eQCNZE2qbh5NjiNUWspxmiTleiGq3M-0Aj0BvpvtipGclSIk0sM1UjV7RgkvUu3m1cDCuYE0DfvMIpWkE1xUQTfJwrBjqDtXO_r-zsvU669tKlnlLd1UWy9beiTzk0Ar5yGb0V6YWLYFQHEiCyBy56UlrMCb01XJ9S3jkArpWNIbC0IFTsWGh15vx1-TskmbTvP2HuReD2thjGechIz7XmNgnHknpQfkxi9FL8OvFIQO3sVsPaCc6-P5XipXOBdW8x4jMM6LEhENQHCYYiunc764SjW5H1CYeezYHcGOjvcwzNWEVLi1Man-N6oLJC0a5l3wVb-bmEArQ64q3WJUuUVxfSlMMJ0J-Wq1rhpRyf4QAYFLPZ4-Ag3hZWbHuKKwb2JgJEii5qOuvsNqtGxig_Plhf7NVPG1Rt0pv5Vrk10ZLpEJTulY-BDjqVAwEOrVIcQXOEvi9noE8R4CvXtBBe9VxsLagBCkrRtQQNtBG01Q6beQ4LwMeG6SRQJepPfHVHvwvIiUEBN7925wZUcCLqicCjiMesLyrIO1RffOwAg0Vc9zsjRyHS8naM9dMaQOWuaABsAvTmg5XlxGJl2dMGID5t34Pyy9TREyhGSlo26b2pq15SmLpsjvsEl0UqYu1fmUkC0M77-dkZuKbcqE1AUpWeMnAIP9MgDLnXoRhtE2VfpRmKim15gdkvU9miDQ4WWEa0oXq3EMLCBylBjKduJIHZCqvCpo1EW-PF7bCMzUpPoFTK7D4WbW6B-l3VV5GVYgX5G9zag8Gvgdfju0-kqwLrBRVaPnXOAiWZeZsYVoDANlobLWgg5VFGJTViXmA0obeRUcx3uUMjPvoXkAl204bWJKrMDT-VbwYb_k7VUqAqXE3I_Bl2Nmqirzluu69AxQfSPIKOXLLPYzwyEor9HZEhbkJbm120HnlAh4FoX_CRKOyTCG1nZd7GRKv7b4-qsWUb4nJs7QQnK4o1hF_CpOPGGWo9k3REvEwlkGbfaoN4iOrJOP7vtlaTqD-89fnREOfTh486lDgJRrP7-MQwaxXARg04vC_nFG6mxfTMuFAJcMhXONbII9fmAd9Q-2mLd09-zrF5Bq7SFqaYtXOPiaiq4K6-7hfgA1ofYapN9qYT928XGXCEVliXYC3_uGA89IeLoQaXYGFLZ1wR-hD9NjLYExxeMS7xs0PvXiT6LSZ1fRrNWG16XGGOZMT1Uugw6y1UarIQ5mM1qtgrmKBC4rKfdWg9g_FRqzWA7g_muspbM32Io9rIktP4JZyQ8IagSiKnODop2tMB7S5rAQ3-8peclB_QWCfHJwtWrIbvDjplRqfkn4VNgMzG-FlM8opIg5CcUmvai1_oqsduvPQNbHZOr1qiYnjt3uXB9PbU-dglR9nS110URNH517hDdD4cbBfsz0AuvwEyLuxkTfRrHAHyoh4GcGIm2vkfvkgdJUcTj3Felc16fN-3kLR1qrlF-by8Mae0ZUNnbccvFEzl1TTO9mDqkacTl0_tnSlDdUx8SgaRZ-jLqDsurEGM5Zy1TDhE5oAWW4oYYBrbBnLbhEtsJb6LNjgteTlJ6RwpCniw8XTD9PG1W8g7gLQGJ91xfau_wl_Mj8zUSMd8C_f-a_TMIBg4yETAkCe08btQKJceouiK-_QFFIuqGqN9MAm-JbM5Ro3uiXQB4qeEz0ZiVApaFJ2NO-NzfzAPir-sRPtLwqOq2bB39jTXzb0NYOaG2Io6OYUjt-AK2qwYVmH7VahikUUSPU754pQ1Dhlt8GwH_pzdRhIXxJz0u32EGcO8AIceiX-rS3LgNlURIlqvrYfDhtRYJ91zLuF3bWPcMHxDQszgcSMuGvoaikOBQCO3OkQEbcUpKxPXoZ15hotchwVb79DBB1_Kq_bCY7lYBRpE57OwBreDwfsOb_cLfBR9id5RVbyfCjGxorxmWljMh8vEdtz9cwrp1FYLiY0lsmmtJMhH_y6ybXW0z6eZH_plGmavsQkiAbP1s7inZUvGahYHr6UrkFXxmOPIUqGlF2F83kq0xrhr8wTHlXF0nwofl4C4txQOgbymSlGy5E1taRmR54pCRCYKP9EB6HjktnDBT7MTFu74XoDasBWU_v7EREMpcAziu8miHLMcJi_Zkyu6Sq_0LhDByXuohhELfmzai5sL0nUGo3syh-4vhnLrgPFaPR9odFKLkrY08S21uaAo2pIezyw-psq9WwV6FWdAvyr56LJShCvpBnOWv7YcOMQb5cqHswOw4mvlcUjRR5p9wHTXP3KLUNcsHdIK5nIxu3KDk8ITWQtX5QE4_I-y7zV6bJkVwy7uVMgpqDYZD0iNDARnEVSOTJa03li-XRP-aLVL4xWZGuM6qkkK_aiZgHbUBDOT8RezQEsAQ4wg7A_mmF702yQ6mWjj-gtMPRJTVrMA1wlKhSALmH7-qOWvUlhkV8iD5TB_ISAsToo6ek4BNfanvJNnUULRg_Z5gjhp"
+
     private var vendorPubKey: String {
-        ProcessInfo.processInfo.environment["PAROLE_VENDOR_PUBLIC_KEY"] ?? ""
+        if let env = ProcessInfo.processInfo.environment["PAROLE_VENDOR_PUBLIC_KEY"], !env.isEmpty {
+            return env
+        }
+        return Self.defaultVendorPubKey
+    }
+
+    private var storefrontURL: String {
+        if let env = ProcessInfo.processInfo.environment["PAROLE_STORE_URL"], !env.isEmpty {
+            return env
+        }
+        return "https://agentparole.com/#buy"
     }
 
     var body: some Scene {
@@ -674,6 +708,9 @@ struct ParoleMenuApp: App {
                                 .foregroundColor(.secondary)
                         }
                         HStack(spacing: 6) {
+                            if let pq = ev.isPostQuantumKx {
+                                tagPill(pq ? "PQ" : "Classical", color: pq ? .green : .yellow)
+                            }
                             if ev.sigv4_signed {
                                 tagPill("AWS SigV4", color: .orange)
                             }
@@ -916,7 +953,7 @@ struct ParoleMenuApp: App {
                         .font(.caption)
                         .foregroundColor(.secondary)
                     Button("Buy Lifetime License ($49) →") {
-                        if let url = URL(string: "https://parole.sh/#buy") {
+                        if let url = URL(string: storefrontURL) {
                             NSWorkspace.shared.open(url)
                         }
                     }
@@ -968,6 +1005,7 @@ struct ParoleMenuApp: App {
             case "blocked_exfil": return ("EXFIL!", .red, .white)
             case "blocked_policy": return ("BLOCKED", .red.opacity(0.22), .red)
             case "denied_touch_id": return ("DENIED", .orange.opacity(0.25), .orange)
+            case "pq_downgrade": return ("PQ-DOWN", .yellow.opacity(0.3), .yellow)
             case "approved_touch_id": return ("TOUCHID", .purple.opacity(0.25), .purple)
             case "allowed_lease": return ("LEASE", .cyan.opacity(0.22), .cyan)
             case "allowed": return ("ALLOW", .green.opacity(0.22), .green)

@@ -1,7 +1,7 @@
 use crate::daemon_server::{ensure_daemon_running_locked, send_control_request};
 use anyhow::{Context, Result};
 use chrono::Utc;
-use parole_core::events::{ControlRequest, EventVerdict, WiretapEvent};
+use parole_core::events::{ControlRequest, ControlResponse, EventVerdict, WiretapEvent};
 use parole_core::mcp::{
     build_mcp_blocked_response, check_or_record_mcp_lease, evaluate_mcp_tool_call,
     scrub_mcp_json_line,
@@ -146,65 +146,38 @@ pub async fn run_mcp_stdio_firewall(
                     .unwrap_or("unknown_tool");
                 let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
 
-                let verdict = evaluate_mcp_tool_call(&policy, tool_name, &arguments);
-                match verdict {
-                    PolicyVerdict::Allow { reason } => {
-                        let ev = WiretapEvent {
-                            timestamp: Utc::now(),
-                            verdict: EventVerdict::Allowed,
-                            method: "MCP".into(),
-                            host: format!("mcp://{}", server_label),
-                            path: format!("/tools/{}", tool_name),
-                            status_code: 200,
-                            latency_ms: started.elapsed().as_millis() as u64,
-                            secrets_used: Vec::new(),
-                            sigv4_signed: false,
-                            response_scrubbed: false,
-                            reason,
-                            lease_id: None,
-                            upstream_kx: None,
-                        };
-                        let _ = send_control_request(
-                            &home_owned,
-                            &ControlRequest::RecordExternalEvent { event: ev },
-                        )
-                        .await;
+                let rpc_req = ControlRequest::EvaluateMcpToolCall {
+                    server_label: server_label.clone(),
+                    tool_name: tool_name.to_string(),
+                    arguments: arguments.clone(),
+                };
+                let daemon_verdict = match send_control_request(&home_owned, &rpc_req).await {
+                    Ok(resp) => Some(resp),
+                    Err(_) => {
+                        let _ = ensure_daemon_running_locked(&home_owned).await;
+                        send_control_request(&home_owned, &rpc_req).await.ok()
                     }
-                    PolicyVerdict::Deny { reason } => {
-                        let ev = WiretapEvent {
-                            timestamp: Utc::now(),
-                            verdict: EventVerdict::BlockedPolicy,
-                            method: "MCP".into(),
-                            host: format!("mcp://{}", server_label),
-                            path: format!("/tools/{}", tool_name),
-                            status_code: 403,
-                            latency_ms: started.elapsed().as_millis() as u64,
-                            secrets_used: Vec::new(),
-                            sigv4_signed: false,
-                            response_scrubbed: false,
-                            reason: reason.clone(),
-                            lease_id: None,
-                            upstream_kx: None,
-                        };
-                        let _ = send_control_request(
-                            &home_owned,
-                            &ControlRequest::RecordExternalEvent { event: ev },
-                        )
-                        .await;
-                        let err_line =
-                            build_mcp_blocked_response(&id, "parole_mcp_policy_denied", &reason);
+                };
+
+                if let Some(ControlResponse::McpVerdict {
+                    allowed,
+                    code_tag,
+                    reason,
+                }) = daemon_verdict
+                {
+                    if !allowed {
+                        let err_line = build_mcp_blocked_response(&id, &code_tag, &reason);
                         let _ = stdout_tx.send(err_line).await;
                         continue;
                     }
-                    PolicyVerdict::RequireTouchId {
-                        scope_key,
-                        human_prompt,
-                        reason,
-                    } => {
-                        if let Some(lease_id) = check_or_record_mcp_lease(&leases, &scope_key) {
+                } else {
+                    // Fallback to in-process evaluation only if paroled is unreachable
+                    let verdict = evaluate_mcp_tool_call(&policy, tool_name, &arguments);
+                    match verdict {
+                        PolicyVerdict::Allow { reason } => {
                             let ev = WiretapEvent {
                                 timestamp: Utc::now(),
-                                verdict: EventVerdict::AllowedLease,
+                                verdict: EventVerdict::Allowed,
                                 method: "MCP".into(),
                                 host: format!("mcp://{}", server_label),
                                 path: format!("/tools/{}", tool_name),
@@ -213,8 +186,8 @@ pub async fn run_mcp_stdio_firewall(
                                 secrets_used: Vec::new(),
                                 sigv4_signed: false,
                                 response_scrubbed: false,
-                                reason: format!("Covered by active MCP lease #{}", lease_id),
-                                lease_id: Some(lease_id),
+                                reason,
+                                lease_id: None,
                                 upstream_kx: None,
                             };
                             let _ = send_control_request(
@@ -222,63 +195,39 @@ pub async fn run_mcp_stdio_firewall(
                                 &ControlRequest::RecordExternalEvent { event: ev },
                             )
                             .await;
-                        } else {
-                            match touchid.prompt(&human_prompt, policy.lease_ttl_secs).await {
-                                TouchIdOutcome::Approved => {
-                                    let l = leases.grant(
-                                        scope_key,
-                                        human_prompt,
-                                        policy.lease_ttl_secs,
-                                    );
-                                    let ev = WiretapEvent {
-                                        timestamp: Utc::now(),
-                                        verdict: EventVerdict::ApprovedTouchId,
-                                        method: "MCP".into(),
-                                        host: format!("mcp://{}", server_label),
-                                        path: format!("/tools/{}", tool_name),
-                                        status_code: 200,
-                                        latency_ms: started.elapsed().as_millis() as u64,
-                                        secrets_used: Vec::new(),
-                                        sigv4_signed: false,
-                                        response_scrubbed: false,
-                                        reason: format!("Approved via TouchID (lease #{})", l.id),
-                                        lease_id: Some(l.id),
-                                        upstream_kx: None,
-                                    };
-                                    let _ = send_control_request(
-                                        &home_owned,
-                                        &ControlRequest::RecordExternalEvent { event: ev },
-                                    )
-                                    .await;
-                                }
-                                TouchIdOutcome::Denied | TouchIdOutcome::Unavailable => {
-                                    let ev = WiretapEvent {
-                                        timestamp: Utc::now(),
-                                        verdict: EventVerdict::DeniedTouchId,
-                                        method: "MCP".into(),
-                                        host: format!("mcp://{}", server_label),
-                                        path: format!("/tools/{}", tool_name),
-                                        status_code: 403,
-                                        latency_ms: started.elapsed().as_millis() as u64,
-                                        secrets_used: Vec::new(),
-                                        sigv4_signed: false,
-                                        response_scrubbed: false,
-                                        reason: reason.clone(),
-                                        lease_id: None,
-                                        upstream_kx: None,
-                                    };
-                                    let _ = send_control_request(
-                                        &home_owned,
-                                        &ControlRequest::RecordExternalEvent { event: ev },
-                                    )
-                                    .await;
-                                    let err_line = build_mcp_blocked_response(
-                                        &id,
-                                        "parole_mcp_touchid_denied",
-                                        &reason,
-                                    );
-                                    let _ = stdout_tx.send(err_line).await;
-                                    continue;
+                        }
+                        PolicyVerdict::Deny { reason } => {
+                            let err_line = build_mcp_blocked_response(
+                                &id,
+                                "parole_mcp_policy_denied",
+                                &reason,
+                            );
+                            let _ = stdout_tx.send(err_line).await;
+                            continue;
+                        }
+                        PolicyVerdict::RequireTouchId {
+                            scope_key,
+                            human_prompt,
+                            reason,
+                        } => {
+                            if check_or_record_mcp_lease(&leases, &scope_key).is_none() {
+                                match touchid.prompt(&human_prompt, policy.lease_ttl_secs).await {
+                                    TouchIdOutcome::Approved => {
+                                        let _ = leases.grant(
+                                            scope_key,
+                                            human_prompt,
+                                            policy.lease_ttl_secs,
+                                        );
+                                    }
+                                    TouchIdOutcome::Denied | TouchIdOutcome::Unavailable => {
+                                        let err_line = build_mcp_blocked_response(
+                                            &id,
+                                            "parole_mcp_touchid_denied",
+                                            &reason,
+                                        );
+                                        let _ = stdout_tx.send(err_line).await;
+                                        continue;
+                                    }
                                 }
                             }
                         }

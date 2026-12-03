@@ -193,6 +193,7 @@ pub async fn serve_proxy_listener(
     state: Arc<BrokerState>,
     mut shutdown_rx: broadcast::Receiver<()>,
 ) -> Result<()> {
+    let local_port = listener.local_addr().ok().map(|a| a.port()).unwrap_or(0);
     loop {
         tokio::select! {
             _ = shutdown_rx.recv() => {
@@ -211,7 +212,7 @@ pub async fn serve_proxy_listener(
                     let io = TokioIo::new(stream);
                     let svc = service_fn(move |req: Request<Incoming>| {
                         let st_inner = st.clone();
-                        async move { handle_outer_proxy_request(req, st_inner).await }
+                        async move { handle_outer_proxy_request(req, st_inner, local_port).await }
                     });
                     if let Err(err) = hyper::server::conn::http1::Builder::new()
                         .preserve_header_case(true)
@@ -229,9 +230,23 @@ pub async fn serve_proxy_listener(
     Ok(())
 }
 
+fn targets_own_listener(authority: &str, local_port: u16) -> bool {
+    if local_port == 0 {
+        return false;
+    }
+    let lower = authority.trim().to_ascii_lowercase();
+    let expected_suffix = format!(":{}", local_port);
+    if let Some(host_part) = lower.strip_suffix(&expected_suffix) {
+        matches!(host_part, "127.0.0.1" | "localhost" | "[::1]" | "::1" | "0.0.0.0")
+    } else {
+        false
+    }
+}
+
 async fn handle_outer_proxy_request(
     req: Request<Incoming>,
     state: Arc<BrokerState>,
+    local_port: u16,
 ) -> Result<Response<ProxyBody>, hyper::Error> {
     if req.method() == Method::CONNECT {
         let authority = req
@@ -248,10 +263,18 @@ async fn handle_outer_proxy_request(
             ));
         }
 
+        if targets_own_listener(&authority, local_port) {
+            return Ok(json_error_response(
+                StatusCode::BAD_REQUEST,
+                "parole_self_loop_blocked",
+                "Refusing CONNECT tunnel to paroled's own listener port",
+            ));
+        }
+
         tokio::spawn(async move {
             match hyper::upgrade::on(req).await {
                 Ok(upgraded) => {
-                    if let Err(e) = serve_mitm_tunnel(upgraded, authority, state).await {
+                    if let Err(e) = serve_mitm_tunnel(upgraded, authority, state, local_port).await {
                         debug!("MITM tunnel finished: {}", e);
                     }
                 }
@@ -265,6 +288,7 @@ async fn handle_outer_proxy_request(
             .unwrap());
     }
 
+    let is_origin_form = req.uri().scheme().is_none() && req.uri().authority().is_none();
     let scheme = req.uri().scheme_str().unwrap_or("http").to_string();
     let authority = req
         .uri()
@@ -278,13 +302,33 @@ async fn handle_outer_proxy_request(
         })
         .unwrap_or_default();
 
-    Ok(process_l7_request(req, &scheme, &authority, state).await)
+    // RFC 9110 §7.1: HTTP/1.1 forward-proxy requests MUST use absolute-form (`GET http://host/path`)
+    // or `CONNECT`. Rejecting origin-form (`GET /path`) also blocks browser DNS-rebinding attacks
+    // against `127.0.0.1:<proxy_port>` and prevents recursive self-proxying.
+    if is_origin_form || authority.is_empty() || targets_own_listener(&authority, local_port) {
+        if req.method() == Method::GET && req.uri().path() == "/health" {
+            let body = Bytes::from_static(br#"{"status":"ok","service":"paroled"}"#);
+            return Ok(Response::builder()
+                .status(StatusCode::OK)
+                .header(http::header::CONTENT_TYPE, "application/json")
+                .body(full_body(body))
+                .unwrap());
+        }
+        return Ok(json_error_response(
+            StatusCode::BAD_REQUEST,
+            "parole_direct_request_not_proxy",
+            "paroled is an HTTP/HTTPS forward proxy; set HTTP_PROXY/HTTPS_PROXY rather than calling its port directly",
+        ));
+    }
+
+    Ok(process_l7_request(req, &scheme, &authority, state, local_port).await)
 }
 
 async fn serve_mitm_tunnel(
     upgraded: hyper::upgrade::Upgraded,
     authority: String,
     state: Arc<BrokerState>,
+    local_port: u16,
 ) -> Result<()> {
     let host_only = authority.split(':').next().unwrap_or(&authority);
     let server_cfg = state.ca.server_config_for_host(host_only)?;
@@ -300,7 +344,9 @@ async fn serve_mitm_tunnel(
     let svc = service_fn(move |req: Request<Incoming>| {
         let st = state.clone();
         let auth = auth_clone.clone();
-        async move { Ok::<_, hyper::Error>(process_l7_request(req, "https", &auth, st).await) }
+        async move {
+            Ok::<_, hyper::Error>(process_l7_request(req, "https", &auth, st, local_port).await)
+        }
     });
 
     hyper_util::server::conn::auto::Builder::new(TokioExecutor::new())
@@ -316,6 +362,7 @@ async fn process_l7_request(
     scheme: &str,
     tunnel_authority: &str,
     state: Arc<BrokerState>,
+    local_port: u16,
 ) -> Response<ProxyBody> {
     let started = Instant::now();
     let method = req.method().as_str().to_string();
@@ -608,6 +655,31 @@ async fn process_l7_request(
     }
 
     // Step 3: Forward upstream
+    if targets_own_listener(&host, local_port) {
+        return json_error_response(
+            StatusCode::BAD_REQUEST,
+            "parole_self_loop_blocked",
+            "Refusing to forward request to paroled's own listener port",
+        );
+    }
+
+    // Normalize Accept-Encoding so upstream servers never reply with Brotli (`br`) or `zstd`,
+    // which would bypass `scrub_response`'s gzip/deflate decompression.
+    if !is_websocket_upgrade {
+        if let Some(ae) = headers
+            .get(http::header::ACCEPT_ENCODING)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.trim().to_ascii_lowercase())
+        {
+            if !ae.is_empty() && ae != "identity" {
+                headers.insert(
+                    http::header::ACCEPT_ENCODING,
+                    http::HeaderValue::from_static("gzip, deflate"),
+                );
+            }
+        }
+    }
+
     let clean_host = host.split(':').next().unwrap_or(&host).to_ascii_lowercase();
     let override_addr = state.dns_overrides.read().get(&clean_host).copied();
 
@@ -845,14 +917,24 @@ fn build_sse_scrubbing_stream(
                             };
                             return Some((Ok::<_, Infallible>(Frame::data(out_bytes)), st));
                         }
-                        // Safety flush if a line exceeds 64 KiB without newline
+                        // Safety flush if a line exceeds 64 KiB without newline, keeping a 256-byte
+                        // UTF-8-aligned overlap tail so a secret straddling the boundary is still scrubbed.
                         if st.pending.len() > 65536 {
-                            let raw = std::mem::take(&mut st.pending);
-                            let out_bytes = if let Ok(txt) = std::str::from_utf8(&raw) {
+                            let mut split_at = st.pending.len().saturating_sub(256);
+                            while split_at > 0
+                                && std::str::from_utf8(&st.pending[..split_at]).is_err()
+                            {
+                                split_at -= 1;
+                            }
+                            if split_at == 0 {
+                                split_at = st.pending.len();
+                            }
+                            let head: Vec<u8> = st.pending.drain(..split_at).collect();
+                            let out_bytes = if let Ok(txt) = std::str::from_utf8(&head) {
                                 let (scrubbed_txt, _) = scrub_text_slice(txt, &st.secrets);
                                 Bytes::from(scrubbed_txt)
                             } else {
-                                Bytes::from(raw)
+                                Bytes::from(head)
                             };
                             return Some((Ok::<_, Infallible>(Frame::data(out_bytes)), st));
                         }

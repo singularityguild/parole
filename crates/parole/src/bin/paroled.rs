@@ -4,7 +4,7 @@ mod daemon_server;
 use anyhow::Result;
 use clap::Parser;
 use parole_core::touchid::TouchIdMode;
-use parole_core::{default_parole_home, DEFAULT_PROXY_PORT};
+use parole_core::{resolve_parole_home, DEFAULT_PROXY_PORT};
 use std::path::PathBuf;
 
 #[derive(Parser, Debug)]
@@ -30,10 +30,7 @@ async fn main() -> Result<()> {
         .init();
 
     let args = Args::parse();
-    let home = match args.home {
-        Some(h) => h,
-        None => default_parole_home()?,
-    };
+    let home = resolve_parole_home(args.home)?;
 
     daemon_server::run_daemon(home, args.port, args.config, TouchIdMode::from_env()).await
 }

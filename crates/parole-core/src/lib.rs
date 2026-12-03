@@ -13,17 +13,53 @@ pub mod tls;
 pub mod touchid;
 pub mod vault;
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
+use std::fs;
 use std::path::PathBuf;
 
 pub const DEFAULT_PROXY_PORT: u16 = 47110;
 
-pub fn default_parole_home() -> Result<PathBuf> {
-    if let Ok(custom) = std::env::var("PAROLE_HOME") {
-        if !custom.trim().is_empty() {
-            return Ok(PathBuf::from(custom));
+/// Resolves an explicit `--home` or `$PAROLE_HOME` (or `~/.parole`) to a canonical absolute path.
+/// Seatbelt (`subpath`), the Unix control socket, and the vault path all require a stable
+/// absolute directory regardless of later working-directory changes.
+pub fn resolve_parole_home(explicit: Option<PathBuf>) -> Result<PathBuf> {
+    let raw = match explicit {
+        Some(p) => p,
+        None => {
+            if let Ok(custom) = std::env::var("PAROLE_HOME") {
+                let trimmed = custom.trim();
+                if !trimmed.is_empty() {
+                    PathBuf::from(trimmed)
+                } else {
+                    dirs::home_dir()
+                        .ok_or_else(|| anyhow!("unable to resolve home directory"))?
+                        .join(".parole")
+                }
+            } else {
+                dirs::home_dir()
+                    .ok_or_else(|| anyhow!("unable to resolve home directory"))?
+                    .join(".parole")
+            }
         }
+    };
+
+    let abs = if raw.is_absolute() {
+        raw
+    } else {
+        std::env::current_dir()
+            .context("unable to resolve current directory for relative parole home")?
+            .join(raw)
+    };
+
+    if abs.exists() {
+        Ok(abs.canonicalize().unwrap_or(abs))
+    } else {
+        fs::create_dir_all(&abs)
+            .with_context(|| format!("cannot create parole home {}", abs.display()))?;
+        Ok(abs.canonicalize().unwrap_or(abs))
     }
-    let home = dirs::home_dir().ok_or_else(|| anyhow!("unable to resolve home directory"))?;
-    Ok(home.join(".parole"))
+}
+
+pub fn default_parole_home() -> Result<PathBuf> {
+    resolve_parole_home(None)
 }

@@ -37,8 +37,8 @@
     <p id="sub">Verifying payment with Stripe and minting your offline NIST FIPS 204 ML-DSA-87 license key…</p>
     <pre id="license-box">Loading…</pre>
     <div class="actions">
-      <button class="btn btn-primary" onclick="copyKey()">Copy License Key</button>
-      <a class="btn btn-secondary" id="dmg-link" href="/downloads/Parole-macOS-arm64.dmg">Download Parole.app (.dmg)</a>
+      <button class="btn btn-primary" id="copy-btn" onclick="copyKey()">Copy License Key</button>
+      <a class="btn btn-secondary" id="dmg-link" href="https://github.com/singularityguild/parole/releases/latest/download/Parole-macOS-arm64.dmg">Download Parole.app (.dmg)</a>
     </div>
   </div>
   <script>
@@ -49,21 +49,28 @@
         document.getElementById('license-box').innerText = 'Missing session_id parameter.';
         return;
       }
-      const res = await fetch(`/api/license?session_id=${encodeURIComponent(sessionId)}`);
-      const data = await res.json();
-      if (data.token) {
-        document.getElementById('sub').innerText =
-          `Licensed to ${data.claims.email} (${data.claims.license_id}) · Signed with ML-DSA-87. Open Parole.app → Pro tab → Paste & Activate.`;
-        document.getElementById('license-box').innerText = data.token;
-        if (data.download_url) {
-          document.getElementById('dmg-link').href = data.download_url;
+      try {
+        const res = await fetch(`./api/license?session_id=${encodeURIComponent(sessionId)}`);
+        const data = await res.json();
+        if (data.token) {
+          document.getElementById('sub').innerText =
+            `Licensed to ${data.claims.email} (${data.claims.license_id}) · Signed offline with ML-DSA-87. Open Parole.app → Pro tab → Paste & Activate (or run: parole license activate '<key>').`;
+          document.getElementById('license-box').innerText = data.token;
+          if (data.download_url) {
+            document.getElementById('dmg-link').href = data.download_url;
+          }
+        } else {
+          document.getElementById('license-box').innerText = data.error || 'Unable to issue license.';
         }
-      } else {
-        document.getElementById('license-box').innerText = data.error || 'Unable to issue license.';
+      } catch (err) {
+        document.getElementById('license-box').innerText = 'Network error retrieving license. Refresh this page in a moment.';
       }
     }
     function copyKey() {
       navigator.clipboard.writeText(document.getElementById('license-box').innerText);
+      const btn = document.getElementById('copy-btn');
+      btn.innerText = 'Copied!';
+      setTimeout(() => btn.innerText = 'Copy License Key', 1500);
     }
     loadLicense();
   </script>

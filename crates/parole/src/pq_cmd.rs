@@ -60,8 +60,8 @@ pub async fn cmd_pq_scan(home: &Path, hosts: Vec<String>, json: bool) -> Result<
     }
 
     println!(
-        "\x1b[1m{:<42} {:<16} {}\x1b[0m",
-        "HOST", "KEY EXCHANGE", "POST-QUANTUM"
+        "\x1b[1m{:<42} {:<16} POST-QUANTUM\x1b[0m",
+        "HOST", "KEY EXCHANGE"
     );
     let (mut pq, mut classical, mut failed) = (0, 0, 0);
     for p in &probes {
@@ -151,8 +151,8 @@ fn print_report(rep: &ExposureReport) {
             pct(rep.keyed_post_quantum, known)
         );
         println!(
-            "\x1b[1m{:<26} {:>8} {:>8} {:>10} {:>8}  {}\x1b[0m",
-            "KEY", "REQUESTS", "PQ", "CLASSICAL", "UNKNOWN", "HOSTS"
+            "\x1b[1m{:<26} {:>8} {:>8} {:>10} {:>8}  HOSTS\x1b[0m",
+            "KEY", "REQUESTS", "PQ", "CLASSICAL", "UNKNOWN"
         );
         for k in &rep.keys {
             let hosts: Vec<String> = k.hosts.iter().map(|(h, g)| format!("{} ({})", h, g)).collect();

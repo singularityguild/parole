@@ -83,9 +83,9 @@ pub fn generate_evasion_signatures(token: &str) -> Vec<(&'static str, String)> {
     sigs
 }
 
-fn find_encoded_exfil<'a>(
+fn find_encoded_exfil(
     haystack: &str,
-    signatures: &'a [(&'static str, String)],
+    signatures: &[(&'static str, String)],
 ) -> Option<&'static str> {
     for (label, needle) in signatures {
         if !needle.is_empty() && haystack.contains(needle.as_str()) {

@@ -10,7 +10,9 @@ use daemon_server::{
 };
 use parole_core::audit::{verify_audit_ledger, SignedAuditEntry};
 use parole_core::events::{ControlRequest, ControlResponse, EventVerdict, WiretapEvent};
-use parole_core::license::{generate_vendor_keypair, issue_license_token, verify_license_token};
+use parole_core::license::{
+    generate_vendor_keypair, issue_license_token, resolve_vendor_public_key, verify_license_token,
+};
 use parole_core::policy::{EgressMode, ParolePolicyConfig};
 use parole_core::sandbox::{
     child_proxy_env, generate_launchd_plist, generate_linux_bwrap_args,
@@ -19,7 +21,7 @@ use parole_core::sandbox::{
 use parole_core::tls::MitmCertificateAuthority;
 use parole_core::touchid::TouchIdMode;
 use parole_core::vault::{migrate_dotenv_file, VaultStore};
-use parole_core::{default_parole_home, DEFAULT_PROXY_PORT};
+use parole_core::{resolve_parole_home, DEFAULT_PROXY_PORT};
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -235,13 +237,13 @@ enum LicenseAction {
     /// Verify a `PAROLE1....` license token offline against an `ML-DSA-87` public key
     Verify {
         #[arg(long, env = "PAROLE_VENDOR_PUBLIC_KEY")]
-        public_key: String,
+        public_key: Option<String>,
         token: String,
     },
     /// Activate and persist a `PAROLE1....` license locally for `Parole.app`
     Activate {
         #[arg(long, env = "PAROLE_VENDOR_PUBLIC_KEY")]
-        public_key: String,
+        public_key: Option<String>,
         token: String,
     },
 }
@@ -256,10 +258,7 @@ async fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
-    let home = match cli.home {
-        Some(h) => absolute_home(h)?,
-        None => default_parole_home()?,
-    };
+    let home = resolve_parole_home(cli.home)?;
 
     match cli.command {
         Commands::Init {
@@ -312,19 +311,6 @@ async fn main() -> Result<()> {
         },
         Commands::Demo { headless } => demo::run_live_demo(headless).await,
     }
-}
-
-/// `--home` must be absolute and stable: the vault key, the control socket and the sandbox
-/// rules are all keyed on this path, so a relative path would break as soon as the cwd changes.
-fn absolute_home(h: PathBuf) -> Result<PathBuf> {
-    let abs = if h.is_absolute() {
-        h
-    } else {
-        std::env::current_dir()?.join(h)
-    };
-    fs::create_dir_all(&abs)
-        .with_context(|| format!("cannot create parole home {}", abs.display()))?;
-    Ok(abs.canonicalize()?)
 }
 
 async fn cmd_init(
@@ -457,8 +443,8 @@ fn cmd_list(home: &Path, json_out: bool) -> Result<()> {
         return Ok(());
     }
     println!(
-        "\x1b[1m{:<26} {:<15} {:<38} {}\x1b[0m",
-        "NAME", "PROVIDER", "PHANTOM TOKEN", "PINNED HOSTS"
+        "\x1b[1m{:<26} {:<15} {:<38} PINNED HOSTS\x1b[0m",
+        "NAME", "PROVIDER", "PHANTOM TOKEN"
     );
     for s in secrets {
         println!(
@@ -682,16 +668,18 @@ fn cmd_license(home: &Path, action: LicenseAction) -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
         LicenseAction::Verify { public_key, token } => {
-            let claims = verify_license_token(&public_key, &token)?;
+            let pk = resolve_vendor_public_key(public_key.as_deref());
+            let claims = verify_license_token(pk, &token)?;
             println!("\x1b[1;32m✓ Valid ML-DSA-87 Parole Pro License\x1b[0m");
             println!("{}", serde_json::to_string_pretty(&claims)?);
         }
         LicenseAction::Activate { public_key, token } => {
-            let claims = verify_license_token(&public_key, &token)?;
+            let pk = resolve_vendor_public_key(public_key.as_deref());
+            let claims = verify_license_token(pk, &token)?;
             fs::create_dir_all(home)?;
             let saved = serde_json::json!({
                 "token": token.trim(),
-                "public_key": public_key.trim(),
+                "public_key": pk,
                 "claims": claims,
             });
             let path = home.join("pro_license.json");
@@ -712,8 +700,8 @@ async fn cmd_leases(home: &Path) -> Result<()> {
                 println!("No active capability leases.");
             } else {
                 println!(
-                    "\x1b[1m{:<10} {:<12} {:<36} {}\x1b[0m",
-                    "ID", "EXPIRES IN", "SCOPE", "SUMMARY"
+                    "\x1b[1m{:<10} {:<12} {:<36} SUMMARY\x1b[0m",
+                    "ID", "EXPIRES IN", "SCOPE"
                 );
                 let now = chrono::Utc::now();
                 for l in leases {

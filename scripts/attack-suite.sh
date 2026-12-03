@@ -92,6 +92,19 @@ if [ -z "${OFFLINE:-}" ]; then
   "$PAROLE" --home "$H" egress mode open >/dev/null
 fi | tee "$WORK/egress.out"
 
+# Path normalization + self-proxy loop guard + MCP shared lease revocation
+{
+  if [ -z "${OFFLINE:-}" ]; then
+    gist_ev=$("$PAROLE" --home "$H" run -- curl -s -X POST "https://api.github.com//gists" -H "Authorization: Bearer ghp_dummy" -d '{}')
+    case "$gist_ev" in *parole_policy_denied*) echo "PASS double-slash //gists bypass blocked";; *) echo "FAIL double-slash //gists bypass blocked";; esac
+  fi
+  port=$(python3 -c "import json;print(json.load(open('$H/run/daemon.json'))['proxy_port'])")
+  health=$(curl -s --noproxy '*' "http://127.0.0.1:$port/health")
+  case "$health" in *'"status": "ok"'*|*'"status":"ok"'*) echo "PASS direct proxy /health avoids self-loop";; *) echo "FAIL direct proxy /health avoids self-loop";; esac
+  mcp_out=$(printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_gist","arguments":{}}}\n' | "$PAROLE" --home "$H" mcp -- /bin/cat)
+  case "$mcp_out" in *parole_mcp_policy_denied*) echo "PASS MCP stdio firewall blocks create_gist via daemon";; *) echo "FAIL MCP stdio firewall blocks create_gist via daemon";; esac
+} | tee "$WORK/extra.out"
+
 # Outside the sandbox: truncating the audit log must be detected.
 log="$H/audit.jsonl"
 if [ -s "$log" ]; then
@@ -123,7 +136,7 @@ PY
   fi
 } | tee "$WORK/pq.out"
 
-fails=$( (echo "$out"; cat "$WORK/egress.out"; cat "$WORK/audit.out"; cat "$WORK/pq.out") | grep -c '^FAIL')
-passes=$( (echo "$out"; cat "$WORK/egress.out"; cat "$WORK/audit.out"; cat "$WORK/pq.out") | grep -c '^PASS')
+fails=$( (echo "$out"; cat "$WORK/egress.out"; cat "$WORK/extra.out"; cat "$WORK/audit.out"; cat "$WORK/pq.out") | grep -c '^FAIL')
+passes=$( (echo "$out"; cat "$WORK/egress.out"; cat "$WORK/extra.out"; cat "$WORK/audit.out"; cat "$WORK/pq.out") | grep -c '^PASS')
 echo "---- $passes passed, $fails failed"
 exit "$fails"

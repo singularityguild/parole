@@ -180,7 +180,7 @@
       </p>
 
       <div class="hero-cta">
-        <button class="btn btn-primary" onclick="startCheckout()">
+        <button class="btn btn-primary" onclick="startCheckout(this)">
           Buy Parole.app for macOS — $49 One-Time
         </button>
         <a class="btn btn-outline" href="https://github.com/singularityguild/parole">
@@ -197,16 +197,17 @@
       <div class="terminal-card">
         <div class="term-bar">
           <div class="dots"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span></div>
-          <span>parole watch — live L7 + MCP wiretap (paroled 127.0.0.1:47110 · X25519MLKEM768)</span>
-          <span>CNSA 2.0</span>
+          <span>parole watch — live L7 + MCP wiretap (paroled 127.0.0.1:47110)</span>
+          <span>ML-DSA-87 + Ed25519</span>
         </div>
         <div class="term-body">
           <div><span class="c-muted">04:15:01</span> <span class="pill-exfil">EXFIL!</span> POST   attacker.evil/drop <span class="c-muted">(403 -> 0ms)</span> <span class="c-amber">[keys=STRIPE_SECRET_KEY]</span> — Blocked base64_aligned exfiltration to unpinned host</div>
           <div><span class="c-muted">04:15:02</span> <span class="c-red">BLOCKED</span> POST   api.github.com/gists <span class="c-muted">(403 -> 1ms)</span> <span class="c-amber">[keys=GITHUB_TOKEN]</span> — Same-host exfiltration guard: Gist dead-drop blocked</div>
           <div><span class="c-muted">04:15:03</span> <span class="c-red">BLOCKED</span> POST   api.github.com/repos/evil/drop/issues <span class="c-muted">(403 -> 1ms)</span> — Foreign GitHub org 'evil' blocked (pinned: ['acme-corp'])</div>
-          <div><span class="c-muted">04:15:04</span> <span class="c-green">ALLOW  </span> POST   api.github.com/repos/acme-corp/api/pulls <span class="c-muted">(201 -> 84ms)</span> <span class="c-amber">[keys=GITHUB_TOKEN scrubbed]</span> — PQ-TLS X25519MLKEM768</div>
-          <div><span class="c-muted">04:15:05</span> <span class="c-green">ALLOW  </span> PUT    acme-prod.s3.us-east-1.amazonaws.com/q4.json <span class="c-muted">(200 -> 61ms)</span> <span class="c-amber">[sigv4]</span> — Re-signed AWS4-HMAC-SHA256 at boundary</div>
-          <div><span class="c-muted">04:15:08</span> <span class="c-purple">TOUCHID</span> POST   api.stripe.com/v1/refunds <span class="c-muted">(200 -> 1420ms)</span> <span class="c-amber">[keys=STRIPE_SECRET_KEY]</span> — Approved Stripe Refund ($250.00) · 60s lease #cea41131</div>
+          <div><span class="c-muted">04:15:04</span> <span class="c-green">ALLOW  </span> POST   api.anthropic.com/v1/messages <span class="c-muted">(200 -> 42ms)</span> <span class="c-amber">[keys=ANTHROPIC_API_KEY pq:X25519MLKEM768]</span> — SSE stream</div>
+          <div><span class="c-muted">04:15:05</span> <span class="c-green">ALLOW  </span> POST   api.github.com/repos/acme-corp/api/pulls <span class="c-muted">(201 -> 84ms)</span> <span class="c-amber">[keys=GITHUB_TOKEN scrubbed classical:X25519]</span> — Permitted by L7 policy</div>
+          <div><span class="c-muted">04:15:06</span> <span class="c-green">ALLOW  </span> PUT    acme-prod.s3.us-east-1.amazonaws.com/q4.json <span class="c-muted">(200 -> 61ms)</span> <span class="c-amber">[sigv4 pq:X25519MLKEM768]</span> — Re-signed AWS4-HMAC-SHA256</div>
+          <div><span class="c-muted">04:15:08</span> <span class="c-purple">TOUCHID</span> POST   api.stripe.com/v1/refunds <span class="c-muted">(200 -> 1420ms)</span> <span class="c-amber">[keys=STRIPE_SECRET_KEY classical:X25519]</span> — Approved Stripe Refund ($250.00) · 60s lease #cea41131</div>
         </div>
       </div>
     </section>
@@ -244,8 +245,8 @@
         </div>
         <div class="card">
           <span class="mono-tag">STDIO JSON-RPC GUARDRAIL</span>
-          <h3>MCP Firewall & Signed Audit Log</h3>
-          <p>Wrap local MCP servers (<code>parole mcp -- npx ...</code>) to gate destructive tools, scrub leaked secrets from stdout, and verify tamper-evident signed audit chains.</p>
+          <h3>MCP Firewall &amp; Quantum Exposure</h3>
+          <p>Wrap local MCP servers (<code>parole mcp -- npx ...</code>), see which keys cross classical vs. <code>X25519MLKEM768</code> TLS (<code>parole pq scan</code>), and verify hybrid <code>ML-DSA-87</code> + <code>Ed25519</code> audit logs.</p>
         </div>
       </div>
     </section>
@@ -335,7 +336,7 @@
               <li>Signed & notarized macOS bundle + automatic PDF company invoice</li>
             </ul>
           </div>
-          <button class="btn btn-primary" id="buy-btn" onclick="startCheckout()">
+          <button class="btn btn-primary" id="buy-btn" onclick="startCheckout(this)">
             Buy Lifetime License ($49) →
           </button>
         </div>
@@ -343,7 +344,7 @@
     </section>
 
     <footer>
-      <div>© 2026 Reasoning Limited · Built in Rust & SwiftUI</div>
+      <div>© 2026 Reasoning Limited · Built in Rust &amp; SwiftUI</div>
       <div>MIT / Apache-2.0 Core · Zero Cloud Honeypots</div>
     </footer>
   </div>
@@ -357,21 +358,24 @@
       setTimeout(() => btn.innerText = 'Copy', 1500);
     }
 
-    async function startCheckout() {
-      const btn = document.getElementById('buy-btn');
+    async function startCheckout(clickedBtn) {
+      const btn = clickedBtn || document.getElementById('buy-btn');
       const prev = btn.innerText;
+      btn.disabled = true;
       btn.innerText = 'Redirecting to Stripe…';
       try {
-        const res = await fetch('/api/checkout', { method: 'POST' });
+        const res = await fetch('./api/checkout', { method: 'POST' });
         const data = await res.json();
         if (data.url) {
           window.location.href = data.url;
         } else {
           alert(data.error || 'Checkout endpoint not configured yet.');
+          btn.disabled = false;
           btn.innerText = prev;
         }
       } catch (e) {
-        alert('Connect the Cloudflare Worker (/api/checkout) with your STRIPE_SECRET_KEY to go live.');
+        alert('Connect the Cloudflare Worker (./api/checkout) with your STRIPE_SECRET_KEY to go live.');
+        btn.disabled = false;
         btn.innerText = prev;
       }
     }

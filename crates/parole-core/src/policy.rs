@@ -314,18 +314,10 @@ impl Default for AwsPolicy {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SlackPolicy {
     pub allowed_channels: Vec<String>,
-}
-
-impl Default for SlackPolicy {
-    fn default() -> Self {
-        Self {
-            allowed_channels: Vec::new(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -372,7 +364,9 @@ pub fn evaluate_l7_policy(
 ) -> PolicyVerdict {
     let method_up = method.to_ascii_uppercase();
     let clean_host = host.split(':').next().unwrap_or(host).to_ascii_lowercase();
-    let path = path_and_query.split('?').next().unwrap_or(path_and_query);
+    let raw_path = path_and_query.split('?').next().unwrap_or(path_and_query);
+    let norm_path = normalize_http_path(raw_path);
+    let path = norm_path.as_str();
 
     // 1. Evaluate explicit custom rules first (highest priority)
     for rule in &cfg.custom_rules {
@@ -389,7 +383,7 @@ pub fn evaluate_l7_policy(
         }
         if let Some(re_str) = &rule.path_regex {
             if let Ok(re) = Regex::new(re_str) {
-                if !re.is_match(path) {
+                if !re.is_match(path) && !re.is_match(raw_path) {
                     continue;
                 }
             }
@@ -414,8 +408,9 @@ pub fn evaluate_l7_policy(
 
     // 2. GitHub Semantic AST Rules
     if providers.contains(&ProviderKind::Github) || clean_host == "api.github.com" {
+        let path_low = path.to_ascii_lowercase();
         if cfg.github.block_gists
-            && (path == "/gists" || path.starts_with("/gists/"))
+            && (path_low == "/gists" || path_low.starts_with("/gists/"))
             && method_up != "GET"
             && method_up != "HEAD"
         {
@@ -445,7 +440,7 @@ pub fn evaluate_l7_policy(
         }
 
         if cfg.github.touchid_on_merge_and_admin {
-            if method_up == "PUT" && path.contains("/pulls/") && path.ends_with("/merge") {
+            if method_up == "PUT" && path_low.contains("/pulls/") && path_low.ends_with("/merge") {
                 return PolicyVerdict::RequireTouchId {
                     scope_key: format!("github:merge:{}", path),
                     human_prompt: format!("Merge GitHub Pull Request ({})", path),
@@ -453,9 +448,10 @@ pub fn evaluate_l7_policy(
                 };
             }
             if method_up != "GET"
-                && (path.starts_with("/user/keys")
-                    || path.contains("/actions/secrets")
-                    || path.contains("/hooks"))
+                && (path_low == "/user/keys"
+                    || path_low.starts_with("/user/keys/")
+                    || path_low.contains("/actions/secrets")
+                    || path_low.contains("/hooks"))
             {
                 return PolicyVerdict::RequireTouchId {
                     scope_key: format!("github:admin:{}:{}", method_up, path),
@@ -472,7 +468,9 @@ pub fn evaluate_l7_policy(
             && (path == "/v1/refunds"
                 || path.starts_with("/v1/refunds/")
                 || path == "/v1/transfers"
-                || path == "/v1/payouts")
+                || path.starts_with("/v1/transfers/")
+                || path == "/v1/payouts"
+                || path.starts_with("/v1/payouts/"))
         {
             let cents = extract_amount_cents(body);
             let formatted_amt = match cents {
@@ -581,17 +579,13 @@ pub fn evaluate_l7_policy(
     if (providers.contains(&ProviderKind::Supabase) || clean_host.ends_with(".supabase.co"))
         && cfg.supabase.touchid_on_unbounded_write
         && path.starts_with("/rest/v1/")
+        && path != "/rest/v1"
         && !path.starts_with("/rest/v1/rpc/")
+        && path != "/rest/v1/rpc"
         && matches!(method_up.as_str(), "DELETE" | "PATCH")
     {
         let query = path_and_query.split_once('?').map(|(_, q)| q).unwrap_or("");
-        let has_row_filter = query
-            .split('&')
-            .filter(|kv| !kv.is_empty())
-            .any(|kv| {
-                let k = kv.split('=').next().unwrap_or("");
-                !matches!(k, "select" | "columns" | "order" | "limit" | "offset")
-            });
+        let has_row_filter = has_valid_postgrest_row_filter(query);
         if !has_row_filter {
             return PolicyVerdict::RequireTouchId {
                 scope_key: format!("supabase:unbounded:{}:{}", method_up, path),
@@ -607,10 +601,15 @@ pub fn evaluate_l7_policy(
     // 7. Resend Email Exfiltration Guard (`POST api.resend.com/emails` to external domains)
     if (providers.contains(&ProviderKind::Resend) || clean_host == "api.resend.com")
         && method_up == "POST"
-        && path == "/emails"
+        && (path == "/emails" || path == "/emails/batch")
         && !cfg.resend.allowed_to_domains.is_empty()
     {
         let recipients = extract_email_recipients(body);
+        if recipients.is_empty() {
+            return PolicyVerdict::Deny {
+                reason: "Email exfiltration guard: missing or unparseable recipient list".into(),
+            };
+        }
         for rcpt in recipients {
             let domain = rcpt.rsplit('@').next().unwrap_or("").trim();
             let ok = cfg
@@ -717,16 +716,27 @@ pub fn evaluate_egress_policy(
 fn extract_email_recipients(body: &[u8]) -> Vec<String> {
     let mut out = Vec::new();
     if let Ok(json) = serde_json::from_slice::<serde_json::Value>(body) {
-        match json.get("to") {
-            Some(serde_json::Value::String(s)) => out.push(parse_angle_email(s)),
-            Some(serde_json::Value::Array(arr)) => {
-                for item in arr {
-                    if let Some(s) = item.as_str() {
-                        out.push(parse_angle_email(s));
+        let mut collect_obj = |obj: &serde_json::Value| {
+            for field in ["to", "cc", "bcc"] {
+                match obj.get(field) {
+                    Some(serde_json::Value::String(s)) => out.push(parse_angle_email(s)),
+                    Some(serde_json::Value::Array(arr)) => {
+                        for item in arr {
+                            if let Some(s) = item.as_str() {
+                                out.push(parse_angle_email(s));
+                            }
+                        }
                     }
+                    _ => {}
                 }
             }
-            _ => {}
+        };
+        if let Some(arr) = json.as_array() {
+            for item in arr {
+                collect_obj(item);
+            }
+        } else {
+            collect_obj(&json);
         }
     }
     out
@@ -796,26 +806,114 @@ fn extract_s3_bucket(host: &str, path: &str) -> Option<String> {
     None
 }
 
+/// Canonicalizes an HTTP request path before L7 policy evaluation so double slashes (`//gists`),
+/// dot-segment traversal (`/repos/my-org/../evil/drop`), backslashes, trailing slashes, and
+/// percent-encoded characters (`/%67ists`) cannot bypass semantic rules.
+pub fn normalize_http_path(raw_path: &str) -> String {
+    let mut decoded = raw_path.to_string();
+    for _ in 0..2 {
+        if let Ok(d) = urlencoding::decode(&decoded) {
+            if d == decoded {
+                break;
+            }
+            decoded = d.into_owned();
+        } else {
+            break;
+        }
+    }
+
+    let mut stack: Vec<&str> = Vec::new();
+    for seg in decoded.split(['/', '\\']) {
+        match seg {
+            "" | "." => continue,
+            ".." => {
+                stack.pop();
+            }
+            other => stack.push(other),
+        }
+    }
+
+    if stack.is_empty() {
+        "/".to_string()
+    } else {
+        format!("/{}", stack.join("/"))
+    }
+}
+
+fn has_valid_postgrest_row_filter(query: &str) -> bool {
+    const OPERATORS: &[&str] = &[
+        "eq.", "neq.", "gt.", "gte.", "lt.", "lte.", "like.", "ilike.", "match.", "imatch.",
+        "is.", "isdistinct.", "in.", "cs.", "cd.", "ov.", "sl.", "sr.", "nxr.", "nxl.", "adj.",
+        "fts.", "plfts.", "phfts.", "wfts.", "not.",
+    ];
+    query.split('&').filter(|kv| !kv.is_empty()).any(|kv| {
+        let Some((raw_k, raw_v)) = kv.split_once('=') else {
+            return false;
+        };
+        let k = urlencoding::decode(raw_k)
+            .map(|s| s.into_owned())
+            .unwrap_or_else(|_| raw_k.to_string())
+            .trim()
+            .to_ascii_lowercase();
+        let v = urlencoding::decode(raw_v)
+            .map(|s| s.into_owned())
+            .unwrap_or_else(|_| raw_v.to_string())
+            .trim()
+            .to_ascii_lowercase();
+        if k.is_empty()
+            || v.is_empty()
+            || matches!(
+                k.as_str(),
+                "select" | "columns" | "order" | "limit" | "offset" | "on_conflict" | "apikey"
+            )
+        {
+            return false;
+        }
+        if matches!(k.as_str(), "and" | "or" | "not.and" | "not.or") {
+            return v.starts_with('(') && v.ends_with(')') && v.len() > 2;
+        }
+        OPERATORS.iter().any(|op| v.starts_with(op) && v.len() > op.len())
+    })
+}
+
 fn extract_amount_cents(body: &[u8]) -> Option<u64> {
     if let Ok(json) = serde_json::from_slice::<serde_json::Value>(body) {
-        if let Some(n) = json.get("amount").and_then(|v| v.as_u64()) {
-            return Some(n);
-        }
-        if let Some(s) = json.get("amount").and_then(|v| v.as_str()) {
-            if let Ok(n) = s.parse::<u64>() {
+        if let Some(val) = json.get("amount") {
+            if let Some(n) = val.as_u64() {
                 return Some(n);
             }
+            if let Some(s) = val.as_str() {
+                return s.trim().parse::<u64>().ok();
+            }
+            // Present but negative, float, null, or malformed -> fail closed (`None` triggers TouchID)
+            return None;
         }
     }
     if let Ok(s) = std::str::from_utf8(body) {
+        let mut max_amount: Option<u64> = None;
         for pair in s.split('&') {
-            if let Some((k, v)) = pair.split_once('=') {
-                if k == "amount" {
-                    if let Ok(n) = v.trim().parse::<u64>() {
-                        return Some(n);
+            if let Some((raw_k, raw_v)) = pair.split_once('=') {
+                let k = urlencoding::decode(raw_k)
+                    .map(|c| c.into_owned())
+                    .unwrap_or_else(|_| raw_k.to_string());
+                if k.trim().eq_ignore_ascii_case("amount") {
+                    let v = urlencoding::decode(raw_v)
+                        .map(|c| c.into_owned())
+                        .unwrap_or_else(|_| raw_v.to_string());
+                    match v.trim().parse::<u64>() {
+                        Ok(n) => {
+                            max_amount = Some(max_amount.map_or(n, |cur| cur.max(n)));
+                        }
+                        Err(_) => {
+                            // Unparseable or negative `amount` parameter -> fail closed
+                            return None;
+                        }
                     }
                 }
             }
+        }
+        if max_amount.is_some() {
+            return max_amount;
         }
     }
     None
