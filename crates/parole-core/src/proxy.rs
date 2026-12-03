@@ -1,9 +1,13 @@
 use crate::audit::AuditLedger;
 use crate::events::{EventVerdict, WiretapEvent};
-use crate::policy::{evaluate_l7_policy, LeaseManager, ParolePolicyConfig, PolicyVerdict};
+use crate::policy::{
+    evaluate_egress_policy, evaluate_l7_policy, LeaseManager, MutationRateTracker,
+    ParolePolicyConfig, PolicyVerdict,
+};
+use crate::pq::{probe_host, probe_roots, PqHostCache, ProbeChange};
 use crate::pqc::parole_pq_tls_provider;
 use crate::signer::{
-    inspect_and_inject_request, scrub_response, scrub_text_slice, CredentialTransform,
+    inspect_and_inject_request_with, scrub_response, scrub_text_slice, CredentialTransform,
 };
 use crate::tls::MitmCertificateAuthority;
 use crate::touchid::{TouchIdGate, TouchIdOutcome};
@@ -51,12 +55,16 @@ pub struct BrokerState {
     pub secrets: RwLock<Vec<SecretRecord>>,
     pub policy: RwLock<ParolePolicyConfig>,
     pub leases: LeaseManager,
+    pub mutation_rate: MutationRateTracker,
     pub touchid: TouchIdGate,
     pub audit: AuditLedger,
     pub event_tx: broadcast::Sender<WiretapEvent>,
     pub upstream_client: UpstreamClient,
     /// Optional host -> SocketAddr overrides for local testing & `parole demo`
     pub dns_overrides: RwLock<BTreeMap<String, SocketAddr>>,
+    /// Key exchange each upstream host negotiates (see `pq.rs`)
+    pub pq_hosts: PqHostCache,
+    pq_probe_roots: Arc<RootCertStore>,
 }
 
 impl BrokerState {
@@ -68,6 +76,9 @@ impl BrokerState {
         touchid: TouchIdGate,
         extra_upstream_roots: Vec<CertificateDer<'static>>,
     ) -> Result<Self> {
+        let mut probe_extra = extra_upstream_roots.clone();
+        probe_extra.push(ca.ca_cert_der());
+        let pq_probe_roots = probe_roots(&probe_extra);
         let mut root_store = RootCertStore::empty();
         root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         for cert in extra_upstream_roots {
@@ -99,12 +110,63 @@ impl BrokerState {
             secrets: RwLock::new(secrets),
             policy: RwLock::new(policy),
             leases: LeaseManager::new(),
+            mutation_rate: MutationRateTracker::new(),
             touchid,
             audit,
             event_tx,
             upstream_client,
             dns_overrides: RwLock::new(BTreeMap::new()),
+            pq_hosts: PqHostCache::new(),
+            pq_probe_roots,
         })
+    }
+
+    /// Key-exchange group for `host`, probing it if unknown or stale. The first request to a
+    /// host waits for the probe; later refreshes run in the background. A host that stops
+    /// negotiating post-quantum key exchange raises a `PqDowngrade` event.
+    pub async fn upstream_kx_for(
+        self: &Arc<Self>,
+        host: &str,
+        addr: Option<SocketAddr>,
+    ) -> Option<String> {
+        let known = self.pq_hosts.get(host);
+        if self.pq_hosts.claim_probe(host) {
+            let state = self.clone();
+            let host_owned = host.to_string();
+            let roots = self.pq_probe_roots.clone();
+            let task = async move {
+                let probe = probe_host(&host_owned, addr, roots).await;
+                if let ProbeChange::Downgraded { from, to } = state.pq_hosts.record(probe) {
+                    state.emit(WiretapEvent {
+                        timestamp: Utc::now(),
+                        verdict: EventVerdict::PqDowngrade,
+                        method: "TLS".into(),
+                        host: host_owned.clone(),
+                        path: String::new(),
+                        status_code: 0,
+                        latency_ms: 0,
+                        secrets_used: Vec::new(),
+                        sigv4_signed: false,
+                        response_scrubbed: false,
+                        reason: format!(
+                            "{} used to negotiate post-quantum key exchange ({}) and now negotiates {}",
+                            host_owned, from, to
+                        ),
+                        lease_id: None,
+                        upstream_kx: Some(to),
+                    });
+                }
+            };
+            if known.is_none() {
+                task.await;
+            } else {
+                tokio::spawn(task);
+            }
+        }
+        self.pq_hosts
+            .get(host)
+            .or(known)
+            .and_then(|p| p.group)
     }
 
     pub fn reload_from_disk(&self, project_config: Option<&std::path::Path>) -> Result<usize> {
@@ -319,7 +381,7 @@ async fn process_l7_request(
     let policy_snapshot = state.policy.read().clone();
 
     // Step 1: Credential inspection, multi-encoding exfil scan, & SigV4 / Basic / Bearer injection
-    let transform = match inspect_and_inject_request(
+    let transform = match inspect_and_inject_request_with(
         &method,
         &host,
         &mut path_and_query,
@@ -327,6 +389,7 @@ async fn process_l7_request(
         &mut body,
         &secrets_snapshot,
         &policy_snapshot.host_overrides,
+        &policy_snapshot.injection,
     ) {
         Ok(t) => t,
         Err(e) => {
@@ -364,6 +427,7 @@ async fn process_l7_request(
                 response_scrubbed: false,
                 reason: reason.clone(),
                 lease_id: None,
+                upstream_kx: None,
             });
             return json_error_response(
                 StatusCode::FORBIDDEN,
@@ -379,15 +443,57 @@ async fn process_l7_request(
         } => (secret_names, providers, sigv4_signed),
     };
 
-    // Step 2: Evaluate L7 Semantic AST Policy
-    let l7_verdict = evaluate_l7_policy(
-        &policy_snapshot,
-        &providers_used,
-        &method,
-        &host,
-        &path_and_query,
-        &body,
-    );
+    // Step 2: Evaluate Host Egress Policy (Little Snitch / Allowlist / Blocklist) + L7 AST Policy
+    let pinned_hosts: Vec<String> = secrets_snapshot
+        .iter()
+        .flat_map(|s| s.allowed_hosts.iter().cloned())
+        .collect();
+    let egress_verdict = evaluate_egress_policy(&policy_snapshot, &host, &pinned_hosts);
+
+    let is_mutation = !matches!(method.to_ascii_uppercase().as_str(), "GET" | "HEAD" | "OPTIONS");
+    let rate_exceeded = !secrets_used.is_empty()
+        && is_mutation
+        && !state
+            .mutation_rate
+            .check_and_record(policy_snapshot.max_mutations_per_minute);
+
+    let l7_verdict = match egress_verdict {
+        PolicyVerdict::Deny { reason } => PolicyVerdict::Deny { reason },
+        PolicyVerdict::RequireTouchId {
+            scope_key,
+            human_prompt,
+            reason,
+        } => PolicyVerdict::RequireTouchId {
+            scope_key,
+            human_prompt,
+            reason,
+        },
+        PolicyVerdict::Allow { .. } => {
+            let v = evaluate_l7_policy(
+                &policy_snapshot,
+                &providers_used,
+                &method,
+                &host,
+                &path_and_query,
+                &body,
+            );
+            if matches!(v, PolicyVerdict::Allow { .. }) && rate_exceeded {
+                PolicyVerdict::RequireTouchId {
+                    scope_key: "rate:mutation_burst".into(),
+                    human_prompt: format!(
+                        "Runaway loop guard: >{} API writes/min ({} {})",
+                        policy_snapshot.max_mutations_per_minute, method, host
+                    ),
+                    reason: format!(
+                        "Exceeded max_mutations_per_minute ({})",
+                        policy_snapshot.max_mutations_per_minute
+                    ),
+                }
+            } else {
+                v
+            }
+        }
+    };
 
     let mut active_verdict = if secrets_used.is_empty() {
         EventVerdict::AllowedPassthrough
@@ -415,6 +521,7 @@ async fn process_l7_request(
                 response_scrubbed: false,
                 reason: reason.clone(),
                 lease_id: None,
+                upstream_kx: None,
             });
             return json_error_response(StatusCode::FORBIDDEN, "parole_policy_denied", &reason);
         }
@@ -461,6 +568,7 @@ async fn process_l7_request(
                             response_scrubbed: false,
                             reason: msg.clone(),
                             lease_id: None,
+                            upstream_kx: None,
                         });
                         return json_error_response(
                             StatusCode::FORBIDDEN,
@@ -486,6 +594,7 @@ async fn process_l7_request(
                             response_scrubbed: false,
                             reason: msg.clone(),
                             lease_id: None,
+                            upstream_kx: None,
                         });
                         return json_error_response(
                             StatusCode::FORBIDDEN,
@@ -501,6 +610,12 @@ async fn process_l7_request(
     // Step 3: Forward upstream
     let clean_host = host.split(':').next().unwrap_or(&host).to_ascii_lowercase();
     let override_addr = state.dns_overrides.read().get(&clean_host).copied();
+
+    let upstream_kx = if scheme == "https" {
+        state.upstream_kx_for(&clean_host, override_addr).await
+    } else {
+        Some("PLAINTEXT".to_string())
+    };
 
     let upstream_resp = if let Some(sock_addr) = override_addr {
         forward_to_override_addr(
@@ -581,6 +696,7 @@ async fn process_l7_request(
                     response_scrubbed: scrubbed,
                     reason: format!("{} (WebSocket upgraded)", verdict_reason),
                     lease_id: active_lease_id,
+                    upstream_kx: upstream_kx.clone(),
                 });
 
                 let mut out = Response::builder().status(status);
@@ -617,6 +733,7 @@ async fn process_l7_request(
                     response_scrubbed: hdr_scrubbed,
                     reason: format!("{} (SSE stream)", verdict_reason),
                     lease_id: active_lease_id,
+                    upstream_kx: upstream_kx.clone(),
                 });
 
                 let stream_body =
@@ -658,6 +775,7 @@ async fn process_l7_request(
                 response_scrubbed: scrubbed,
                 reason: verdict_reason,
                 lease_id: active_lease_id,
+                upstream_kx: upstream_kx.clone(),
             });
 
             let mut out = Response::builder().status(status);
@@ -680,6 +798,7 @@ async fn process_l7_request(
                 response_scrubbed: false,
                 reason: format!("Upstream connection failed: {}", e),
                 lease_id: active_lease_id,
+                upstream_kx: upstream_kx.clone(),
             });
             json_error_response(StatusCode::BAD_GATEWAY, "parole_upstream_error", &e.to_string())
         }

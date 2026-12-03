@@ -1,12 +1,14 @@
 [package]
 name = "parole-core"
-description = "Core capability broker, L7 semantic firewall, SigV4 signing oracle, and TouchID bridge for Parole"
+description = "Core broker, same-site misuse firewall, AWS SigV4 signing oracle, and Touch ID bridge for Parole"
+readme = "../../README.md"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
 [dependencies]
+ring.workspace = true
 aes-gcm.workspace = true
 aho-corasick.workspace = true
 anyhow.workspace = true

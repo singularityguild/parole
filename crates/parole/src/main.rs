@@ -1,6 +1,7 @@
 mod daemon_server;
 mod demo;
 mod mcp_runner;
+mod pq_cmd;
 
 use anyhow::{anyhow, Context, Result};
 use clap::{Parser, Subcommand};
@@ -10,7 +11,7 @@ use daemon_server::{
 use parole_core::audit::{verify_audit_ledger, SignedAuditEntry};
 use parole_core::events::{ControlRequest, ControlResponse, EventVerdict, WiretapEvent};
 use parole_core::license::{generate_vendor_keypair, issue_license_token, verify_license_token};
-use parole_core::policy::ParolePolicyConfig;
+use parole_core::policy::{EgressMode, ParolePolicyConfig};
 use parole_core::sandbox::{
     child_proxy_env, generate_launchd_plist, generate_linux_bwrap_args,
     generate_macos_seatbelt_profile,
@@ -31,7 +32,7 @@ use tokio::net::UnixStream;
     name = "parole",
     version,
     about = "Stop handing agents your .env. Put them on parole.",
-    long_about = "CNSA 2.0 Post-Quantum capability broker, L7 semantic action firewall, MCP guardrail, SigV4 signing oracle, and macOS TouchID gate."
+    long_about = "Local capability broker, same-site misuse firewall, AWS SigV4 signing oracle, MCP guardrail, and macOS Touch ID gate for AI coding agents."
 )]
 struct Cli {
     /// Override Parole state directory (default: ~/.parole)
@@ -79,6 +80,13 @@ enum Commands {
     /// Remove a secret from the vault
     Rm { name: String },
 
+    /// Accept a project policy file (default ./parole.toml). Untrusted project policies are
+    /// ignored, so a cloned repo or the agent cannot loosen your rules by editing the file.
+    Trust {
+        #[arg(default_value = "parole.toml")]
+        file: PathBuf,
+    },
+
     /// Run an agent or command inside Parole's kernel sandbox & capability proxy
     Run {
         #[arg(long)]
@@ -115,6 +123,12 @@ enum Commands {
         action: LicenseAction,
     },
 
+    /// Configure host egress mode (`open`, `touchid`, `allowlist`) or allow/block specific hosts
+    Egress {
+        #[command(subcommand)]
+        action: EgressAction,
+    },
+
     /// List active TouchID capability leases
     Leases,
 
@@ -147,6 +161,13 @@ enum Commands {
         port: u16,
     },
 
+    /// Post-quantum exposure: which servers negotiate post-quantum key exchange, and which
+    /// of your vaulted keys still travel over classical key exchange
+    Pq {
+        #[command(subcommand)]
+        action: PqAction,
+    },
+
     /// Run the end-to-end 8-stage CNSA 2.0 Post-Quantum & Prompt-Injection live showcase
     Demo {
         #[arg(long)]
@@ -156,6 +177,33 @@ enum Commands {
     /// Shorthand: `parole claude` -> `parole run -- claude`
     #[command(external_subcommand)]
     External(Vec<String>),
+}
+
+#[derive(Subcommand, Debug)]
+enum EgressAction {
+    /// Set outbound egress mode: `open`, `touchid` (Little Snitch prompt on unknown hosts), or `allowlist`
+    Mode { mode: String },
+    /// Permanently allow outbound connections to a host or `*.domain` pattern
+    Allow { host: String },
+    /// Permanently block outbound connections to a host or `*.domain` pattern
+    Block { host: String },
+}
+
+#[derive(Subcommand, Debug)]
+enum PqAction {
+    /// Test which key exchange each host negotiates (default: common agent APIs plus every
+    /// host your vaulted keys are pinned to)
+    Scan {
+        hosts: Vec<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Per-key report from the signed audit log: how many requests carrying each key crossed
+    /// post-quantum vs. classical key exchange
+    Report {
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -209,7 +257,7 @@ async fn main() -> Result<()> {
 
     let cli = Cli::parse();
     let home = match cli.home {
-        Some(h) => h,
+        Some(h) => absolute_home(h)?,
         None => default_parole_home()?,
     };
 
@@ -227,6 +275,16 @@ async fn main() -> Result<()> {
         } => cmd_set(&home, &name, value, hosts, paired_key).await,
         Commands::List { json } => cmd_list(&home, json),
         Commands::Rm { name } => cmd_rm(&home, &name).await,
+        Commands::Trust { file } => {
+            let h = parole_core::policy::trust_policy_file(&home, &file)?;
+            println!(
+                "\x1b[1;32m✓ Trusted {}\x1b[0m (sha384 {}…). Edits to it must be trusted again.",
+                file.display(),
+                &h[..16]
+            );
+            let _ = send_control_request(&home, &ControlRequest::ReloadVault).await;
+            Ok(())
+        }
         Commands::Run {
             no_sandbox,
             allow_localhost,
@@ -239,6 +297,7 @@ async fn main() -> Result<()> {
         Commands::Watch => cmd_watch(&home).await,
         Commands::Audit { action } => cmd_audit(&home, action),
         Commands::License { action } => cmd_license(&home, action),
+        Commands::Egress { action } => cmd_egress(&home, action).await,
         Commands::Leases => cmd_leases(&home).await,
         Commands::Revoke { id, all } => cmd_revoke(&home, id, all).await,
         Commands::Daemon { port, config } => {
@@ -247,8 +306,25 @@ async fn main() -> Result<()> {
         Commands::Status => cmd_status(&home).await,
         Commands::Stop => cmd_stop(&home).await,
         Commands::Service { port } => cmd_service(&home, port),
+        Commands::Pq { action } => match action {
+            PqAction::Scan { hosts, json } => pq_cmd::cmd_pq_scan(&home, hosts, json).await,
+            PqAction::Report { json } => pq_cmd::cmd_pq_report(&home, json),
+        },
         Commands::Demo { headless } => demo::run_live_demo(headless).await,
     }
+}
+
+/// `--home` must be absolute and stable: the vault key, the control socket and the sandbox
+/// rules are all keyed on this path, so a relative path would break as soon as the cwd changes.
+fn absolute_home(h: PathBuf) -> Result<PathBuf> {
+    let abs = if h.is_absolute() {
+        h
+    } else {
+        std::env::current_dir()?.join(h)
+    };
+    fs::create_dir_all(&abs)
+        .with_context(|| format!("cannot create parole home {}", abs.display()))?;
+    Ok(abs.canonicalize()?)
 }
 
 async fn cmd_init(
@@ -304,6 +380,7 @@ async fn cmd_init(
         if !global_cfg.exists() {
             let _ = fs::copy(&policy_path, &global_cfg);
         }
+        parole_core::policy::trust_policy_file(home, &policy_path)?;
         println!("\x1b[1;32m✓ Wrote L7 capability policy to parole.toml\x1b[0m");
     }
 
@@ -449,11 +526,15 @@ async fn cmd_run(
         child_cmd.env(k, v);
     }
 
+    // Never let real values reach the agent through the parent environment: a vaulted name is
+    // always overwritten with its phantom (even if the user's shell already exports the real
+    // key), and Parole's own key overrides are stripped.
+    for k in parole_core::sandbox::STRIPPED_CHILD_ENV {
+        child_cmd.env_remove(k);
+    }
     let vault = VaultStore::open(home)?;
     for sec in vault.list_secrets()? {
-        if std::env::var_os(&sec.name).is_none() {
-            child_cmd.env(&sec.name, &sec.phantom_token);
-        }
+        child_cmd.env(&sec.name, &sec.phantom_token);
     }
 
     let status = child_cmd
@@ -495,6 +576,7 @@ fn print_wiretap_event(ev: &WiretapEvent) {
         EventVerdict::DeniedTouchId => ("DENIED ", "\x1b[1;31m"),
         EventVerdict::BlockedPolicy => ("BLOCKED", "\x1b[1;31m"),
         EventVerdict::BlockedExfil => ("EXFIL! ", "\x1b[1;41;97m"),
+        EventVerdict::PqDowngrade => ("PQ-DOWN", "\x1b[1;43;30m"),
     };
 
     let mut tags = Vec::new();
@@ -506,6 +588,10 @@ fn print_wiretap_event(ev: &WiretapEvent) {
     }
     if ev.response_scrubbed {
         tags.push("scrubbed".to_string());
+    }
+    if let Some(kx) = &ev.upstream_kx {
+        let pq = parole_core::pq::is_post_quantum_group(kx);
+        tags.push(if pq { format!("pq:{}", kx) } else { format!("classical:{}", kx) });
     }
     let tag_str = if tags.is_empty() {
         String::new()
@@ -534,9 +620,20 @@ fn cmd_audit(home: &Path, action: AuditAction) -> Result<()> {
             let report = verify_audit_ledger(home)?;
             println!("\x1b[1;32m✓ CNSA 2.0 Audit Ledger Verified\x1b[0m");
             println!("  Entries verified:       {}", report.entries_verified);
-            println!("  Signature algorithm:    ML-DSA-87 (NIST FIPS 204)");
+            println!(
+                "  Signatures:             ML-DSA-87 (FIPS 204) + Ed25519, hybrid on {} entries{}",
+                report.hybrid_entries,
+                if report.mldsa_only_entries > 0 {
+                    format!(" ({} older entries ML-DSA-87 only)", report.mldsa_only_entries)
+                } else {
+                    String::new()
+                }
+            );
             println!("  Hash chain algorithm:   SHA-384 (NIST FIPS 180-4)");
-            println!("  Public key fingerprint: {}", report.public_key_fingerprint_sha384);
+            println!("  ML-DSA-87 key:          {}", report.public_key_fingerprint_sha384);
+            if let Some(fp) = &report.ed25519_fingerprint_sha384 {
+                println!("  Ed25519 key:            {}", fp);
+            }
             println!("  Tip hash (SHA-384):     {}", report.tip_hash_sha384);
         }
         AuditAction::Tail { limit } => {
@@ -654,6 +751,36 @@ async fn cmd_revoke(home: &Path, id: Option<String>, all: bool) -> Result<()> {
     Ok(())
 }
 
+async fn cmd_egress(home: &Path, action: EgressAction) -> Result<()> {
+    let _ = ensure_daemon_running_locked(home).await?;
+    match action {
+        EgressAction::Mode { mode } => {
+            let parsed = match mode.to_ascii_lowercase().as_str() {
+                "open" => EgressMode::Open,
+                "touchid" | "touchid_unknown" | "ask" => EgressMode::TouchidUnknown,
+                "allowlist" | "strict" => EgressMode::Allowlist,
+                other => {
+                    return Err(anyhow!(
+                        "unknown egress mode '{}' (use: open, touchid, allowlist)",
+                        other
+                    ))
+                }
+            };
+            send_control_request(home, &ControlRequest::SetEgressMode { mode: parsed }).await?;
+            println!("\x1b[1;32m✓ Egress mode set to {}\x1b[0m", parsed.as_str());
+        }
+        EgressAction::Allow { host } => {
+            send_control_request(home, &ControlRequest::AllowHost { host: host.clone() }).await?;
+            println!("\x1b[1;32m✓ Added '{}' to egress.allowed_hosts\x1b[0m", host);
+        }
+        EgressAction::Block { host } => {
+            send_control_request(home, &ControlRequest::BlockHost { host: host.clone() }).await?;
+            println!("\x1b[1;31m✓ Added '{}' to egress.blocked_hosts\x1b[0m", host);
+        }
+    }
+    Ok(())
+}
+
 async fn cmd_status(home: &Path) -> Result<()> {
     match send_control_request(home, &ControlRequest::Ping).await {
         Ok(ControlResponse::Pong {
@@ -662,13 +789,15 @@ async fn cmd_status(home: &Path) -> Result<()> {
             secrets_loaded,
             active_leases,
             crypto_suite,
+            egress_mode,
         }) => {
             println!("\x1b[1;32m● paroled is running\x1b[0m");
             println!("  PID:            {}", pid);
             println!("  Proxy:          http://{}", proxy_addr);
-            println!("  Crypto suite:   {}", crypto_suite);
+            println!("  Egress mode:    {}", egress_mode.as_str());
             println!("  Secrets loaded: {}", secrets_loaded);
             println!("  Active leases:  {}", active_leases);
+            println!("  Vault crypto:   {}", crypto_suite);
         }
         _ => {
             println!(

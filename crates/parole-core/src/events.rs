@@ -1,4 +1,4 @@
-use crate::policy::CapabilityLease;
+use crate::policy::{CapabilityLease, EgressMode};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +12,8 @@ pub enum EventVerdict {
     DeniedTouchId,
     BlockedPolicy,
     BlockedExfil,
+    /// A host that used to negotiate post-quantum key exchange no longer does
+    PqDowngrade,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -28,6 +30,10 @@ pub struct WiretapEvent {
     pub response_scrubbed: bool,
     pub reason: String,
     pub lease_id: Option<String>,
+    /// Key-exchange group the upstream server negotiates (e.g. `X25519MLKEM768`), when known.
+    /// Omitted from JSON when unknown so older signed audit entries still verify.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_kx: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -39,6 +45,9 @@ pub enum ControlRequest {
     RevokeLease { id: String },
     RevokeAllLeases,
     ReloadVault,
+    SetEgressMode { mode: EgressMode },
+    AllowHost { host: String },
+    BlockHost { host: String },
     RecordExternalEvent { event: WiretapEvent },
     Shutdown,
 }
@@ -52,6 +61,7 @@ pub enum ControlResponse {
         secrets_loaded: usize,
         active_leases: usize,
         crypto_suite: String,
+        egress_mode: EgressMode,
     },
     Leases {
         leases: Vec<CapabilityLease>,

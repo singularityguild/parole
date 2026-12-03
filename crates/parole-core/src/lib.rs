@@ -3,6 +3,7 @@ pub mod events;
 pub mod license;
 pub mod mcp;
 pub mod policy;
+pub mod pq;
 pub mod pqc;
 pub mod proxy;
 pub mod sandbox;

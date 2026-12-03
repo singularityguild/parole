@@ -1,25 +1,192 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-/// Builds a macOS XNU Seatbelt (`sandbox-exec`) profile that enforces two kernel-level guarantees:
-/// 1. Denies all file reads/writes to `<parole_home>/vault` and `<parole_home>/run` (so an agent
-///    running under the same UNIX UID still gets `EPERM` if it tries to read `vault.enc`, `master.key`,
-///    `ca.key.pem`, or talk to `control.sock`).
-/// 2. Denies raw outbound IP connections (`curl --noproxy '*'`, raw Python sockets) EXCEPT through
-///    `paroled`'s local proxy port (plus optional localhost ports when `--allow-localhost` is passed).
+/// Environment variables removed from every sandboxed child: Parole's own key overrides must
+/// never be inherited by the agent.
+pub const STRIPPED_CHILD_ENV: &[&str] = &["PAROLE_MASTER_KEY", "PAROLE_VENDOR_PRIVATE_KEY"];
+
+/// Credential stores outside Parole that an agent could otherwise read and use directly
+/// (relative to the user's home directory). Parole can only protect keys it holds, so the
+/// sandbox hides the common ones.
+pub const HIDDEN_CREDENTIAL_PATHS: &[&str] = &[
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".azure",
+    ".config/gcloud",
+    ".config/gh",
+    ".config/stripe",
+    ".config/supabase",
+    ".config/vercel",
+    ".fly",
+    ".railway",
+    ".terraform.d",
+    ".kube",
+    ".docker/config.json",
+    ".netrc",
+    ".git-credentials",
+    ".npmrc",
+    ".pypirc",
+    ".cargo/credentials",
+    ".cargo/credentials.toml",
+];
+
+/// Unix sockets that would let the agent act outside the sandbox: container engines (start a
+/// container that mounts the vault or has open network) and SSH agents (sign with your keys).
+/// Paths are relative to the user's home directory unless absolute.
+pub const BLOCKED_SOCKET_PATHS: &[&str] = &[
+    "/var/run/docker.sock",
+    "/private/var/run/docker.sock",
+    ".docker/run",
+    ".colima",
+    ".orbstack/run",
+    ".rd/docker.sock",
+    ".local/share/containers",
+    "Library/Containers/com.docker.docker/Data",
+    "Library/Group Containers/2BUA8C4S2C.com.1password/t",
+];
+
+/// Everything outside `parole_home` that the profile needs to know about.
+#[derive(Debug, Clone, Default)]
+pub struct SandboxExtras {
+    /// The user's home directory (for credential files and per-user sockets).
+    pub user_home: Option<PathBuf>,
+    /// Files the agent may read but must not write (e.g. the project's `parole.toml`).
+    pub read_only_files: Vec<PathBuf>,
+    /// Additional sockets to block (e.g. the live `SSH_AUTH_SOCK`).
+    pub blocked_sockets: Vec<PathBuf>,
+}
+
+impl SandboxExtras {
+    /// Derives extras from the current process: `$HOME`, `./parole.toml` and `$SSH_AUTH_SOCK`.
+    pub fn from_environment() -> Self {
+        let mut extras = SandboxExtras {
+            user_home: dirs::home_dir(),
+            ..Default::default()
+        };
+        if let Ok(cwd) = std::env::current_dir() {
+            extras.read_only_files.push(cwd.join("parole.toml"));
+        }
+        if let Some(sock) = std::env::var_os("SSH_AUTH_SOCK") {
+            if !sock.is_empty() {
+                extras.blocked_sockets.push(PathBuf::from(sock));
+            }
+        }
+        extras
+    }
+}
+
+/// Builds a macOS XNU Seatbelt (`sandbox-exec`) profile using the current environment
+/// (see [`SandboxExtras::from_environment`]).
 pub fn generate_macos_seatbelt_profile(
     parole_home: &Path,
     proxy_port: u16,
     allow_localhost: bool,
 ) -> String {
-    let canonical_home = parole_home
-        .canonicalize()
-        .unwrap_or_else(|_| parole_home.to_path_buf());
-    let vault_dir = escape_sbpl(&canonical_home.join("vault").to_string_lossy());
-    let run_dir = escape_sbpl(&canonical_home.join("run").to_string_lossy());
+    generate_macos_seatbelt_profile_with(
+        parole_home,
+        proxy_port,
+        allow_localhost,
+        &SandboxExtras::from_environment(),
+    )
+}
 
-    // Also include raw non-canonical path in case of /var -> /private/var symlinks on macOS
-    let raw_vault_dir = escape_sbpl(&parole_home.join("vault").to_string_lossy());
-    let raw_run_dir = escape_sbpl(&parole_home.join("run").to_string_lossy());
+/// Both the path as given and its canonical form (`/var` -> `/private/var`, `/tmp` ->
+/// `/private/tmp`), because Seatbelt matches on resolved paths.
+fn path_variants(p: &Path) -> Vec<String> {
+    let mut out = vec![p.to_string_lossy().to_string()];
+    if let Ok(c) = p.canonicalize() {
+        let c = c.to_string_lossy().to_string();
+        if !out.contains(&c) {
+            out.push(c);
+        }
+    } else if let (Some(parent), Some(name)) = (p.parent(), p.file_name()) {
+        // File may not exist yet: canonicalise the parent instead.
+        if let Ok(cp) = parent.canonicalize() {
+            let c = cp.join(name).to_string_lossy().to_string();
+            if !out.contains(&c) {
+                out.push(c);
+            }
+        }
+    }
+    out
+}
+
+fn sbpl_filters(kind: &str, paths: &[PathBuf]) -> String {
+    let mut seen = Vec::new();
+    for p in paths {
+        for v in path_variants(p) {
+            let f = format!("    ({} \"{}\")", kind, escape_sbpl(&v));
+            if !seen.contains(&f) {
+                seen.push(f);
+            }
+        }
+    }
+    seen.join("\n")
+}
+
+/// Builds a macOS XNU Seatbelt (`sandbox-exec`) profile. Guarantees, for a process that cannot
+/// escape the sandbox:
+/// 1. No reads or writes of `<parole_home>/vault` or `<parole_home>/run` (vault, master key, CA
+///    key, control socket), and no writes anywhere in `<parole_home>` (policy, audit log, CA).
+/// 2. No writes to the project's `parole.toml`.
+/// 3. No reads of common credential stores outside Parole (`~/.aws`, `~/.config/gh`, `~/.ssh`, …).
+/// 4. No connections to container-engine or SSH-agent sockets.
+/// 5. No direct outbound IP connections except to `paroled`'s proxy port (plus any localhost
+///    port when `allow_localhost` is set).
+pub fn generate_macos_seatbelt_profile_with(
+    parole_home: &Path,
+    proxy_port: u16,
+    allow_localhost: bool,
+    extras: &SandboxExtras,
+) -> String {
+    let secret_dirs = vec![parole_home.join("vault"), parole_home.join("run")];
+    let deny_secret = sbpl_filters("subpath", &secret_dirs);
+    let deny_home_write = sbpl_filters("subpath", &[parole_home.to_path_buf()]);
+
+    let read_only = if extras.read_only_files.is_empty() {
+        String::new()
+    } else {
+        format!(
+            ";; Policy files the agent must not rewrite\n(deny file-write*\n{})\n",
+            sbpl_filters("literal", &extras.read_only_files)
+        )
+    };
+
+    let resolve = |rel: &str| -> Option<PathBuf> {
+        if rel.starts_with('/') {
+            Some(PathBuf::from(rel))
+        } else {
+            extras.user_home.as_ref().map(|h| h.join(rel))
+        }
+    };
+
+    let cred_paths: Vec<PathBuf> = HIDDEN_CREDENTIAL_PATHS
+        .iter()
+        .filter_map(|r| resolve(r))
+        .collect();
+    let creds = if cred_paths.is_empty() {
+        String::new()
+    } else {
+        format!(
+            ";; Credential stores outside Parole\n(deny file-read* file-write*\n{})\n",
+            sbpl_filters("subpath", &cred_paths)
+        )
+    };
+
+    let mut sock_paths: Vec<PathBuf> = BLOCKED_SOCKET_PATHS
+        .iter()
+        .filter_map(|r| resolve(r))
+        .collect();
+    sock_paths.extend(extras.blocked_sockets.iter().cloned());
+    let socks = if sock_paths.is_empty() {
+        String::new()
+    } else {
+        let f = sbpl_filters("subpath", &sock_paths);
+        format!(
+            ";; Container engines and SSH agents (would run code or sign outside the sandbox)\n\
+             (deny network-outbound\n{f})\n(deny file-read* file-write*\n{f})\n"
+        )
+    };
 
     let localhost_rule = if allow_localhost {
         "(allow network-outbound (remote ip \"localhost:*\"))".to_string()
@@ -34,14 +201,23 @@ pub fn generate_macos_seatbelt_profile(
         r#"(version 1)
 (allow default)
 
-;; 1. Kernel Mandatory Access Control: lock agent out of Parole vault & control socket
+;; 1. Lock the agent out of the vault, master key, CA key and control socket. Connecting to
+;;    a Unix socket is a network operation, not a file read, so `run/` needs both rules.
 (deny file-read* file-write*
-    (subpath "{vault_dir}")
-    (subpath "{run_dir}")
-    (subpath "{raw_vault_dir}")
-    (subpath "{raw_run_dir}"))
+{deny_secret})
+(deny network-outbound
+{deny_secret})
 
-;; 2. Zero-bypass network boundary: block direct outbound TCP/UDP sockets, allow only paroled proxy
+;; 2. Parole's state (policy, audit log, CA certificate) is read-only to the agent
+(deny file-write*
+{deny_home_write})
+
+{read_only}{creds}{socks}
+;; 3. Block AppleEvents / osascript automation escape (e.g. telling Terminal.app to run outside sandbox)
+(deny appleevent-send)
+(deny mach-lookup (global-name "com.apple.coreservices.appleevents"))
+
+;; 4. No direct outbound IP sockets: only paroled's proxy
 (deny network-outbound (remote ip "*:*"))
 {localhost_rule}
 "#
@@ -144,6 +320,9 @@ pub fn child_proxy_env(
         ("AWS_CA_BUNDLE".into(), bundle.clone()),
         ("GIT_SSL_CAINFO".into(), bundle.clone()),
         ("CARGO_HTTP_CAINFO".into(), bundle),
+        // Node's built-in fetch ignores HTTPS_PROXY unless this is set (Node 22.21+/24+);
+        // without it, fetch tries a direct socket and the sandbox refuses it.
+        ("NODE_USE_ENV_PROXY".into(), "1".into()),
         ("PAROLE_ACTIVE".into(), "1".into()),
     ]
 }

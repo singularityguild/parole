@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>parole — Stop handing agents your .env. Put them on parole.</title>
-  <meta name="description" content="CNSA 2.0 Post-Quantum capability broker, L7 semantic action firewall, AWS SigV4 signing oracle, MCP guardrail, and macOS TouchID gate for AI coding agents." />
+  <meta name="description" content="Local secret broker, same-site misuse firewall, AWS SigV4 signing oracle, MCP guardrail, and macOS Touch ID gate for AI coding agents." />
   <style>
     :root {
       --bg: #07090d;
@@ -161,7 +161,7 @@
     <nav>
       <div class="brand">
         <span>parole</span>
-        <span class="badge-pq">CNSA 2.0 Post-Quantum</span>
+        <span class="badge-pq">Touch ID + L7 Agent Firewall</span>
       </div>
       <div class="nav-links">
         <a href="#architecture">Architecture</a>
@@ -172,11 +172,11 @@
     </nav>
 
     <section class="hero">
-      <div class="eyebrow">ML-KEM-1024 · ML-DSA-87 · AES-256-GCM · XNU Seatbelt · TouchID</div>
+      <div class="eyebrow">Same-Site Misuse Firewall · AWS SigV4 Oracle · MCP Guard · Touch ID Leases</div>
       <h1>Stop handing agents your <code>.env</code>.<br/>Put them on <code>parole</code>.</h1>
       <p>
-        Zero raw secrets in agent memory. Format-preserving phantom tokens on disk, XNU kernel isolation,
-        AWS SigV4 cryptographic re-signing, L7 same-host exfiltration firewall, and native macOS TouchID leases.
+        Host-pinning proxies still let a hijacked agent dump your repo into a public GitHub Gist or issue a $50,000 Stripe refund.
+        <code>parole</code> keeps keys out of agent memory, re-signs AWS SigV4 on the wire, blocks same-site dead drops, and gates risky calls with Touch ID.
       </p>
 
       <div class="hero-cta">
@@ -212,40 +212,40 @@
     </section>
 
     <section id="architecture">
-      <h2 class="section-title">Engineered for Every Attack Vector & NSA CNSA 2.0</h2>
+      <h2 class="section-title">What Host-Pinned Secret Proxies Miss</h2>
       <p class="section-sub">
-        Built in pure Rust + macOS Security/LocalAuthentication frameworks. Zero cloud servers, zero recurring SaaS fees, zero telemetry.
+        Built in pure Rust + macOS LocalAuthentication. Zero cloud servers, zero recurring SaaS fees, zero telemetry.
       </p>
       <div class="grid-3">
         <div class="card">
-          <span class="mono-tag">NIST FIPS 203 · FIPS 197 · FIPS 180-4</span>
-          <h3>Post-Quantum Vault & PQ-TLS</h3>
-          <p>Secrets are sealed at rest with hybrid <strong>ML-KEM-1024 + X25519 + HKDF-SHA-384 + AES-256-GCM</strong> (`mlock`ed in RAM), and upstream connections negotiate <strong>X25519MLKEM768</strong> TLS 1.3.</p>
-        </div>
-        <div class="card">
           <span class="mono-tag">CONFUSED DEPUTY DEFENCE</span>
-          <h3>L7 Tenant & AST Firewall</h3>
-          <p>Host-pinning alone lets injected agents exfiltrate code to public GitHub Gists or foreign S3 buckets. <code>parole</code> pins orgs, buckets, channels, HTTP methods, and JSON/form payload amounts.</p>
-        </div>
-        <div class="card">
-          <span class="mono-tag">LOCALAUTHENTICATION + WATCH</span>
-          <h3>TouchID 60s Capability Leases</h3>
-          <p><code>GET</code>s fly silently. When an agent attempts <code>DELETE</code>, PR merges, SQL <code>DROP</code>, or a $250 Stripe refund, macOS pops TouchID with the exact decoded dollar amount.</p>
+          <h3>Same-Site Misuse Firewall</h3>
+          <p>Pinning a key to <code>api.github.com</code> doesn't stop an injected agent posting your code to a public Gist, foreign org, external S3 bucket, or unfiltered Supabase <code>DELETE</code>. <code>parole</code> enforces tenant & payload rules.</p>
         </div>
         <div class="card">
           <span class="mono-tag">CLIENT-SIDE CRYPTO ORACLE</span>
-          <h3>AWS SigV4 & Stripe Basic Auth</h3>
-          <p><code>boto3</code> and AWS CLI sign requests using format-valid <code>AKIAPAROLE…</code> phantom keys; <code>paroled</code> recomputes real <code>AWS4-HMAC-SHA256</code> signatures at the wire boundary.</p>
+          <h3>AWS SigV4 & Streaming SSE</h3>
+          <p><code>boto3</code> and AWS CLI sign payloads locally; dummy keys break naive proxies. <code>paroled</code> recomputes real <code>AWS4-HMAC-SHA256</code> signatures at the boundary and streams Anthropic/OpenAI SSE with 0ms lag.</p>
         </div>
         <div class="card">
-          <span class="mono-tag">XNU SEATBELT + LAUNCHD UID</span>
-          <h3>Zero-Bypass Kernel Sandbox</h3>
-          <p><code>sandbox-exec</code> blocks the agent from reading <code>~/.parole/vault</code> (<code>EPERM</code>) AND blocks raw sockets (<code>curl --noproxy '*'</code>) that try to bypass the proxy.</p>
+          <span class="mono-tag">LOCALAUTHENTICATION + WATCH</span>
+          <h3>Touch ID 60s Capability Leases</h3>
+          <p><code>GET</code>s fly silently. When an agent attempts <code>DELETE</code>, PR merges, SQL <code>DROP</code>, or a $250 Stripe refund, macOS pops Touch ID with the decoded dollar amount.</p>
         </div>
         <div class="card">
-          <span class="mono-tag">NIST FIPS 204 · MCP STDIO</span>
-          <h3>MCP Firewall & ML-DSA-87 Ledger</h3>
-          <p>Wrap any local MCP server (<code>parole mcp -- npx ...</code>) and verify every historic agent action against an append-only <strong>SHA-384 + ML-DSA-87</strong> post-quantum signed ledger.</p>
+          <span class="mono-tag">LITTLE SNITCH EGRESS MODES</span>
+          <h3>Host Allowlist & Ask-on-New-Host</h3>
+          <p>Switch from <em>Keys Only</em> to <em>Ask via Touch ID</em> or <em>Strict Allowlist</em> in one click inside <code>Parole.app</code> to stop source-code exfiltration to unknown domains.</p>
+        </div>
+        <div class="card">
+          <span class="mono-tag">MACOS SEATBELT CONTAINMENT</span>
+          <h3>Socket, Env & Escape Hardening</h3>
+          <p>Blocks vault reads, Docker/OrbStack/SSH-agent sockets, <code>osascript</code> AppleEvent escapes, <code>~/.aws</code> / <code>~/.ssh</code>, and <code>curl --noproxy '*'</code> raw sockets.</p>
+        </div>
+        <div class="card">
+          <span class="mono-tag">STDIO JSON-RPC GUARDRAIL</span>
+          <h3>MCP Firewall & Signed Audit Log</h3>
+          <p>Wrap local MCP servers (<code>parole mcp -- npx ...</code>) to gate destructive tools, scrub leaked secrets from stdout, and verify tamper-evident signed audit chains.</p>
         </div>
       </div>
     </section>
@@ -294,10 +294,10 @@
             <td class="hl c-green">✓ 60s Revocable Leases</td>
           </tr>
           <tr>
-            <td>NSA CNSA 2.0 Post-Quantum Vault & Audit Signatures</td>
+            <td>Little-Snitch host egress allowlist & 1-click live host blocking</td>
             <td class="c-red">✗</td>
-            <td class="c-red">✗</td>
-            <td class="hl c-green">✓ ML-KEM-1024 + ML-DSA-87</td>
+            <td class="c-red">✗ Static container config</td>
+            <td class="hl c-green">✓ Live Menu Bar + Touch ID</td>
           </tr>
         </tbody>
       </table>
@@ -313,10 +313,10 @@
             <h3><code>parole</code> CLI + <code>paroled</code></h3>
             <div class="price-num">$0 <span>forever</span></div>
             <ul class="feats">
-              <li>Full CNSA 2.0 Post-Quantum Vault (<code>ML-KEM-1024</code> + <code>AES-256-GCM</code>)</li>
-              <li>XNU Seatbelt & Linux Bubblewrap kernel sandboxing</li>
-              <li>L7 Semantic Firewall, AWS SigV4 Oracle & MCP <code>stdio</code> wrapper</li>
-              <li>CLI TouchID prompts, <code>parole watch</code> TUI & <code>ML-DSA-87</code> audit verifier</li>
+              <li>Phantom <code>.env</code> migration & encrypted local vault</li>
+              <li>macOS Seatbelt sandbox (blocks vault, Docker/SSH sockets & <code>--noproxy</code>)</li>
+              <li>Same-site misuse firewall, AWS SigV4 signing oracle & MCP <code>stdio</code> wrapper</li>
+              <li>CLI Touch ID prompts, <code>parole watch</code> TUI & signed audit verifier</li>
             </ul>
           </div>
           <a class="btn btn-outline" href="https://github.com/singularityguild/parole">View Source on GitHub →</a>
@@ -328,11 +328,11 @@
             <h3>Parole.app for macOS</h3>
             <div class="price-num">$49 <span>one-time · lifetime license</span></div>
             <ul class="feats">
-              <li>Native SwiftUI macOS Menu Bar live wiretap & exfil alert counter</li>
-              <li>Real-time 60s TouchID Lease countdowns + 1-click <strong>PANIC Revoke All</strong></li>
-              <li>1-Click Finder <code>.env</code> vault importer & CNSA 2.0 audit chain inspector</li>
-              <li>100% offline post-quantum <code>ML-DSA-87</code> license key — zero telemetry</li>
-              <li>Signed & notarized universal macOS bundle + automatic company invoice</li>
+              <li>Native SwiftUI macOS Menu Bar live wiretap & 1-click Allow/Block Host</li>
+              <li>Live Egress Firewall switcher (<em>Keys Only</em> / <em>Ask via Touch ID</em> / <em>Allowlist</em>)</li>
+              <li>Real-time 60s Touch ID Lease countdowns + 1-click <strong>PANIC Revoke All</strong></li>
+              <li>1-Click Finder <code>.env</code> importer, Claude/Cursor snippets & offline license</li>
+              <li>Signed & notarized macOS bundle + automatic PDF company invoice</li>
             </ul>
           </div>
           <button class="btn btn-primary" id="buy-btn" onclick="startCheckout()">

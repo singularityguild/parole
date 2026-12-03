@@ -13,14 +13,135 @@ use uuid::Uuid;
 pub struct ParolePolicyConfig {
     pub lease_ttl_secs: u64,
     pub default_touchid_on_delete: bool,
+    /// Maximum credentialed mutating calls (POST/PUT/PATCH/DELETE) per minute before tripping TouchID (0 = unlimited)
+    pub max_mutations_per_minute: u32,
+    pub egress: EgressPolicy,
     pub github: GithubPolicy,
     pub stripe: StripePolicy,
     pub aws: AwsPolicy,
     pub slack: SlackPolicy,
+    pub supabase: SupabasePolicy,
+    pub resend: ResendPolicy,
     /// Extra allowed hosts per secret name or provider (useful for staging/enterprise/demo endpoints)
     pub host_overrides: BTreeMap<String, Vec<String>>,
     #[serde(rename = "rules")]
     pub custom_rules: Vec<CustomRule>,
+    /// Where real values may be swapped in (default: credential headers only)
+    pub injection: InjectionPolicy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EgressMode {
+    /// Requests without phantom keys pass through unless in `blocked_hosts` (default)
+    Open,
+    /// Unknown hosts trigger a 60s TouchID capability lease ("Little Snitch" mode)
+    TouchidUnknown,
+    /// Unknown hosts are denied outright (stops source-code / file exfiltration over HTTP/HTTPS)
+    Allowlist,
+}
+
+impl Default for EgressMode {
+    fn default() -> Self {
+        Self::Open
+    }
+}
+
+impl EgressMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            EgressMode::Open => "open",
+            EgressMode::TouchidUnknown => "touchid_unknown",
+            EgressMode::Allowlist => "allowlist",
+        }
+    }
+}
+
+pub const DEFAULT_DEV_EGRESS_HOSTS: &[&str] = &[
+    "api.anthropic.com",
+    "api.openai.com",
+    "generativelanguage.googleapis.com",
+    "github.com",
+    "api.github.com",
+    "*.githubusercontent.com",
+    "crates.io",
+    "*.crates.io",
+    "registry.npmjs.org",
+    "pypi.org",
+    "files.pythonhosted.org",
+    "proxy.golang.org",
+    "sum.golang.org",
+];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EgressPolicy {
+    pub mode: EgressMode,
+    pub include_default_dev_hosts: bool,
+    pub allowed_hosts: Vec<String>,
+    pub blocked_hosts: Vec<String>,
+}
+
+impl Default for EgressPolicy {
+    fn default() -> Self {
+        Self {
+            mode: EgressMode::Open,
+            include_default_dev_hosts: true,
+            allowed_hosts: Vec::new(),
+            blocked_hosts: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SupabasePolicy {
+    /// Require TouchID when DELETE or PATCH on `/rest/v1/<table>` has no row filter (prevents full-table wipe)
+    pub touchid_on_unbounded_write: bool,
+}
+
+impl Default for SupabasePolicy {
+    fn default() -> Self {
+        Self {
+            touchid_on_unbounded_write: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ResendPolicy {
+    /// If non-empty, `POST /emails` may only send to recipient addresses in these domains
+    pub allowed_to_domains: Vec<String>,
+}
+
+/// Controls where the proxy swaps a phantom for its real value. By default only well-known
+/// credential headers (`Authorization`, `X-Api-Key`, …) qualify; query strings and bodies
+/// need an explicit per-secret opt-in, e.g. for APIs that take `?key=`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InjectionPolicy {
+    /// Additional header names (case-insensitive) that may carry a real credential
+    pub extra_headers: Vec<String>,
+    /// Secret names whose phantom may be swapped inside the URL query string
+    pub allow_query: Vec<String>,
+    /// Secret names whose phantom may be swapped inside the request body
+    pub allow_body: Vec<String>,
+}
+
+impl InjectionPolicy {
+    pub fn allows_header(&self, name: &str) -> bool {
+        crate::signer::DEFAULT_INJECTION_HEADERS
+            .iter()
+            .any(|h| h.eq_ignore_ascii_case(name))
+            || self.extra_headers.iter().any(|h| h.eq_ignore_ascii_case(name))
+    }
+    pub fn allows_query(&self, secret_name: &str) -> bool {
+        self.allow_query.iter().any(|n| n == secret_name)
+    }
+    pub fn allows_body(&self, secret_name: &str) -> bool {
+        self.allow_body.iter().any(|n| n == secret_name)
+    }
 }
 
 impl Default for ParolePolicyConfig {
@@ -28,38 +149,118 @@ impl Default for ParolePolicyConfig {
         Self {
             lease_ttl_secs: 60,
             default_touchid_on_delete: true,
+            max_mutations_per_minute: 120,
+            egress: EgressPolicy::default(),
             github: GithubPolicy::default(),
             stripe: StripePolicy::default(),
             aws: AwsPolicy::default(),
             slack: SlackPolicy::default(),
+            supabase: SupabasePolicy::default(),
+            resend: ResendPolicy::default(),
             host_overrides: BTreeMap::new(),
             custom_rules: Vec::new(),
+            injection: InjectionPolicy::default(),
         }
     }
 }
 
 impl ParolePolicyConfig {
+    /// Loads the policy. `~/.parole/parole.toml` (which the sandbox cannot write) is the base.
+    /// A project `parole.toml` replaces it only if its exact contents were trusted with
+    /// `parole init` / `parole trust`: otherwise a cloned repo, or the agent itself, could ship
+    /// a file that widens the allowed orgs or turns off the gist block.
     pub fn load_merged(parole_home: &Path, project_config: Option<&Path>) -> Self {
-        let mut cfg = Self::default();
+        let mut global_cfg = Self::default();
         let global_path = parole_home.join("parole.toml");
-        if let Some(p) = project_config {
-            if p.exists() {
-                if let Ok(raw) = fs::read_to_string(p) {
-                    if let Ok(parsed) = toml::from_str::<ParolePolicyConfig>(&raw) {
-                        return parsed;
-                    }
-                }
-            }
-        }
         if global_path.exists() {
             if let Ok(raw) = fs::read_to_string(&global_path) {
                 if let Ok(parsed) = toml::from_str::<ParolePolicyConfig>(&raw) {
-                    cfg = parsed;
+                    global_cfg = parsed;
                 }
             }
         }
-        cfg
+
+        if let Some(p) = project_config {
+            if let Ok(raw) = fs::read_to_string(p) {
+                if is_trusted_policy(parole_home, raw.as_bytes()) {
+                    if let Ok(mut proj_cfg) = toml::from_str::<ParolePolicyConfig>(&raw) {
+                        // Never allow a project policy to weaken a stricter global egress mode
+                        // (e.g. set via `parole egress mode allowlist` or `Parole.app`) or unblock
+                        // globally blocked hosts.
+                        if egress_rank(global_cfg.egress.mode) > egress_rank(proj_cfg.egress.mode) {
+                            proj_cfg.egress.mode = global_cfg.egress.mode;
+                        }
+                        for bh in &global_cfg.egress.blocked_hosts {
+                            if !proj_cfg
+                                .egress
+                                .blocked_hosts
+                                .iter()
+                                .any(|x| x.eq_ignore_ascii_case(bh))
+                            {
+                                proj_cfg.egress.blocked_hosts.push(bh.clone());
+                            }
+                        }
+                        for ah in &global_cfg.egress.allowed_hosts {
+                            if !proj_cfg
+                                .egress
+                                .allowed_hosts
+                                .iter()
+                                .any(|x| x.eq_ignore_ascii_case(ah))
+                            {
+                                proj_cfg.egress.allowed_hosts.push(ah.clone());
+                            }
+                        }
+                        return proj_cfg;
+                    }
+                } else {
+                    tracing::warn!(
+                        "ignoring untrusted project policy {} (run `parole trust` to accept it)",
+                        p.display()
+                    );
+                }
+            }
+        }
+        global_cfg
     }
+}
+
+fn egress_rank(m: EgressMode) -> u8 {
+    match m {
+        EgressMode::Open => 0,
+        EgressMode::TouchidUnknown => 1,
+        EgressMode::Allowlist => 2,
+    }
+}
+
+/// Hashes of project policy files the user has accepted. Lives in `vault/`, out of the
+/// sandbox's reach.
+pub fn trusted_policies_path(parole_home: &Path) -> std::path::PathBuf {
+    parole_home.join("vault").join("trusted_policies")
+}
+
+pub fn is_trusted_policy(parole_home: &Path, contents: &[u8]) -> bool {
+    let h = crate::pqc::sha384_hex(contents);
+    fs::read_to_string(trusted_policies_path(parole_home))
+        .map(|list| list.lines().any(|l| l.trim() == h))
+        .unwrap_or(false)
+}
+
+/// Records the current contents of `policy_file` as trusted. Returns the hash.
+pub fn trust_policy_file(parole_home: &Path, policy_file: &Path) -> anyhow::Result<String> {
+    let contents = fs::read(policy_file)?;
+    toml::from_str::<ParolePolicyConfig>(std::str::from_utf8(&contents)?)
+        .map_err(|e| anyhow::anyhow!("{} is not a valid policy: {}", policy_file.display(), e))?;
+    let h = crate::pqc::sha384_hex(&contents);
+    if !is_trusted_policy(parole_home, &contents) {
+        let path = trusted_policies_path(parole_home);
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let mut f = fs::OpenOptions::new().create(true).append(true).open(&path)?;
+        use std::io::Write;
+        writeln!(f, "{}", h)?;
+    }
+    Ok(h)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -376,7 +577,59 @@ pub fn evaluate_l7_policy(
         }
     }
 
-    // 6. Global safety net for credentialed DELETE calls
+    // 6. Supabase / PostgREST Unbounded Table Wipe Guard (`DELETE` or `PATCH` `/rest/v1/<table>` with no filter)
+    if (providers.contains(&ProviderKind::Supabase) || clean_host.ends_with(".supabase.co"))
+        && cfg.supabase.touchid_on_unbounded_write
+        && path.starts_with("/rest/v1/")
+        && !path.starts_with("/rest/v1/rpc/")
+        && matches!(method_up.as_str(), "DELETE" | "PATCH")
+    {
+        let query = path_and_query.split_once('?').map(|(_, q)| q).unwrap_or("");
+        let has_row_filter = query
+            .split('&')
+            .filter(|kv| !kv.is_empty())
+            .any(|kv| {
+                let k = kv.split('=').next().unwrap_or("");
+                !matches!(k, "select" | "columns" | "order" | "limit" | "offset")
+            });
+        if !has_row_filter {
+            return PolicyVerdict::RequireTouchId {
+                scope_key: format!("supabase:unbounded:{}:{}", method_up, path),
+                human_prompt: format!("Unfiltered {} on Supabase table {}", method_up, path),
+                reason: format!(
+                    "Unbounded {} without row filter on {} would affect all rows",
+                    method_up, path
+                ),
+            };
+        }
+    }
+
+    // 7. Resend Email Exfiltration Guard (`POST api.resend.com/emails` to external domains)
+    if (providers.contains(&ProviderKind::Resend) || clean_host == "api.resend.com")
+        && method_up == "POST"
+        && path == "/emails"
+        && !cfg.resend.allowed_to_domains.is_empty()
+    {
+        let recipients = extract_email_recipients(body);
+        for rcpt in recipients {
+            let domain = rcpt.rsplit('@').next().unwrap_or("").trim();
+            let ok = cfg
+                .resend
+                .allowed_to_domains
+                .iter()
+                .any(|d| d.eq_ignore_ascii_case(domain));
+            if !ok {
+                return PolicyVerdict::Deny {
+                    reason: format!(
+                        "Email exfiltration guard: recipient '{}' outside allowed domains {:?}",
+                        rcpt, cfg.resend.allowed_to_domains
+                    ),
+                };
+            }
+        }
+    }
+
+    // 8. Global safety net for credentialed DELETE calls
     if !providers.is_empty() && cfg.default_touchid_on_delete && method_up == "DELETE" {
         return PolicyVerdict::RequireTouchId {
             scope_key: format!("delete:{}:{}", clean_host, path),
@@ -387,6 +640,135 @@ pub fn evaluate_l7_policy(
 
     PolicyVerdict::Allow {
         reason: "Permitted by L7 capability policy".into(),
+    }
+}
+
+/// Evaluates host-level outbound egress policy (protects source code & non-phantom data exfiltration
+/// when `egress.mode` is `allowlist` or `touchid_unknown`, and enforces `egress.blocked_hosts` always).
+pub fn evaluate_egress_policy(
+    cfg: &ParolePolicyConfig,
+    host: &str,
+    pinned_secret_hosts: &[String],
+) -> PolicyVerdict {
+    let clean_host = host.split(':').next().unwrap_or(host).to_ascii_lowercase();
+
+    // Explicit blocklist always wins
+    if cfg
+        .egress
+        .blocked_hosts
+        .iter()
+        .any(|pat| host_matches_pattern(&clean_host, pat))
+    {
+        return PolicyVerdict::Deny {
+            reason: format!("Host '{}' is in egress.blocked_hosts", clean_host),
+        };
+    }
+
+    if cfg.egress.mode == EgressMode::Open {
+        return PolicyVerdict::Allow {
+            reason: "Egress open".into(),
+        };
+    }
+
+    // Check explicit allowed_hosts, pinned secret hosts, host_overrides, and optional default dev hosts
+    let explicitly_allowed = cfg
+        .egress
+        .allowed_hosts
+        .iter()
+        .any(|pat| host_matches_pattern(&clean_host, pat))
+        || pinned_secret_hosts
+            .iter()
+            .any(|pat| host_matches_pattern(&clean_host, pat))
+        || cfg
+            .host_overrides
+            .values()
+            .flatten()
+            .any(|pat| host_matches_pattern(&clean_host, pat))
+        || (cfg.egress.include_default_dev_hosts
+            && DEFAULT_DEV_EGRESS_HOSTS
+                .iter()
+                .any(|pat| host_matches_pattern(&clean_host, pat)));
+
+    if explicitly_allowed {
+        return PolicyVerdict::Allow {
+            reason: format!("Host '{}' is in egress allowlist", clean_host),
+        };
+    }
+
+    match cfg.egress.mode {
+        EgressMode::Allowlist => PolicyVerdict::Deny {
+            reason: format!(
+                "Egress allowlist guard: outbound connection to unknown host '{}' blocked",
+                clean_host
+            ),
+        },
+        EgressMode::TouchidUnknown => PolicyVerdict::RequireTouchId {
+            scope_key: format!("egress:host:{}", clean_host),
+            human_prompt: format!("Connect to unknown host '{}'", clean_host),
+            reason: format!(
+                "Outbound connection to new host '{}' requires TouchID",
+                clean_host
+            ),
+        },
+        EgressMode::Open => unreachable!(),
+    }
+}
+
+fn extract_email_recipients(body: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(json) = serde_json::from_slice::<serde_json::Value>(body) {
+        match json.get("to") {
+            Some(serde_json::Value::String(s)) => out.push(parse_angle_email(s)),
+            Some(serde_json::Value::Array(arr)) => {
+                for item in arr {
+                    if let Some(s) = item.as_str() {
+                        out.push(parse_angle_email(s));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn parse_angle_email(raw: &str) -> String {
+    if let Some((_, rest)) = raw.split_once('<') {
+        if let Some((addr, _)) = rest.split_once('>') {
+            return addr.trim().to_string();
+        }
+    }
+    raw.trim().to_string()
+}
+
+/// Sliding 60-second window circuit breaker for credentialed mutating calls so a runaway agent loop
+/// cannot fire hundreds of paid/destructive API writes per minute without human confirmation.
+#[derive(Default)]
+pub struct MutationRateTracker {
+    timestamps: RwLock<std::collections::VecDeque<DateTime<Utc>>>,
+}
+
+impl MutationRateTracker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Records a mutation and returns `false` if `limit_per_min > 0` and the rate was exceeded.
+    pub fn check_and_record(&self, limit_per_min: u32) -> bool {
+        if limit_per_min == 0 {
+            return true;
+        }
+        let now = Utc::now();
+        let cutoff = now - Duration::seconds(60);
+        let mut q = self.timestamps.write();
+        while q.front().map(|t| *t < cutoff).unwrap_or(false) {
+            q.pop_front();
+        }
+        if q.len() >= limit_per_min as usize {
+            return false;
+        }
+        q.push_back(now);
+        true
     }
 }
 

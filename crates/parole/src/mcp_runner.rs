@@ -73,10 +73,11 @@ pub async fn run_mcp_stdio_firewall(
     for (k, v) in envs {
         child_cmd.env(k, v);
     }
+    for k in parole_core::sandbox::STRIPPED_CHILD_ENV {
+        child_cmd.env_remove(k);
+    }
     for sec in secrets.iter() {
-        if std::env::var_os(&sec.name).is_none() {
-            child_cmd.env(&sec.name, &sec.phantom_token);
-        }
+        child_cmd.env(&sec.name, &sec.phantom_token);
     }
 
     child_cmd
@@ -161,6 +162,7 @@ pub async fn run_mcp_stdio_firewall(
                             response_scrubbed: false,
                             reason,
                             lease_id: None,
+                            upstream_kx: None,
                         };
                         let _ = send_control_request(
                             &home_owned,
@@ -182,6 +184,7 @@ pub async fn run_mcp_stdio_firewall(
                             response_scrubbed: false,
                             reason: reason.clone(),
                             lease_id: None,
+                            upstream_kx: None,
                         };
                         let _ = send_control_request(
                             &home_owned,
@@ -212,6 +215,7 @@ pub async fn run_mcp_stdio_firewall(
                                 response_scrubbed: false,
                                 reason: format!("Covered by active MCP lease #{}", lease_id),
                                 lease_id: Some(lease_id),
+                                upstream_kx: None,
                             };
                             let _ = send_control_request(
                                 &home_owned,
@@ -239,6 +243,7 @@ pub async fn run_mcp_stdio_firewall(
                                         response_scrubbed: false,
                                         reason: format!("Approved via TouchID (lease #{})", l.id),
                                         lease_id: Some(l.id),
+                                        upstream_kx: None,
                                     };
                                     let _ = send_control_request(
                                         &home_owned,
@@ -260,6 +265,7 @@ pub async fn run_mcp_stdio_firewall(
                                         response_scrubbed: false,
                                         reason: reason.clone(),
                                         lease_id: None,
+                                        upstream_kx: None,
                                     };
                                     let _ = send_control_request(
                                         &home_owned,

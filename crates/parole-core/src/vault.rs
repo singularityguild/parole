@@ -546,62 +546,44 @@ fn load_or_create_master_key(vault_dir: &Path) -> Result<[u8; 32]> {
         return Ok(out);
     }
 
-    // 2. Try macOS Keychain first when using default ~/.parole home
+    // 2. Migrate a key left in the macOS Keychain by older versions. The Keychain item was
+    //    created by `/usr/bin/security`, so any process of the same user (including a
+    //    sandboxed agent) could read it back silently. The key now lives only in `vault/`,
+    //    which the sandbox denies.
     #[cfg(target_os = "macos")]
     {
-        if std::env::var("PAROLE_DISABLE_KEYCHAIN").is_err() {
-            let account = format!("vault:{}", vault_dir.display());
-            if let Ok(output) = std::process::Command::new("/usr/bin/security")
-                .args([
-                    "find-generic-password",
-                    "-s",
-                    "sh.parole.vault",
-                    "-a",
-                    &account,
-                    "-w",
-                ])
-                .output()
-            {
-                if output.status.success() {
-                    let s = String::from_utf8_lossy(&output.stdout);
-                    if let Ok(decoded) = hex::decode(s.trim()) {
-                        if decoded.len() == 32 {
-                            let mut out = [0u8; 32];
-                            out.copy_from_slice(&decoded);
-                            return Ok(out);
-                        }
+        let account = format!("vault:{}", vault_dir.display());
+        if let Ok(output) = std::process::Command::new("/usr/bin/security")
+            .args(["find-generic-password", "-s", "sh.parole.vault", "-a", &account, "-w"])
+            .output()
+        {
+            if output.status.success() {
+                let s = String::from_utf8_lossy(&output.stdout);
+                if let Ok(decoded) = hex::decode(s.trim()) {
+                    if decoded.len() == 32 {
+                        let mut out = [0u8; 32];
+                        out.copy_from_slice(&decoded);
+                        write_master_key_file(&key_file, &out)?;
+                        let _ = std::process::Command::new("/usr/bin/security")
+                            .args(["delete-generic-password", "-s", "sh.parole.vault", "-a", &account])
+                            .output();
+                        return Ok(out);
                     }
-                }
-            }
-
-            let mut key = [0u8; 32];
-            rand::thread_rng().fill_bytes(&mut key);
-            let hex_key = hex::encode(key);
-            if let Ok(status) = std::process::Command::new("/usr/bin/security")
-                .args([
-                    "add-generic-password",
-                    "-U",
-                    "-s",
-                    "sh.parole.vault",
-                    "-a",
-                    &account,
-                    "-w",
-                    &hex_key,
-                ])
-                .status()
-            {
-                if status.success() {
-                    return Ok(key);
                 }
             }
         }
     }
 
-    // 3. Fallback: 0600 file inside 0700 vault directory (protected by Seatbelt / _paroled UID)
+    // 3. New key: 0600 file inside the 0700 vault directory (denied to the sandbox)
     let mut key = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut key);
-    fs::write(&key_file, hex::encode(key))?;
-    #[cfg(unix)]
-    fs::set_permissions(&key_file, fs::Permissions::from_mode(0o600))?;
+    write_master_key_file(&key_file, &key)?;
     Ok(key)
+}
+
+fn write_master_key_file(key_file: &Path, key: &[u8; 32]) -> Result<()> {
+    fs::write(key_file, hex::encode(key))?;
+    #[cfg(unix)]
+    fs::set_permissions(key_file, fs::Permissions::from_mode(0o600))?;
+    Ok(())
 }
