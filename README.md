@@ -65,6 +65,29 @@ parole demo                        # 8-stage interactive attack + Touch ID showc
 
 ---
 
+## Remote & Container Agents (`parole agents`, `parole docker`)
+
+Agents that run in a container, a VM or on another machine can use the same broker over an authenticated listener. They get phantoms and a per-agent token; real keys stay on this machine.
+
+```bash
+# Run a container through Parole (temporary agent, removed when the container exits)
+parole docker --image node:22 -- npm test
+parole docker --secrets OPENAI_API_KEY -- --rm -it -v "$PWD":/work -w /work python:3.13 bash
+
+# Named agents for CI runners, VMs or other machines
+parole agents add ci --secrets OPENAI_API_KEY,GITHUB_TOKEN --egress allowlist   # prints the token once
+parole daemon --listen 10.8.0.1:47111          # or [remote] listen = "10.8.0.1:47111" in ~/.parole/parole.toml
+PAROLE_AGENT_TOKEN=pagt_… parole agents env ci --host 10.8.0.1   # HTTPS_PROXY with credentials, CA vars, phantoms
+parole agents list                              # name, created, last used, restrictions
+parole agents rm ci                             # token stops working immediately
+```
+
+- Every request on the remote listener needs `Proxy-Authorization: Basic <agent>:<token>`; anything else gets `407`. Tokens are 256-bit, shown once, stored only as SHA-384 hashes in `vault/agent_tokens.json` (`0600`), checked in constant time, with failed attempts rate-limited per IP. The daemon will not start a remote listener without at least one agent.
+- Per agent: which secrets it may use (others are refused with `403`), an egress mode that can only be stricter than the global one, Touch ID prompts and leases that name and belong to that agent, and an `agent` field on every audit/wiretap event. Remote agents cannot reach the host's loopback or cloud-metadata addresses through the proxy. The loopback listener used by `parole run` works exactly as before, with no authentication.
+- `parole docker` adds `--cap-drop ALL --security-opt no-new-privileges`, mounts the CA read-only, and passes the proxy settings and phantoms through a temporary `0600` env file. **On a Linux Docker host** the container joins an `--internal` network (`parole-net`) whose only way out is Parole's listener on the network gateway. **With `--no-lockdown` or on Docker Desktop (macOS/Windows), direct egress is not blocked** and `parole docker` says so every run; on Docker Desktop the container can also reach the Mac's loopback, including Parole's unauthenticated local listener. See [THREAT_MODEL.md](THREAT_MODEL.md#remote-and-container-agents).
+
+---
+
 ## Policy Configuration (`parole.toml`)
 
 Project `parole.toml` files only take effect after `parole init` or `parole trust` records their SHA-384 digest, so a cloned repository or hijacked agent cannot weaken your rules.

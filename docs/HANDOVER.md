@@ -1,6 +1,6 @@
 # Parole — Project State & Agent Handover Guide
 
-**Last updated:** 3 December 2026
+**Last updated:** 4 December 2026
 **Local path:** `/Users/singularityguild/code/parole`
 **Git remote:** `https://github.com/singularityguild/parole.git` (currently **private**, `main` at `fbd3252`)
 **`crates.io` status:** **Claimed & owned by the maintainer** (`parole` `v0.0.1` and `parole-core` `v0.0.1` live as minimal 860-byte reservation crates so no source code is exposed prior to public launch).
@@ -22,7 +22,7 @@
 
 Everything builds cleanly on macOS 26 (`arm64-apple-macosx`, `rustc 1.90.0`, `swiftc 5.10`):
 
-- **`cargo test --release`:** **All test suites passing** (`hardening.rs`, `post_quantum.rs`, `security_invariants.rs`, `streaming_and_edge_cases.rs`).
+- **`cargo test --release`:** **All test suites passing** (`hardening.rs`, `post_quantum.rs`, `security_invariants.rs`, `streaming_and_edge_cases.rs`, `remote_agents.rs`).
 - **`./scripts/attack-suite.sh`:** **30 passed, 0 failed** against real tools inside `parole run` (`curl`, `git`, `python3 urllib` with `VERIFY_X509_STRICT`, `node fetch`, `osascript` AppleEvents block, Docker/OrbStack/SSH-agent socket blocks, Keychain absence, egress allowlist blocking, response scrubbing, and audit truncation detection).
 - **`./target/release/parole demo --headless`:** **8/8 stages passing** (Seatbelt vault block, `--noproxy` block, Base64 `.env` exfil block, GitHub Gist & foreign-org block, `X25519MLKEM768` PQ-TLS PR + response scrub + AWS SigV4 S3 re-signing, Touch ID Stripe refund lease + revocation, MCP `stdio` firewall, hybrid `ML-DSA-87` + `Ed25519` audit verification).
 - **Cloudflare Worker (`site/worker/`):** `npm install` + `npx tsc --noEmit` passing (`0` errors), and `@noble/post-quantum` `ML-DSA-87` signatures verified byte-compatible with `parole license verify`.
@@ -36,7 +36,8 @@ Any future agent extending `parole` should understand these boundaries:
 2. **Default `egress.mode = "open"` protects keys, not arbitrary file exfiltration:** Users who also want to block source-code exfiltration over HTTP/HTTPS must switch to `parole egress mode allowlist` or `parole egress mode touchid` (or flip the picker in `Parole.app`). DNS lookups remain open inside the sandbox.
 3. **`parole <shorthand>` (`parole claude`) passes `allow_localhost = true`:** This lets agents hit local dev servers (`localhost:3000`, etc.), whereas `parole run -- <cmd>` locks localhost to `paroled`'s proxy port unless `--allow-localhost` is passed.
 4. **Linux support (`bwrap`) is tested only in Docker:** `parole run` uses Bubblewrap with its own network namespace (proxy reached over a Unix socket bridge by the `parole __sandbox-init` helper), masks the vault, credential stores and agent/container sockets, and refuses to start without a working sandbox. See THREAT_MODEL.md "Linux" for requirements and gaps; `scripts/attack-suite-linux.sh` is the live check.
-5. **macOS App Signing:** `macos-app/build-app.sh` currently ad-hoc signs (`-`) locally. Public `.dmg` distribution requires running `macos-app/notarize-release.sh` with the maintainer's Apple Developer ID so Gatekeeper passes cleanly.
+5. **Remote/container agents (`parole agents`, `parole docker`, `parole daemon --listen`):** an authenticated second listener (`Proxy-Authorization: Basic <agent>:<token>`, hashed tokens in `vault/agent_tokens.json`, per-agent secrets and egress, `agent` field on audit events). The local sandbox guarantees do not cover these clients. Egress lockdown (`--internal` `parole-net` with the listener on its gateway) exists only on a Linux Docker host and has not yet been run against a real Linux Docker daemon (the argv and network plan are unit-tested; tests never start Docker). On Docker Desktop direct egress is not blocked and containers can reach the Mac's loopback, including the unauthenticated local listener. See THREAT_MODEL.md "Remote and container agents"; tests in `crates/parole-core/tests/remote_agents.rs` and `crates/parole/src/remote_cmd.rs`.
+6. **macOS App Signing:** `macos-app/build-app.sh` currently ad-hoc signs (`-`) locally. Public `.dmg` distribution requires running `macos-app/notarize-release.sh` with the maintainer's Apple Developer ID so Gatekeeper passes cleanly.
 
 ---
 

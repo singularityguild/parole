@@ -34,6 +34,10 @@ pub struct WiretapEvent {
     /// Omitted from JSON when unknown so older signed audit entries still verify.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upstream_kx: Option<String>,
+    /// Remote agent that made the request (`parole agents`). `None` for local clients on the
+    /// loopback listener; omitted from JSON then, so older signed audit entries still verify.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -54,6 +58,8 @@ pub enum ControlRequest {
         tool_name: String,
         arguments: serde_json::Value,
     },
+    /// Start (or reuse) an authenticated remote listener on `listen` (`ip:port`).
+    EnsureRemoteListener { listen: String },
     Shutdown,
 }
 
@@ -67,6 +73,12 @@ pub enum ControlResponse {
         active_leases: usize,
         crypto_suite: String,
         egress_mode: EgressMode,
+        /// Authenticated remote listeners (`parole daemon --listen`, `parole docker`)
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remote_listeners: Vec<String>,
+    },
+    RemoteListener {
+        addr: String,
     },
     Leases {
         leases: Vec<CapabilityLease>,

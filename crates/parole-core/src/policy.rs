@@ -28,6 +28,23 @@ pub struct ParolePolicyConfig {
     pub custom_rules: Vec<CustomRule>,
     /// Where real values may be swapped in (default: credential headers only)
     pub injection: InjectionPolicy,
+    /// Authenticated listener for remote/container agents. Read from the global
+    /// `<parole_home>/parole.toml` only: a project policy can never open a network listener.
+    #[serde(default, skip_serializing_if = "RemotePolicy::is_unset")]
+    pub remote: RemotePolicy,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemotePolicy {
+    /// `ip:port` for the authenticated remote listener (e.g. `172.17.0.1:47111`).
+    pub listen: Option<String>,
+}
+
+impl RemotePolicy {
+    pub fn is_unset(&self) -> bool {
+        self.listen.is_none()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,6 +177,7 @@ impl Default for ParolePolicyConfig {
             host_overrides: BTreeMap::new(),
             custom_rules: Vec::new(),
             injection: InjectionPolicy::default(),
+            remote: RemotePolicy::default(),
         }
     }
 }
@@ -184,6 +202,8 @@ impl ParolePolicyConfig {
             if let Ok(raw) = fs::read_to_string(p) {
                 if is_trusted_policy(parole_home, raw.as_bytes()) {
                     if let Ok(mut proj_cfg) = toml::from_str::<ParolePolicyConfig>(&raw) {
+                        // Network exposure is a global, user-only decision.
+                        proj_cfg.remote = global_cfg.remote.clone();
                         // Never allow a project policy to weaken a stricter global egress mode
                         // (e.g. set via `parole egress mode allowlist` or `Parole.app`) or unblock
                         // globally blocked hosts.
@@ -224,7 +244,8 @@ impl ParolePolicyConfig {
     }
 }
 
-fn egress_rank(m: EgressMode) -> u8 {
+/// Strictness order of egress modes: `open` < `touchid_unknown` < `allowlist`.
+pub fn egress_rank(m: EgressMode) -> u8 {
     match m {
         EgressMode::Open => 0,
         EgressMode::TouchidUnknown => 1,

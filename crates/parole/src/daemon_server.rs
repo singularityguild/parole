@@ -2,7 +2,7 @@ use anyhow::{anyhow, Context, Result};
 use parole_core::events::{ControlRequest, ControlResponse};
 use parole_core::policy::ParolePolicyConfig;
 use parole_core::pqc::CNSA2_SUITE_ID;
-use parole_core::proxy::{serve_proxy_listener, BrokerState};
+use parole_core::proxy::{serve_proxy_listener, serve_remote_proxy_listener, BrokerState};
 use parole_core::tls::MitmCertificateAuthority;
 use parole_core::touchid::{TouchIdGate, TouchIdMode};
 use parole_core::vault::VaultStore;
@@ -12,9 +12,10 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
 use std::os::unix::io::AsRawFd;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, UnixListener, UnixStream};
@@ -26,6 +27,80 @@ pub struct DaemonRuntimeInfo {
     pub pid: u32,
     pub proxy_port: u16,
     pub control_sock: PathBuf,
+    /// Authenticated remote listeners (`--listen`, `parole docker`)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remote_listeners: Vec<String>,
+}
+
+type RemoteListeners = Arc<Mutex<Vec<SocketAddr>>>;
+
+/// Parses `ip:port` for a remote listener. The port must be explicit.
+pub fn parse_listen_addr(listen: &str) -> Result<SocketAddr> {
+    listen.trim().parse::<SocketAddr>().with_context(|| {
+        format!(
+            "invalid --listen address '{}': use ip:port, e.g. 172.17.0.1:{}",
+            listen,
+            parole_core::agents::DEFAULT_REMOTE_PORT
+        )
+    })
+}
+
+/// Binds an authenticated remote listener (or reuses one already on `addr`). Refuses when no
+/// agent token exists, so a network listener can never run unauthenticated.
+async fn start_remote_listener(
+    state: &Arc<BrokerState>,
+    addr: SocketAddr,
+    shutdown_tx: &broadcast::Sender<()>,
+    remotes: &RemoteListeners,
+) -> Result<SocketAddr> {
+    let existing = {
+        let guard = remotes.lock().unwrap();
+        guard
+            .iter()
+            .find(|a| **a == addr || (addr.port() == 0 && a.ip() == addr.ip()))
+            .copied()
+    };
+    if let Some(existing) = existing {
+        return Ok(existing);
+    }
+    state.agents.reload();
+    if state.agents.is_empty() {
+        anyhow::bail!(
+            "refusing to start a remote listener on {} without agent tokens; create one with `parole agents add <name>`",
+            addr
+        );
+    }
+    let listener = TcpListener::bind(addr)
+        .await
+        .with_context(|| format!("failed to bind remote listener on {}", addr))?;
+    let bound = listener.local_addr()?;
+    if bound.ip().is_unspecified() {
+        warn!(
+            "remote listener on {} accepts connections on EVERY interface; only agent tokens protect it",
+            bound
+        );
+    }
+    info!(
+        "paroled remote listener on {} (Proxy-Authorization required, {} agent(s))",
+        bound,
+        state.agents.len()
+    );
+    remotes.lock().unwrap().push(bound);
+    let st = state.clone();
+    let rx = shutdown_tx.subscribe();
+    let remotes_c = remotes.clone();
+    tokio::spawn(async move {
+        if let Err(e) = serve_remote_proxy_listener(listener, st, rx).await {
+            warn!("remote listener {} stopped: {:#}", bound, e);
+        }
+        remotes_c.lock().unwrap().retain(|a| *a != bound);
+    });
+    Ok(bound)
+}
+
+fn write_runtime_info(parole_home: &Path, info: &DaemonRuntimeInfo) -> Result<()> {
+    fs::write(runtime_info_path(parole_home), serde_json::to_string_pretty(info)?)?;
+    Ok(())
 }
 
 pub fn runtime_info_path(parole_home: &Path) -> PathBuf {
@@ -59,6 +134,7 @@ pub async fn run_daemon(
     port: u16,
     project_config: Option<PathBuf>,
     touchid_mode: TouchIdMode,
+    listen: Option<String>,
 ) -> Result<()> {
     check_control_sock_path(&parole_home)?;
     let run_dir = parole_home.join("run");
@@ -76,6 +152,11 @@ pub async fn run_daemon(
     let ca = MitmCertificateAuthority::load_or_init(&parole_home)?;
     let policy = ParolePolicyConfig::load_merged(&parole_home, project_config.as_deref());
     let touchid = TouchIdGate::new(touchid_mode);
+    // `--listen` wins over the global `[remote] listen` key (never a project policy).
+    let listen_addr = match listen.or_else(|| policy.remote.listen.clone()) {
+        Some(l) => Some(parse_listen_addr(&l)?),
+        None => None,
+    };
 
     let state = Arc::new(BrokerState::new(
         parole_home.clone(),
@@ -109,15 +190,19 @@ pub async fn run_daemon(
     #[cfg(unix)]
     fs::set_permissions(&sock_path, fs::Permissions::from_mode(0o600))?;
 
+    let (shutdown_tx, shutdown_rx) = broadcast::channel::<()>(4);
+    let remotes: RemoteListeners = Arc::new(Mutex::new(Vec::new()));
+    if let Some(addr) = listen_addr {
+        start_remote_listener(&state, addr, &shutdown_tx, &remotes).await?;
+    }
+
     let info = DaemonRuntimeInfo {
         pid: std::process::id(),
         proxy_port: actual_port,
         control_sock: sock_path.clone(),
+        remote_listeners: remotes.lock().unwrap().iter().map(|a| a.to_string()).collect(),
     };
-    fs::write(
-        runtime_info_path(&parole_home),
-        serde_json::to_string_pretty(&info)?,
-    )?;
+    write_runtime_info(&parole_home, &info)?;
 
     info!(
         "paroled listening on 127.0.0.1:{} (suite: {}, secrets: {})",
@@ -126,11 +211,11 @@ pub async fn run_daemon(
         state.secrets.read().len()
     );
 
-    let (shutdown_tx, shutdown_rx) = broadcast::channel::<()>(4);
-
     let ctrl_state = state.clone();
     let ctrl_shutdown_tx = shutdown_tx.clone();
     let project_cfg_clone = project_config.clone();
+    let ctrl_remotes = remotes.clone();
+    let ctrl_info = info.clone();
     let ctrl_handle = tokio::spawn(async move {
         let mut rx = ctrl_shutdown_tx.subscribe();
         loop {
@@ -142,8 +227,10 @@ pub async fn run_daemon(
                             let st = ctrl_state.clone();
                             let stx = ctrl_shutdown_tx.clone();
                             let pcfg = project_cfg_clone.clone();
+                            let rem = ctrl_remotes.clone();
+                            let inf = ctrl_info.clone();
                             tokio::spawn(async move {
-                                let _ = handle_control_client(stream, actual_port, st, stx, pcfg).await;
+                                let _ = handle_control_client(stream, actual_port, st, stx, pcfg, rem, inf).await;
                             });
                         }
                         Err(e) => warn!("control socket accept error: {}", e),
@@ -174,6 +261,8 @@ async fn handle_control_client(
     state: Arc<BrokerState>,
     shutdown_tx: broadcast::Sender<()>,
     project_config: Option<PathBuf>,
+    remotes: RemoteListeners,
+    base_info: DaemonRuntimeInfo,
 ) -> Result<()> {
     let (reader, mut writer) = stream.into_split();
     let mut lines = BufReader::new(reader).lines();
@@ -202,6 +291,12 @@ async fn handle_control_client(
                     active_leases: state.leases.list_active().len(),
                     crypto_suite: CNSA2_SUITE_ID.to_string(),
                     egress_mode,
+                    remote_listeners: remotes
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .map(|a| a.to_string())
+                        .collect(),
                 };
                 writer
                     .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
@@ -318,6 +413,7 @@ async fn handle_control_client(
                             reason: reason.clone(),
                             lease_id: None,
                             upstream_kx: None,
+                            agent: None,
                         });
                         ControlResponse::McpVerdict {
                             allowed: true,
@@ -340,6 +436,7 @@ async fn handle_control_client(
                             reason: reason.clone(),
                             lease_id: None,
                             upstream_kx: None,
+                            agent: None,
                         });
                         ControlResponse::McpVerdict {
                             allowed: false,
@@ -368,6 +465,7 @@ async fn handle_control_client(
                                 reason: msg.clone(),
                                 lease_id: Some(existing.id),
                                 upstream_kx: None,
+                                agent: None,
                             });
                             ControlResponse::McpVerdict {
                                 allowed: true,
@@ -401,6 +499,7 @@ async fn handle_control_client(
                                         reason: msg.clone(),
                                         lease_id: Some(l.id),
                                         upstream_kx: None,
+                                        agent: None,
                                     });
                                     ControlResponse::McpVerdict {
                                         allowed: true,
@@ -424,6 +523,7 @@ async fn handle_control_client(
                                         reason: reason.clone(),
                                         lease_id: None,
                                         upstream_kx: None,
+                                        agent: None,
                                     });
                                     ControlResponse::McpVerdict {
                                         allowed: false,
@@ -434,6 +534,32 @@ async fn handle_control_client(
                             }
                         }
                     }
+                };
+                writer
+                    .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
+                    .await?;
+            }
+            ControlRequest::EnsureRemoteListener { listen } => {
+                let resp = match parse_listen_addr(&listen) {
+                    Err(e) => ControlResponse::Error {
+                        message: format!("{:#}", e),
+                    },
+                    Ok(addr) => match start_remote_listener(&state, addr, &shutdown_tx, &remotes)
+                        .await
+                    {
+                        Ok(bound) => {
+                            let mut info = base_info.clone();
+                            info.remote_listeners =
+                                remotes.lock().unwrap().iter().map(|a| a.to_string()).collect();
+                            let _ = write_runtime_info(&state.parole_home, &info);
+                            ControlResponse::RemoteListener {
+                                addr: bound.to_string(),
+                            }
+                        }
+                        Err(e) => ControlResponse::Error {
+                            message: format!("{:#}", e),
+                        },
+                    },
                 };
                 writer
                     .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())

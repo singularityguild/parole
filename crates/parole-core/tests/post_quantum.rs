@@ -134,6 +134,7 @@ fn ev(host: &str, keys: &[&str], kx: Option<&str>, verdict: EventVerdict) -> Wir
         reason: "ok".into(),
         lease_id: None,
         upstream_kx: kx.map(|k| k.into()),
+        agent: None,
     }
 }
 

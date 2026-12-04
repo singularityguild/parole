@@ -18,6 +18,10 @@ struct Args {
 
     #[arg(long)]
     config: Option<PathBuf>,
+
+    /// Also accept authenticated remote agents on this ip:port (see `parole agents`)
+    #[arg(long)]
+    listen: Option<String>,
 }
 
 #[tokio::main]
@@ -32,5 +36,5 @@ async fn main() -> Result<()> {
     let args = Args::parse();
     let home = resolve_parole_home(args.home)?;
 
-    daemon_server::run_daemon(home, args.port, args.config, TouchIdMode::from_env()).await
+    daemon_server::run_daemon(home, args.port, args.config, TouchIdMode::from_env(), args.listen).await
 }

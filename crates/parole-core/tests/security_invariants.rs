@@ -87,6 +87,7 @@ fn mldsa87_audit_ledger_and_offline_pro_licenses_reject_forgery() {
                 reason: "ok".into(),
                 lease_id: None,
                 upstream_kx: None,
+                agent: None,
             })
             .unwrap();
     }
