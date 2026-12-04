@@ -30,6 +30,8 @@ pub enum ProviderKind {
     Linear,
     Resend,
     Supabase,
+    /// OAuth access token brokered by `parole oauth` (refresh token kept in [`OAuthMeta`])
+    Oauth,
     Generic,
 }
 
@@ -46,6 +48,7 @@ impl ProviderKind {
             ProviderKind::Linear => "linear",
             ProviderKind::Resend => "resend",
             ProviderKind::Supabase => "supabase",
+            ProviderKind::Oauth => "oauth",
             ProviderKind::Generic => "generic",
         }
     }
@@ -67,7 +70,8 @@ impl ProviderKind {
             ProviderKind::Linear => vec!["api.linear.app".into()],
             ProviderKind::Resend => vec!["api.resend.com".into()],
             ProviderKind::Supabase => vec!["*.supabase.co".into(), "api.supabase.com".into()],
-            ProviderKind::Generic => vec![],
+            // Pinned to the resource origin at login time
+            ProviderKind::Oauth | ProviderKind::Generic => vec![],
         }
     }
 }
@@ -91,6 +95,11 @@ pub struct SecretRecord {
     /// without the vault key. Absent in vaults written before external sources existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// Set for OAuth secrets (`parole oauth login`): `real_value` is then the current access
+    /// token and this holds the refresh token, issuer, client and scopes. Inside the encrypted
+    /// payload; absent (and omitted) for ordinary secrets, so older vaults load unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth: Option<crate::oauth::OAuthMeta>,
 }
 
 impl std::fmt::Debug for SecretRecord {
@@ -102,6 +111,7 @@ impl std::fmt::Debug for SecretRecord {
             .field("phantom_token", &self.phantom_token)
             .field("allowed_hosts", &self.allowed_hosts)
             .field("source", &self.source)
+            .field("oauth", &self.oauth)
             .finish()
     }
 }
@@ -259,6 +269,7 @@ impl VaultStore {
             paired_key,
             created_at: Utc::now(),
             source,
+            oauth: None,
         };
 
         payload.secrets.insert(name.to_string(), record.clone());
@@ -282,6 +293,58 @@ impl VaultStore {
         rec.created_at = Utc::now();
         self.save_payload(&payload)?;
         Ok(true)
+    }
+
+    /// Stores (or replaces) an OAuth secret: `access_token` becomes the injected value, the
+    /// phantom is reused when the name already exists, and the secret is pinned to `hosts`.
+    pub fn upsert_oauth_secret(
+        &self,
+        name: &str,
+        access_token: &str,
+        hosts: Vec<String>,
+        meta: crate::oauth::OAuthMeta,
+    ) -> Result<SecretRecord> {
+        let mut payload = self.load_payload()?;
+        let phantom_token = match payload.secrets.get(name) {
+            Some(existing) => existing.phantom_token.clone(),
+            None => generate_phantom_token(name, ProviderKind::Oauth, access_token),
+        };
+        let record = SecretRecord {
+            name: name.to_string(),
+            provider: ProviderKind::Oauth,
+            real_value: access_token.to_string(),
+            phantom_token,
+            allowed_hosts: hosts,
+            paired_key: None,
+            created_at: Utc::now(),
+            source: None,
+            oauth: Some(meta),
+        };
+        payload.secrets.insert(name.to_string(), record.clone());
+        self.save_payload(&payload)?;
+        Ok(record)
+    }
+
+    /// Replaces the access token and OAuth metadata of an existing OAuth secret (after a
+    /// refresh or a policy change), keeping its phantom and pinned hosts.
+    pub fn update_oauth_secret(
+        &self,
+        name: &str,
+        access_token: &str,
+        meta: crate::oauth::OAuthMeta,
+    ) -> Result<SecretRecord> {
+        let mut payload = self.load_payload()?;
+        let rec = payload
+            .secrets
+            .get_mut(name)
+            .filter(|r| r.oauth.is_some())
+            .ok_or_else(|| anyhow!("OAuth secret '{}' not found", name))?;
+        rec.real_value.zeroize();
+        rec.real_value = access_token.to_string();
+        rec.oauth = Some(meta);
+        let out = rec.clone();
+        self.save_payload(&payload)?;
+        Ok(out)
     }
 
     pub fn remove_secret(&self, name: &str) -> Result<bool> {
@@ -385,6 +448,7 @@ pub fn generate_phantom_token(name: &str, provider: ProviderKind, real_value: &s
         ProviderKind::Slack => format!("xoxb-parole-{}", rand_alnum(24, &mut rng)),
         ProviderKind::Linear => format!("lin_api_parole_{}", rand_alnum(24, &mut rng)),
         ProviderKind::Resend => format!("re_parole_{}", rand_alnum(24, &mut rng)),
+        ProviderKind::Oauth => format!("oauth_parole_{}", rand_alnum(32, &mut rng)),
         ProviderKind::Supabase | ProviderKind::Generic => {
             let slug: String = name
                 .chars()

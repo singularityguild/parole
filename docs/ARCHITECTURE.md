@@ -102,6 +102,7 @@ Line-delimited UTF-8 JSON (`crates/parole-core/src/events.rs`), used by both the
 - `{"cmd":"allow_host","host":"example.com"}` / `{"cmd":"block_host","host":"evil.com"}` -> mutates `egress.allowed_hosts` / `egress.blocked_hosts` live and persists to `~/.parole/parole.toml`.
 - `{"cmd":"record_external_event","event":{…}}` -> used by `parole mcp` to record MCP `stdio` verdicts into `audit.jsonl` and broadcast to `parole watch` / `Parole.app`.
 - `{"cmd":"ensure_remote_listener","listen":"172.30.0.1:47111"}` -> binds (or reuses) an authenticated remote listener; `{"type":"remote_listener","addr":"…"}` or an error when no agent exists. `pong` then lists it in `remote_listeners`.
+- `{"cmd":"oauth_refresh","name":"linear"}` -> refreshes that OAuth grant now under the same per-secret lock the proxy uses (`parole oauth refresh`); `{"type":"ok"}` or an error.
 - `{"cmd":"shutdown"}` -> cleanly stops `paroled`.
 
 Remote listeners (`--listen`, `[remote] listen` in the global `parole.toml` only, or `ensure_remote_listener`) run the same proxy code with a `ClientCtx` carrying the authenticated agent: `Proxy-Authorization` is checked on every outer request (CONNECT tunnels inherit it), secrets are partitioned into permitted/denied per agent, the agent's egress mode can only tighten the policy, Touch ID scopes and prompts are prefixed with the agent, loopback/link-local destinations are refused, and every `WiretapEvent` gets `"agent"` (omitted when `None`, so pre-existing audit entries hash identically).

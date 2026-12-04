@@ -14,6 +14,14 @@ pub enum EventVerdict {
     BlockedExfil,
     /// A host that used to negotiate post-quantum key exchange no longer does
     PqDowngrade,
+    /// `parole oauth login` stored a new OAuth grant (never the token values)
+    OauthIssued,
+    /// An OAuth access token was refreshed (by the proxy or `parole oauth refresh`)
+    OauthRefreshed,
+    /// An OAuth grant was revoked at the authorization server or removed locally
+    OauthRevoked,
+    /// Refresh, token exchange or revocation failed, or a resource asked for a new login
+    OauthError,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -60,6 +68,9 @@ pub enum ControlRequest {
     },
     /// Start (or reuse) an authenticated remote listener on `listen` (`ip:port`).
     EnsureRemoteListener { listen: String },
+    /// Refresh the OAuth secret `name` now (`parole oauth refresh`), through the same lock the
+    /// proxy uses so a concurrent request never refreshes twice.
+    OauthRefresh { name: String },
     Shutdown,
 }
 

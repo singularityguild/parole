@@ -113,6 +113,29 @@ The environment handling (phantoms override real values, `PAROLE_*` key variable
 - **`--no-lockdown` (Linux) and Docker Desktop (macOS/Windows):** the container is on the default bridge and **direct egress is not blocked**; `parole docker` prints a warning. On Docker Desktop, `host.docker.internal` reaches every service on the Mac's loopback, **including the unauthenticated loopback listener**: a container that learns a phantom (for example from a mounted project `.env`) can use it there without its agent's secret restrictions, egress override or audit attribution. Treat per-agent restrictions as accounting, not a boundary, on Docker Desktop.
 - `parole docker` adds `--cap-drop ALL --security-opt no-new-privileges`, mounts only `ca.crt.pem` and `ca-bundle.pem` read-only, passes the proxy URL (with token) and phantoms through a `0600` `--env-file` that is deleted afterwards (not on the command line, so not in `ps`; `docker inspect` still shows the container's environment to anyone with Docker access), and refuses raw `docker run` flags that would undo this (`--privileged`, `--network`, `--cap-add`, `--security-opt`, `--pid`, mounts of the Docker socket or Parole's home…). That check guards against mistakes, not against you: anyone who can run `docker` can run it directly. Without `--agent`, it creates a temporary agent (`docker-xxxxxxxx`) and removes it when `docker run` returns.
 
+## OAuth grants (`parole oauth`)
+
+**Setting.** `parole oauth login` runs outside the sandbox, in your terminal and browser. It stores the access token as an OAuth secret's value and the refresh token, client secret (if any), issuer, token endpoint and scopes inside the same encrypted vault payload. The agent gets a phantom access token (`oauth_parole_…`). `paroled` refreshes, exchanges and injects; the agent never talks to the authorization server with a real credential.
+
+| The agent cannot… | How |
+|---|---|
+| Read the refresh token or a real access token | Both live only in `vault/vault.enc` (sandbox-denied) and `paroled`'s memory; the CLI never prints them, the audit log never records them, and refresh tokens, client secrets and narrowed tokens are scrubbed from responses like any vaulted value |
+| Use the access token on another host, port or scheme | The phantom is swapped only when the request's scheme, host and port equal the resource's origin; anywhere else the phantom counts as exfiltration (`403 parole_exfiltration_blocked`). `host_overrides` in `parole.toml` cannot widen an OAuth secret's pin |
+| Mint new tokens or widen the grant | Refreshes happen in `paroled` and never send `scope`; the refresh token is never injected anywhere |
+| Get a broader token than `--max-scope` allows, when the AS supports RFC 8693 | Each request gets a token exchanged down to the limit (cached until it expires). If the exchange fails, the request is refused (`502 parole_oauth_narrowing_failed`) rather than sent with the broader token |
+| Call remote MCP tools the stdio firewall would stop | JSON-RPC `tools/call` bodies to a brokered origin go through `mcp.rs` (Gist block, tenant pins, Touch ID on destructive/financial/DDL tools) |
+| Forge or hide grant history | Issuance, refresh, use, revocation and failures are signed audit entries (`oauth_issued`, `oauth_refreshed`, `oauth_revoked`, `oauth_error`) |
+
+**Login hardening.** Protected resource metadata whose `resource` does not cover the URL you gave (different origin, or a path that is not a parent) is refused; authorization server metadata whose `issuer` differs from the one used to fetch it is refused (RFC 8414 §3.3); an AS that does not list PKCE `S256` is refused; `state` is 256-bit and compared in constant time; `iss` is checked per RFC 9207 §2.4 (exact string comparison; a missing `iss` is rejected when the AS advertises it) before the code is sent to any token endpoint; authorization servers, token endpoints and resources must be HTTPS (plain HTTP only to loopback). A pre-registered client id is bound to its issuer: if the resource moves to a different AS, login stops instead of sending the old client id there. Metadata requests do not follow redirects.
+
+**What does not hold:**
+
+- **Without token exchange, the agent holds full use of the grant at the resource.** A `--max-scope` limit then only records, per request, that narrowing was not possible. Ask for the smallest scopes at login.
+- **The agent's own MCP client can still run its own OAuth flow.** If a remote MCP server answers `401` (for example because the agent sent no phantom), a client such as Claude Code may open a browser login itself and then hold real tokens. Parole cannot stop that from inside the proxy; configure the server with the phantom header (`parole oauth login` prints the snippet) and do not complete logins the agent starts.
+- **Bearer tokens only.** DPoP- or mTLS-bound tokens, the device flow, the client-credentials flow, Dynamic Client Registration, `private_key_jwt` client authentication and authorization servers without PKCE S256 are not supported.
+- **The loopback redirect is reachable by any local process** for the few seconds of a login. `state`, PKCE and `iss` checking mean a process that races the browser cannot complete the flow with its own code or learn a token, but it could make a login fail.
+- **Parole's Client ID Metadata Document lists `http://127.0.0.1/callback` without a port.** RFC 8252 §7.3 says authorization servers must accept any port for loopback redirects; one that does not needs `--port` and a self-hosted document listing that port, or a pre-registered client.
+
 ## Testing
 
 ```bash

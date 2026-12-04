@@ -137,6 +137,28 @@ parole agents rm ci                             # token stops working immediatel
 
 ---
 
+## OAuth for Remote MCP Servers & APIs (`parole oauth`)
+
+Remote MCP servers (Linear, Notion, Sentry, …) and many APIs use OAuth. Normally the agent's MCP client runs the login and then holds a long-lived refresh token it can read and send anywhere. With `parole oauth`, Parole runs the login in your browser, keeps the refresh and access tokens in the encrypted vault, and the agent gets a phantom access token.
+
+```bash
+parole oauth login linear --resource https://mcp.linear.app/mcp   # browser login; prints the phantom + an .mcp.json snippet
+parole oauth list                                                 # issuer, client, scopes, expiry; never token values
+parole oauth policy linear --max-scope "read"                     # narrow tokens per request (RFC 8693, if the AS supports it)
+parole oauth refresh linear                                       # refresh now (normally automatic)
+parole oauth revoke linear                                        # RFC 7009 revocation at the AS, then remove locally
+parole oauth logout linear                                        # remove locally only
+```
+
+- **Login:** discovers the resource's protected resource metadata (RFC 9728: the `WWW-Authenticate` `resource_metadata` hint, then the well-known URIs) and its authorization server (RFC 8414 / OpenID Connect discovery, `issuer` compared exactly), then runs the authorization code flow with PKCE S256 and `state` on a loopback redirect (`http://127.0.0.1:<random port>/callback`). The `iss` in the response is checked (RFC 9207) before the code goes anywhere, and `resource` (RFC 8707) is sent on every request. Servers that do not advertise PKCE S256 are refused.
+- **Client identity:** by default Parole's [Client ID Metadata Document](https://parole.sh/oauth/client.json) (`client_id = https://parole.sh/oauth/client.json`) when the AS sets `client_id_metadata_document_supported`. Host your own with `--client-metadata-url`, `$PAROLE_OAUTH_CLIENT_METADATA_URL` or `[oauth] client_metadata_url` in `~/.parole/parole.toml`, or use a pre-registered client: `--client-id <id> [--client-secret-env VAR]`. A pre-registered client stays bound to the issuer it was registered with. Dynamic Client Registration (deprecated in MCP) is not used.
+- **Brokering:** agents send `Authorization: Bearer <phantom>` through the proxy. The real access token is swapped in only on the resource's exact origin (scheme, host and port); the phantom anywhere else is blocked as exfiltration. Tokens are refreshed a minute before expiry, once per burst of concurrent requests, and refresh tokens, client secrets and narrowed tokens are scrubbed from responses. With `--max-scope`, each request gets a token exchanged down to that scope; if the AS has no token exchange, the stored token is passed through and every request is logged as not narrowed.
+- **Remote MCP tool policy:** JSON-RPC `tools/call` bodies sent to a brokered origin go through the same rules as `parole mcp` (Gist block, tenant pinning, Touch ID on destructive, SQL `DROP` and financial tools).
+- **401 hints:** when a server answers `401` with a Bearer challenge, `parole watch` and the daemon log say which `parole oauth login …` to run (and the response carries `x-parole-hint`).
+- The audit log records issuance, refresh, use, revocation and failures, never token values.
+
+---
+
 ## Policy Configuration (`parole.toml`)
 
 Project `parole.toml` files only take effect after `parole init` or `parole trust` records their SHA-384 digest, so a cloned repository or hijacked agent cannot weaken your rules.
