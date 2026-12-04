@@ -292,10 +292,12 @@ fn sigv4_oracle_l7_policy_and_mcp_firewall_invariants() {
             allowed_orgs: vec!["sam-org".into()],
             block_gists: true,
             touchid_on_merge_and_admin: true,
+            ..Default::default()
         },
         stripe: StripePolicy {
             touchid_amount_threshold_cents: 5000,
             touchid_on_delete: true,
+            ..Default::default()
         },
         aws: AwsPolicy {
             allowed_s3_buckets: vec!["prod-assets".into()],

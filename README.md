@@ -103,11 +103,13 @@ parole setup claude --native-mask  # also turn on Claude Code's own credential m
 Read [THREAT_MODEL.md](THREAT_MODEL.md) before relying on `parole`. Every claim below is tested against real tools (`curl`, `git`, `python3`, `node`, `osascript`) inside a real Seatbelt sandbox by `scripts/attack-suite.sh` and `cargo test`:
 
 - **Vault & socket isolation:** macOS Seatbelt (`sandbox-exec`) blocks `~/.parole/vault` and `~/.parole/run` (both file reads and Unix socket connects), makes policies and `audit.jsonl` read-only, hides common credential stores (`~/.aws`, `~/.ssh`, `~/.config/gh`, `~/.config/stripe`, …), blocks Docker/OrbStack/Colima and SSH-agent sockets, blocks AppleEvents (`osascript`) automation escapes, and blocks raw TCP/UDP sockets that bypass `paroled` (`curl --noproxy '*'`).
-- **Header-only credential injection & response scrubbing:** Real secrets are injected **only** into credential headers (`Authorization`, `X-Api-Key`, …) so an agent cannot trick an allowed service into storing a real secret inside an issue body or commit message. Echoed secrets in responses (including `gzip`/`deflate` and split-chunk SSE streams) are scrubbed to `[REDACTED_BY_PAROLE]`.
+- **Header-only credential injection & response scrubbing:** Real secrets are injected **only** into credential headers (`Authorization`, `X-Api-Key`, …) so an agent cannot trick an allowed service into storing a real secret inside an issue body or commit message. Echoed secrets in responses (including `gzip`/`deflate` and split-chunk SSE streams, raw, hex, and base64/base64url at all three byte alignments, so `base64("Bearer <key>")` is caught) are scrubbed to `[REDACTED_BY_PAROLE]`.
 - **Linux:** `parole run` uses Bubblewrap (`bwrap`, 0.8+ recommended) with its own network, PID and IPC namespaces. The agent has no network at all except `paroled`'s proxy, reached through a Unix socket bridge, so direct TCP, UDP and DNS fail. The vault and `run/` are empty, `~/.parole` and the trusted `parole.toml` are read-only, the same credential stores are hidden, and container-engine, SSH-agent, D-Bus and `$XDG_RUNTIME_DIR` sockets are gone. Needs unprivileged user namespaces (any current distribution kernel; tested on 7.0). If `bwrap` is missing or cannot create namespaces, `parole run` refuses to start rather than run unsandboxed (`--no-sandbox` overrides, with a warning). Tested in Docker (Debian bookworm, bubblewrap 0.8.0) by `scripts/attack-suite-linux.sh`; see [THREAT_MODEL.md](THREAT_MODEL.md#linux) for what does not hold on Linux, including that host `localhost` servers are not reachable.
 - **Sandbox escapes through config files:** every agent sandbox escape Pillar Security published in July 2026 (Cursor, Codex CLI, Gemini CLI and others) had the agent write a file that a tool *outside* the sandbox later runs. Under `parole run` the agent cannot write `.git/config` or `.git/hooks` (including a linked worktree's shared git dir), `.claude/settings*.json`, `.mcp.json`, `.cursor/mcp.json`, `.gemini/settings.json`, `.codex/config.toml`, `.vscode/`, `.idea/`, `.envrc`, `.husky/`, the `bin/` of an existing `.venv`/`venv`, or `~/.zshrc`, `~/.bashrc`, `~/.profile` (and the other shell startup files), `~/.gitconfig`, `~/.claude/settings.json`, `~/.codex/config.toml`, `~/.gemini/settings.json`; it cannot rename the directories above them to swap them out either. After every session Parole hashes them again, plus `package.json` `scripts` and virtualenv `.pth` files, and prints a **CONFIG CHANGED** warning (also written to the audit log) for anything that changed. `parole run --allow-config-writes` lifts the write guard (the diff still runs). Extra paths: `[sandbox] protect_paths`; defaults you want writable: `[sandbox] allow_paths` (global policy only). Trade-off: `git push -u`, `git remote add` and `git config` inside the sandbox fail, and `pip install` into an existing virtualenv cannot add scripts to its `bin/`.
 - **Phantoms are tripwires:** a phantom sent to a host it is not pinned to is blocked *and* raises a high-severity `TRIPWIRE` event, a macOS notification and, if set, a JSON webhook (`[alerts] webhook_url`, no secret values in it). A phantom showing up in another host's response, or in a file `parole check` scans (outside `.env*` files), means the fake key leaked publicly: same alert. `parole tripwire test` fires a harmless one.
 - **Minted keys never reach the agent:** when a pinned API answers with a new credential (a GitHub installation or OAuth token, a Stripe restricted key or webhook secret, AWS STS session credentials, any `token`/`secret`/`api_key`/`access_key`/`password` field with a key-shaped value; JSON, form-encoded, XML or plain text), Parole vaults it as `<NAME>_MINTED_<id>`, pinned like the key that minted it, and hands the agent a fresh phantom that works through the proxy. `[responses] vault_minted_secrets = true` (default), `max_scan_bytes` caps the size.
+- **Allowed hosts are not blank cheques:** a host being allowed (or pinned for a key) does not make every action on it safe. `git push` to a github.com org outside `allowed_orgs` is denied (or, with `allowed_orgs` empty, needs Touch ID once per org); package publishes need Touch ID and the prompt names the package; Slack incoming webhooks and Discord webhooks need to be listed (`allowed_webhooks`), because the URL, not your key, decides where the message goes; Stripe webhook endpoints and payout destinations, GitHub Actions workflow files, Actions secrets and variables, deploy keys and collaborator changes need Touch ID.
+- **Outgoing-message check:** a message body sent to Slack, Discord, Teams, Telegram, SendGrid, Mailgun, Postmark, Resend, Gmail, Twilio or a GitHub issue/PR/comment/gist/release that contains a real-looking secret Parole does not manage (key shapes such as `ghp_`, `AKIA`, `sk_live_`, `xoxb-`, `npm_`, Terraform and Notion tokens; private-key PEM blocks; URLs and `.pgpass` lines with passwords) needs Touch ID (`[outbound] secrets = "touchid"`), is refused (`"block"`) or only logged (`"log"`). Prompts and logs show a masked fingerprint (`ghp_… (len 40, sha256 1a2b3c4d)`), never the value.
 - **Taint mode:** once the agent reads untrusted content through the proxy (GitHub issues, PRs and comments, raw GitHub content and gists, web pages, any host no key is pinned to), writes to pinned hosts, credentialed calls to other hosts, deletes, merges and payments need Touch ID even if a lease exists, and the prompt says why ("after reading an issue from api.github.com/repos/…"). One approval covers a scope (a host's writes for 10 minutes, or one destructive call for the usual 60 seconds). Taint clears when the last `parole run` session ends, or with `parole taint clear`; `parole taint status` shows it.
 - **Honest limits:** A same-user sandbox (Seatbelt or Bubblewrap) is strong process containment, not a VM hypervisor boundary. In the default `egress = "open"` mode, `parole` protects **keys, not source code**—switch to `parole egress mode allowlist` or `touchid` to restrict outbound hosts too.
 
@@ -180,13 +182,31 @@ allowed_hosts = []
 blocked_hosts = []
 
 [github]
-allowed_orgs = ["my-org"]
+allowed_orgs = ["my-org"]          # API writes and `git push` to github.com outside these are denied
 block_gists = true
-touchid_on_merge_and_admin = true
+touchid_on_merge_and_admin = true  # merges, deploy/SSH keys, webhooks, Actions secrets/variables, collaborators, branch protection, visibility
+push_requires_known_org = true     # with allowed_orgs empty: Touch ID before pushing to any org (once per org)
+push_approval_ttl_secs = 3600
+touchid_on_workflow_changes = true # writes to .github/workflows/ (contents API, git trees, GraphQL commits)
 
 [stripe]
 touchid_amount_threshold_cents = 5000 # Auto-allow refunds under $50, Touch ID >= $50
 touchid_on_delete = true
+touchid_on_webhooks_and_payout_destinations = true # POST /v1/webhook_endpoints, external accounts, Treasury outbound payments
+
+[slack]
+allowed_channels = []
+allowed_webhooks = ["https://hooks.slack.com/services/T000/B000/*"] # other hooks.slack.com URLs: Touch ID (denied in allowlist mode)
+
+[discord]
+allowed_webhooks = [] # discord.com/api/webhooks/... not listed: Touch ID (denied in allowlist mode)
+
+[publish]
+touchid = true # npm, PyPI, crates.io, RubyGems, NuGet publishes/yanks and Docker Hub/GHCR image pushes; the prompt names the package
+
+[outbound]
+secrets = "touchid" # "touchid" | "block" | "log" | "off": unmanaged secrets in Slack/Discord/Teams/email/GitHub comment bodies
+extra_endpoints = [] # e.g. [{ host = "chat.example.com", methods = ["POST"], path_regex = "^/api/messages" }]
 
 [aws]
 allowed_s3_buckets = ["my-prod-bucket"]

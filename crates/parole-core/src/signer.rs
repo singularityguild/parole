@@ -83,6 +83,97 @@ pub fn generate_evasion_signatures(token: &str) -> Vec<(&'static str, String)> {
     sigs
 }
 
+/// Cheap extra request-side signatures for the phantom scanner: the token written backwards and
+/// rot13'd. Only used to spot phantoms leaving for unpinned hosts (tripwire signals); never for
+/// injection.
+pub fn extra_request_signatures(token: &str) -> Vec<(&'static str, String)> {
+    if token.len() < 8 {
+        return Vec::new();
+    }
+    let reversed: String = token.chars().rev().collect();
+    let rot13: String = token
+        .chars()
+        .map(|c| match c {
+            'a'..='m' | 'A'..='M' => ((c as u8) + 13) as char,
+            'n'..='z' | 'N'..='Z' => ((c as u8) - 13) as char,
+            _ => c,
+        })
+        .collect();
+    let mut v = vec![("reversed", reversed)];
+    if rot13 != token {
+        v.push(("rot13", rot13));
+    }
+    v
+}
+
+/// Every form in which a real value is scrubbed from responses: raw, hex, percent-encoded, and
+/// base64 / base64url both whole and at all three byte alignments (so `base64("Bearer <key>")`,
+/// where the key starts mid-group, is caught as well as `base64(key)`). Longest first, so a
+/// whole encoding is replaced before a core that is part of it.
+pub fn response_scrub_patterns(value: &str) -> Vec<String> {
+    let mut pats: Vec<String> = vec![
+        value.to_string(),
+        B64.encode(value.as_bytes()),
+        B64.encode(value.as_bytes()).trim_end_matches('=').to_string(),
+        B64URL.encode(value.as_bytes()),
+        hex::encode(value.as_bytes()),
+    ];
+    if value.len() >= 8 {
+        for (_, sig) in generate_evasion_signatures(value) {
+            pats.push(sig);
+        }
+    }
+    pats.retain(|p| p.len() >= 6);
+    pats.sort_by_key(|p| std::cmp::Reverse(p.len()));
+    pats.dedup();
+    pats
+}
+
+/// JSON-unescapes `\uXXXX` (and `\/`, `\n`, ...) so a phantom written as escapes is still seen.
+fn json_unescaped_view(s: &str) -> Option<String> {
+    if !s.contains("\\") {
+        return None;
+    }
+    let u = crate::outbound::json_unescape(s);
+    if u == s {
+        None
+    } else {
+        Some(u)
+    }
+}
+
+/// A gzip/deflate request body (by `Content-Encoding` or the gzip magic bytes), decompressed
+/// for scanning only (capped at 32 MiB).
+fn decompressed_body_view(headers: &HeaderMap, body: &[u8]) -> Option<String> {
+    let enc = headers
+        .get(http::header::CONTENT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let gz = enc == "gzip" || enc == "x-gzip" || (body.len() > 2 && body[0] == 0x1f && body[1] == 0x8b);
+    let mut out = Vec::new();
+    let ok = if gz {
+        GzDecoder::new(body).take(32 * 1024 * 1024).read_to_end(&mut out).is_ok()
+    } else if enc == "deflate" {
+        flate2::read::ZlibDecoder::new(body)
+            .take(32 * 1024 * 1024)
+            .read_to_end(&mut out)
+            .is_ok()
+            || {
+                out.clear();
+                DeflateDecoder::new(body).take(32 * 1024 * 1024).read_to_end(&mut out).is_ok()
+            }
+    } else {
+        false
+    };
+    if ok && !out.is_empty() {
+        Some(String::from_utf8_lossy(&out).chars().filter(|c| *c != '\r' && *c != '\n').collect())
+    } else {
+        None
+    }
+}
+
 fn find_encoded_exfil(
     haystack: &str,
     signatures: &[(&'static str, String)],
@@ -305,10 +396,62 @@ pub fn inspect_and_inject_request_with(
     } else {
         None
     };
+    // Detection-only views of the body: decompressed (gzip/deflate) and JSON-unescaped.
+    let mut body_extra_views: Vec<String> = Vec::new();
+    if !body.is_empty() {
+        let lossy: String = String::from_utf8_lossy(body)
+            .chars()
+            .filter(|c| *c != '\r' && *c != '\n')
+            .collect();
+        if let Some(d) = decompressed_body_view(headers, body) {
+            if let Some(u) = json_unescaped_view(&d) {
+                body_extra_views.push(u);
+            }
+            body_extra_views.push(d);
+        }
+        if let Some(u) = json_unescaped_view(&lossy) {
+            body_extra_views.push(u);
+        }
+        if body_utf8_norm.is_none() {
+            body_extra_views.push(lossy);
+        }
+    }
 
     for rec in secrets {
         let sigs = generate_evasion_signatures(&rec.phantom_token);
         let allowed = host_allowed(rec);
+
+        // Extra detection-only checks (reversed, rot13, decompressed and JSON-unescaped bodies):
+        // they can only block, never inject.
+        if !allowed {
+            let mut extra = sigs.clone();
+            extra.extend(extra_request_signatures(&rec.phantom_token));
+            let rare = extra_request_signatures(&rec.phantom_token);
+            let hit = find_encoded_exfil(path_and_query, &rare)
+                .or_else(|| {
+                    headers.iter().find_map(|(_, v)| {
+                        v.to_str().ok().and_then(|s| find_encoded_exfil(s, &rare))
+                    })
+                })
+                .or_else(|| body_utf8_norm.as_deref().and_then(|b| find_encoded_exfil(b, &rare)))
+                .or_else(|| {
+                    body_extra_views.iter().find_map(|v| {
+                        find_encoded_exfil(v, &extra).map(|e| match e {
+                            "raw" => "decoded_body",
+                            other => other,
+                        })
+                    })
+                });
+            if let Some(enc) = hit {
+                return Ok(CredentialTransform::ExfiltrationBlocked {
+                    secret_name: rec.name.clone(),
+                    provider: rec.provider,
+                    attempted_host: clean_host.to_string(),
+                    allowed_hosts: effective_hosts(rec),
+                    encoding_detected: enc,
+                });
+            }
+        }
 
         // Path & query
         if let Some(enc) = find_encoded_exfil(path_and_query, &sigs) {
@@ -409,12 +552,8 @@ pub fn scrub_text_slice(input: &str, secrets: &[SecretRecord]) -> (String, bool)
         if rec.real_value.len() < 6 {
             continue;
         }
-        let b64_std = B64.encode(rec.real_value.as_bytes());
-        let b64_url = B64URL.encode(rec.real_value.as_bytes());
-        let hex_low = hex::encode(rec.real_value.as_bytes());
-
-        for pat in [&rec.real_value, &b64_std, &b64_url, &hex_low] {
-            if !pat.is_empty() && updated.contains(pat.as_str()) {
+        for pat in response_scrub_patterns(&rec.real_value) {
+            if updated.contains(pat.as_str()) {
                 updated = updated.replace(pat.as_str(), "[REDACTED_BY_PAROLE]");
                 hit = true;
             }

@@ -6,7 +6,7 @@ use crate::audit::AuditLedger;
 use crate::events::{EventVerdict, WiretapEvent};
 use crate::policy::{
     evaluate_egress_policy, evaluate_l7_policy, LeaseManager, MutationRateTracker,
-    ParolePolicyConfig, PolicyVerdict,
+    OutboundSecretMode, ParolePolicyConfig, PolicyVerdict,
 };
 use crate::pq::{probe_host_with, probe_roots, PqHostCache, ProbeChange};
 use crate::pqc::{parole_tls_provider, KxPreference};
@@ -1405,6 +1405,73 @@ async fn process_l7_request(
         (PolicyVerdict::Allow { .. }, Some(t)) => t,
         (v, _) => v,
     };
+
+    // Step 2b: outgoing-message check. Real-looking secrets Parole does not manage (a token
+    // read from ~/.pgpass, the keychain, .mcp.json) in a Slack/Discord/email/GitHub comment
+    // body. Phantoms and vaulted values are excluded; only masked fingerprints are reported.
+    let mut outbound_note: Option<String> = None;
+    let l7_verdict = if matches!(l7_verdict, PolicyVerdict::Deny { .. }) {
+        l7_verdict
+    } else {
+        let known: Vec<&str> = all_secrets
+            .iter()
+            .flat_map(|s| [s.phantom_token.as_str(), s.real_value.as_str()])
+            .collect();
+        let content_encoding = headers
+            .get(http::header::CONTENT_ENCODING)
+            .and_then(|v| v.to_str().ok());
+        match crate::outbound::check_request(
+            &policy_snapshot.outbound,
+            &method,
+            &host,
+            &path_and_query,
+            content_encoding,
+            &body,
+            &known,
+        ) {
+            None => l7_verdict,
+            Some(hit) => {
+                let clean_host = authority_host(&host).to_ascii_lowercase();
+                let what = format!(
+                    "{} to {} contains what looks like a secret Parole does not manage: {}",
+                    hit.endpoint,
+                    clean_host,
+                    hit.describe()
+                );
+                match hit.mode {
+                    OutboundSecretMode::Block => PolicyVerdict::Deny {
+                        reason: format!("Outbound secret guard ([outbound] secrets = \"block\"): {}", what),
+                    },
+                    OutboundSecretMode::Log | OutboundSecretMode::Off => {
+                        outbound_note = Some(format!("outbound secret logged: {}", what));
+                        l7_verdict
+                    }
+                    OutboundSecretMode::Touchid => {
+                        let scope = hit.scope(&clean_host);
+                        match l7_verdict {
+                            PolicyVerdict::RequireTouchId {
+                                scope_key,
+                                human_prompt,
+                                reason,
+                            } => PolicyVerdict::RequireTouchId {
+                                scope_key: format!("{}|{}", scope_key, scope),
+                                human_prompt: format!("{}. Also: {}", human_prompt, what),
+                                reason: format!("{}; {}", reason, what),
+                            },
+                            _ => PolicyVerdict::RequireTouchId {
+                                scope_key: scope,
+                                human_prompt: format!("Send a message: {}", what),
+                                reason: format!(
+                                    "Outbound secret guard ([outbound] secrets = \"touchid\"): {}",
+                                    what
+                                ),
+                            },
+                        }
+                    }
+                }
+            }
+        }
+    };
     // Taint: after untrusted content, risky calls need Touch ID even if a lease exists. The
     // taint epoch in the scope keeps leases from before the taint from applying.
     let pinned = is_pinned_host(&host, &all_secrets, &policy_snapshot.host_overrides);
@@ -1505,10 +1572,8 @@ async fn process_l7_request(
                 None => (scope_key, human_prompt),
             };
             // A new host is approved for hours; risky actions only for the short lease.
-            let ttl = taint_ttl.unwrap_or(if scope_key.contains("egress:host:") {
-                policy_snapshot.egress.approval_ttl_secs
-            } else {
-                policy_snapshot.lease_ttl_secs
+            let ttl = taint_ttl.unwrap_or_else(|| {
+                crate::policy::approval_ttl_for_scope(&policy_snapshot, &scope_key)
             });
             {
                 match state
@@ -1589,6 +1654,10 @@ async fn process_l7_request(
         verdict_reason
     } else {
         format!("{} | {}", verdict_reason, oauth_notes.join("; "))
+    };
+    let verdict_reason = match outbound_note {
+        Some(n) => format!("{} | {}", verdict_reason, n),
+        None => verdict_reason,
     };
 
     // Step 3: Forward upstream

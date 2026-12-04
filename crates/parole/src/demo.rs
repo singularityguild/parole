@@ -106,10 +106,12 @@ pub async fn run_live_demo(headless: bool) -> Result<()> {
             allowed_orgs: vec!["acme-corp".into()],
             block_gists: true,
             touchid_on_merge_and_admin: true,
+            ..Default::default()
         },
         stripe: StripePolicy {
             touchid_amount_threshold_cents: 0,
             touchid_on_delete: true,
+            ..Default::default()
         },
         aws: AwsPolicy {
             allowed_s3_buckets: vec!["acme-prod".into()],

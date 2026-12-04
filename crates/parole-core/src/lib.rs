@@ -6,6 +6,7 @@ pub mod guard;
 pub mod license;
 pub mod mcp;
 pub mod oauth;
+pub mod outbound;
 pub mod minted;
 pub mod policy;
 pub mod pq;

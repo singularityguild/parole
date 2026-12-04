@@ -129,7 +129,7 @@ async fn form_encoded_plain_text_and_gzip_responses_are_covered() {
     gz.write_all(br#"{"secret":"whsec_AbCdEfGh1234567890IjKlMnOpQrSt"}"#)
         .unwrap();
     h.set_route(
-        "/v1/webhook_endpoints",
+        "/v1/webhook_endpoints/we_1",
         Route {
             status: 200,
             content_type: "application/json".into(),
@@ -137,7 +137,8 @@ async fn form_encoded_plain_text_and_gzip_responses_are_covered() {
             content_encoding: Some("gzip".into()),
         },
     );
-    let (code, body) = curl(h.port, "POST", "http://api.stripe.com/v1/webhook_endpoints", &[], Some("url=x"));
+    // (A GET: creating a webhook endpoint needs Touch ID, denied in this harness.)
+    let (code, body) = curl(h.port, "GET", "http://api.stripe.com/v1/webhook_endpoints/we_1", &[], None);
     assert_eq!(code, 200);
     assert!(!body.contains("whsec_AbCdEf") && body.contains("parole"), "{}", body);
 
