@@ -24,6 +24,7 @@ echo "==> [3/4] Assembling Parole.app bundle..."
 cp "$ROOT_DIR/target/release/parole" "$MACOS_DIR/parole"
 cp "$ROOT_DIR/target/release/paroled" "$MACOS_DIR/paroled"
 cp "$ROOT_DIR/macos-app/Info.plist" "$APP_DIR/Contents/Info.plist"
+cp "$ROOT_DIR/macos-app/AppIcon.icns" "$RES_DIR/AppIcon.icns"
 chmod +x "$MACOS_DIR/ParoleApp" "$MACOS_DIR/parole" "$MACOS_DIR/paroled"
 
 # Ad-hoc sign locally (or sign with Developer ID if APPLE_DEVELOPER_ID is set)
@@ -34,7 +35,12 @@ codesign --force --deep --options runtime --sign "$SIGN_IDENTITY" "$APP_DIR"
 if [[ "${CREATE_DMG:-0}" == "1" ]]; then
     DMG_PATH="$ROOT_DIR/dist/Parole-macOS-arm64.dmg"
     rm -f "$DMG_PATH"
-    hdiutil create -volname "Parole" -srcfolder "$APP_DIR" -ov -format UDZO "$DMG_PATH"
+    # Drag-to-install layout: the app next to a link to /Applications.
+    STAGE="$(mktemp -d)"
+    cp -R "$APP_DIR" "$STAGE/"
+    ln -s /Applications "$STAGE/Applications"
+    hdiutil create -volname "Parole" -srcfolder "$STAGE" -ov -format UDZO "$DMG_PATH"
+    rm -rf "$STAGE"
     echo "==> Created DMG installer at: $DMG_PATH"
 fi
 

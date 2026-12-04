@@ -31,18 +31,22 @@ invocation_logs = false
 # Required secrets (set once via `npx wrangler secret put <NAME>`):
 # - STRIPE_SECRET_KEY          (sk_live_...)
 # - STRIPE_WEBHOOK_SECRET      (whsec_...)
-# - PAROLE_VENDOR_PRIVATE_KEY  (from `parole license keygen`)
+# - PAROLE_VENDOR_PRIVATE_KEY_1 and _2  (first and second half of private_key_b64url: the whole key is over
+#   Cloudflare's 5.1 kB secret limit; the Worker joins them)
 # Optional secrets / vars:
 # - RESEND_API_KEY             (re_... for backup email delivery)
 # - DMG_DOWNLOAD_URL           (GitHub Releases or Cloudflare R2 URL for Parole-macOS-arm64.dmg)
 
 [vars]
 PRICE_CENTS = "1999"
-PRODUCT_NAME = "Parole.app for macOS — Lifetime Pro License"
+PRODUCT_NAME = "Parole for Mac"
 DMG_DOWNLOAD_URL = "https://parole.sh/download/Parole-macOS-arm64.dmg"
 LICENSE_FROM_EMAIL = "licences@parole.sh"
 # Set to "true" once Stripe Tax is configured on the Parole account.
 STRIPE_AUTOMATIC_TAX = "false"
+# "true" turns the Buy buttons into "Coming soon" and refuses new checkouts (paused 4 Dec 2026 until the
+# app is signed with a Developer ID and notarised).
+SALES_PAUSED = "true"
 
 # Licence emails via Cloudflare Email Sending (needs parole.sh onboarded for sending and the
 # Workers Paid plan to reach any recipient). Uncomment once onboarded:

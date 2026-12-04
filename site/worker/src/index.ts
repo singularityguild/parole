@@ -6,6 +6,9 @@ export interface Env {
   STRIPE_SECRET_KEY: string;
   STRIPE_WEBHOOK_SECRET: string;
   PAROLE_VENDOR_PRIVATE_KEY: string;
+  // The ML-DSA-87 key is 6.5 kB as text, over Cloudflare's 5.1 kB secret limit, so it can be stored in two halves.
+  PAROLE_VENDOR_PRIVATE_KEY_1?: string;
+  PAROLE_VENDOR_PRIVATE_KEY_2?: string;
   RESEND_API_KEY?: string;
   LICENSE_FROM_EMAIL?: string;
   EMAIL?: { send(message: Record<string, unknown>): Promise<{ messageId: string }> };
@@ -14,6 +17,9 @@ export interface Env {
   DMG_DOWNLOAD_URL: string;
   STRIPE_AUTOMATIC_TAX?: string;
   STRIPE_REQUIRE_TERMS?: string;
+  STRIPE_MANAGED_PAYMENTS?: string;
+  STRIPE_TAX_CODE?: string;
+  SALES_PAUSED?: string;
   STATS?: D1Database;
 }
 
@@ -29,10 +35,21 @@ const SECURITY_HEADERS: Record<string, string> = {
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    if (!env.PAROLE_VENDOR_PRIVATE_KEY && env.PAROLE_VENDOR_PRIVATE_KEY_1 && env.PAROLE_VENDOR_PRIVATE_KEY_2) {
+      env = { ...env, PAROLE_VENDOR_PRIVATE_KEY: env.PAROLE_VENDOR_PRIVATE_KEY_1.trim() + env.PAROLE_VENDOR_PRIVATE_KEY_2.trim() };
+    }
     const url = new URL(request.url);
 
     // Works at domain root (`https://parole.sh/api/checkout`) OR mounted under a subpath
     // (`https://example.com/parole/api/checkout` or `https://parole.example.org/api/checkout`).
+    if (url.pathname.endsWith("/api/sales") && request.method === "GET") {
+      return jsonResp({ open: env.SALES_PAUSED !== "true" });
+    }
+
+    if (url.pathname.endsWith("/api/checkout") && request.method === "POST" && env.SALES_PAUSED === "true") {
+      return jsonResp({ error: "Parole for Mac goes on sale in a few days, once Apple has notarised it. The free CLI works today." }, 503);
+    }
+
     if (url.pathname.endsWith("/api/checkout") && request.method === "POST") {
       const resp = await handleCreateCheckout(request, url, env);
       if (!isProbablyBot(request)) {
@@ -116,19 +133,26 @@ async function handleCreateCheckout(request: Request, url: URL, env: Env): Promi
     "line_items[0][price_data][product_data][name]":
       env.PRODUCT_NAME || "Parole.app for macOS — Lifetime License",
     "line_items[0][price_data][product_data][description]":
-      "Native macOS Menu Bar Wiretap, TouchID Lease Control & Offline NIST FIPS 204 ML-DSA-87 License Key.",
+      "Lifetime licence for the Parole menu-bar app: see every request your agent makes, allow or block hosts in one click. Key shown right after payment.",
+    // Downloadable Software - Personal Use. Required by Managed Payments; also what Stripe Tax uses.
+    "line_items[0][price_data][product_data][tax_code]": env.STRIPE_TAX_CODE || "txcd_10202000",
     "line_items[0][quantity]": "1",
-    // Eliminates manual invoice/receipt support emails completely
-    "invoice_creation[enabled]": "true",
     allow_promotion_codes: "true",
   });
+  // Managed Payments (Stripe as merchant of record: it collects and files VAT and sales tax, sends receipts and
+  // invoices) is on by default for this account. It rejects custom_text, invoice_creation and automatic_tax.
+  const managed = env.STRIPE_MANAGED_PAYMENTS !== "false";
+  if (!managed) {
+    body.set("managed_payments[enabled]", "false");
+    body.set("invoice_creation[enabled]", "true");
+  }
   // Stripe Tax needs a head-office address and registrations first; until then, Checkout fails if this is on.
-  if (env.STRIPE_AUTOMATIC_TAX === "true") body.set("automatic_tax[enabled]", "true");
+  if (!managed && env.STRIPE_AUTOMATIC_TAX === "true") body.set("automatic_tax[enabled]", "true");
   // Required tick box accepting the terms (which include a 14-day refund).
   // Needs a Terms URL in Stripe's public details.
   if (env.STRIPE_REQUIRE_TERMS !== "false") {
     body.set("consent_collection[terms_of_service]", "required");
-    body.set(
+    if (!managed) body.set(
       "custom_text[terms_of_service_acceptance][message]",
       `I agree to the [Terms](${base}/terms). Not happy? Full refund within 14 days.`
     );
