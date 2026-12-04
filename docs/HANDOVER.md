@@ -16,6 +16,17 @@
   - **`Parole.app` for macOS (`macos-app/`):** Native SwiftUI Menu Bar app (`LSUIElement`) with live HTTP/MCP wiretap, 1-click Egress Mode switcher (`Keys Only` / `Ask via Touch ID` / `Strict Allowlist`), per-row Allow/Block Host controls, live 60s Touch ID lease countdowns + Panic Revoke All, Finder `.env` importer, `.zshrc`/MCP setup snippets, and offline `ML-DSA-87` license activation.
   - **Storefront + Stateless Stripe Licensing (`site/`):** Static dark-mode site (`site/public/index.html`, `success.html`) + Cloudflare Worker (`site/worker/src/index.ts`) that creates \$19.99 Stripe Checkout sessions (with automatic PDF tax invoices enabled) and mints offline `PAROLE1.…` `ML-DSA-87` license keys on the spot with zero database.
 
+### Agent tooling (added 4 December 2026)
+
+Four commands answer Phantom Secrets' `check` / `agent doctor` / `setup` / `mcp serve`:
+
+- `parole check [PATHS] [--agents] [--json]` (`crates/parole/src/check_cmd.rs`): vaulted values in every `generate_evasion_signatures` encoding plus provider key shapes; value-free output (name/shape, encoding, `sk-ant…(N chars)` preview with at most a 6-char public prefix); exit 1 on findings. Opens the vault only if `vault/vault.enc` already exists (never creates one).
+- `parole doctor [--json] [--fast]` (`doctor_cmd.rs`): pass/warn/fail/info checks and a grade (unsafe/basic/protected/hardened); exit 1 when unsafe.
+- `parole setup <client> [--shell] [--mcp] [--print] [--remove]` (`setup_cmd.rs`): all paths injectable via `SetupEnv`; JSON/TOML merges keep other entries (`toml_edit` keeps Codex comments), back up to `<file>.parole-bak`, and are idempotent; refuses to touch unparsable configs.
+- `parole mcp-serve` (`mcp_serve.rs`): stdio JSON-RPC 2.0 MCP server, tools `parole_status`, `parole_list_secrets`, `parole_doctor`, `parole_check`, `parole_explain`. Read-only; every response is also passed through `scrub_text_slice` with the vaulted values as defence in depth. Logging goes to stderr for this command.
+
+Tests: `cargo test -p parole` (unit tests in each module, including a value-leak test that plants the real value in `.env`, files and a transcript and checks no tool output contains any encoding of it).
+
 ---
 
 ## 2. Current Verification Baseline

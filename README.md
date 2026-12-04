@@ -47,6 +47,24 @@ parole audit verify
 
 ---
 
+## Agent Tooling: `check`, `doctor`, `setup`, `mcp-serve`
+
+```bash
+parole check                 # scan the current directory for leaked keys
+parole check --agents        # scan Claude Code, Codex, Gemini, Cursor and opencode transcripts
+parole doctor                # pass/warn/fail checks and a grade: unsafe / basic / protected / hardened
+parole setup claude          # print how to wire a client to Parole (claude, codex, gemini, opencode, cursor, windsurf)
+parole setup claude --shell  # typing `claude` now starts it under `parole run` (undo: --remove)
+parole setup cursor --mcp    # register Parole's MCP server in the client's config (merged, backup kept)
+```
+
+- **`parole check [PATHS…] [--agents] [--json]`** looks for every vaulted key in every encoding the proxy blocks (raw, hex, percent-encoded, base64/base64url at all three alignments) and for provider key shapes (Anthropic, OpenAI, GitHub, AWS access key + nearby secret, Stripe live, Slack, Google, PEM private keys, high-entropy `*_KEY`/`*_TOKEN`/`*_SECRET` assignments). It reports file, line, secret name or key shape, encoding and a preview such as `sk-ant…(108 chars)`, **never the value**. Phantoms are ignored. It skips `.git`, `target`, `node_modules` and files over 50 MB, and exits 1 if anything is found. Inside `parole run` the vault is hidden, so only key shapes are checked.
+- **`parole doctor [--json] [--fast]`** checks the vault, unvaulted keys in `./.env*` (names only), a trusted `parole.toml`, the daemon and egress mode, the sandbox, the MITM CA (and whether macOS trusts it), whether this shell is inside `parole run`, the audit ledger, and agent transcripts (`--fast` skips that scan). Every problem comes with the command that fixes it.
+- **`parole setup <client>`** prints what to do; `--mcp` registers `parole mcp-serve` (`claude mcp add` when the CLI is installed, else `.mcp.json`; `~/.cursor/mcp.json`, `~/.codeium/windsurf/mcp_config.json`, `~/.codex/config.toml`, `~/.gemini/settings.json`, `~/.config/opencode/opencode.json`), keeping other entries and writing `<file>.parole-bak` first; `--shell` adds a marked block to `~/.zshrc` or `~/.bashrc`; `--print` shows the snippets without writing. GUI IDEs (Cursor, Windsurf) are launched with `parole run --no-sandbox -- <app>`: they get the proxy and fake keys, **not** the sandbox. Claude Code users can also install the plugin: `/plugin marketplace add singularityguild/parole-plugin`.
+- **`parole mcp-serve`** is a stdio MCP server (protocol 2025-06-18) whose tools return no key values: `parole_status`, `parole_list_secrets` (names, providers, pinned hosts, phantom state of `.env`), `parole_doctor`, `parole_check`, and `parole_explain`, which turns a blocked request into an explanation and the command the *user* can run (for example `parole egress allow <host>`). No tool changes any setting.
+
+---
+
 ## What It Stops (and What It Doesn't)
 
 Read [THREAT_MODEL.md](THREAT_MODEL.md) before relying on `parole`. Every claim below is tested against real tools (`curl`, `git`, `python3`, `node`, `osascript`) inside a real Seatbelt sandbox by `scripts/attack-suite.sh` and `cargo test`:

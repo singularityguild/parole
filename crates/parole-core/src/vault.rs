@@ -486,7 +486,8 @@ pub fn migrate_dotenv_file(dotenv_path: &Path, vault: &VaultStore) -> Result<Vec
     Ok(migrated)
 }
 
-fn parse_dotenv_assignment(line: &str) -> Option<(String, String)> {
+/// Parses one `KEY=value` line of a `.env` file (comments, `export`, quotes handled).
+pub fn parse_dotenv_assignment(line: &str) -> Option<(String, String)> {
     let trimmed = line.trim();
     if trimmed.is_empty() || trimmed.starts_with('#') {
         return None;

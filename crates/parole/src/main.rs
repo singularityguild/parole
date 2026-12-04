@@ -1,8 +1,12 @@
+mod check_cmd;
 mod daemon_server;
 mod demo;
+mod doctor_cmd;
 mod launch;
 mod mcp_runner;
+mod mcp_serve;
 mod pq_cmd;
+mod setup_cmd;
 
 use anyhow::{anyhow, Context, Result};
 use clap::{Parser, Subcommand};
@@ -173,6 +177,50 @@ enum Commands {
         headless: bool,
     },
 
+    /// Find leaked keys in files or agent transcripts (vaulted values in any encoding, plus
+    /// provider key shapes). Never prints a value. Exit code 1 if anything is found.
+    Check {
+        /// Files or directories to scan (default: current directory)
+        paths: Vec<PathBuf>,
+        /// Scan coding agents' transcripts and logs (~/.claude/projects, ~/.codex/sessions, ...)
+        #[arg(long)]
+        agents: bool,
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Rate this machine and project (unsafe / basic / protected / hardened), with a fix command
+    /// for every problem
+    Doctor {
+        #[arg(long)]
+        json: bool,
+        /// Skip the agent transcript scan
+        #[arg(long)]
+        fast: bool,
+    },
+
+    /// Set up an AI client (claude, codex, gemini, opencode, cursor, windsurf) to run under
+    /// Parole. Without flags, prints what to do.
+    Setup {
+        client: String,
+        /// Add a shell function so typing the client's name runs it under `parole run`
+        #[arg(long)]
+        shell: bool,
+        /// Register `parole mcp-serve` in the client's MCP config (merged; backup kept)
+        #[arg(long)]
+        mcp: bool,
+        /// Print the snippets instead of writing anything
+        #[arg(long)]
+        print: bool,
+        /// Undo --shell and/or --mcp (both if neither is given)
+        #[arg(long)]
+        remove: bool,
+    },
+
+    /// Stdio MCP server with value-free tools (status, secrets list, doctor, check, explain)
+    #[command(name = "mcp-serve")]
+    McpServe,
+
     /// Internal: runs inside the Linux sandbox; forwards the proxy port to the bridge socket and
     /// starts the agent.
     #[command(name = "__sandbox-init", hide = true)]
@@ -259,14 +307,18 @@ enum LicenseAction {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "parole=warn,parole_core=warn".into()),
-        )
-        .init();
-
     let cli = Cli::parse();
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| "parole=warn,parole_core=warn".into());
+    if matches!(cli.command, Commands::McpServe) {
+        // stdout carries JSON-RPC: log lines there would corrupt the protocol stream.
+        tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_writer(io::stderr)
+            .init();
+    } else {
+        tracing_subscriber::fmt().with_env_filter(filter).init();
+    }
     if let Commands::SandboxInit { bridge, port, argv } = &cli.command {
         #[cfg(target_os = "linux")]
         std::process::exit(parole_core::sandbox_linux::sandbox_init_main(
@@ -331,7 +383,35 @@ async fn main() -> Result<()> {
             PqAction::Report { json } => pq_cmd::cmd_pq_report(&home, json),
         },
         Commands::Demo { headless } => demo::run_live_demo(headless).await,
+        Commands::Check {
+            paths,
+            agents,
+            json,
+        } => exit_with(check_cmd::cmd_check(&home, &paths, agents, json)?),
+        Commands::Doctor { json, fast } => exit_with(doctor_cmd::cmd_doctor(&home, json, fast).await?),
+        Commands::Setup {
+            client,
+            shell,
+            mcp,
+            print,
+            remove,
+        } => setup_cmd::cmd_setup(setup_cmd::SetupArgs {
+            client: setup_cmd::Client::parse(&client)?,
+            shell,
+            mcp,
+            print,
+            remove,
+        }),
+        Commands::McpServe => mcp_serve::cmd_mcp_serve(&home).await,
     }
+}
+
+fn exit_with(code: i32) -> Result<()> {
+    if code != 0 {
+        let _ = io::stdout().flush();
+        std::process::exit(code);
+    }
+    Ok(())
 }
 
 async fn cmd_init(
