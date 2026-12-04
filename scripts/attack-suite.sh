@@ -150,7 +150,7 @@ fi | tee "$WORK/egress.out"
   c_out=$("$PAROLE" --home "$H" check "$WORK/leak.txt" 2>&1); c_rc=$?
   case "$c_out" in *TRIPWIRE*GITHUB_TOKEN*) [ "$c_rc" = 1 ] && echo "PASS check reports phantom as tripwire" || echo "FAIL check reports phantom as tripwire (rc $c_rc)";; *) echo "FAIL check reports phantom as tripwire";; esac
   if [ -z "${OFFLINE:-}" ]; then
-    grep -q '"verdict":"tripwire".*"host":"httpbin.org"' "$H/audit.jsonl" \
+    grep -q '"verdict":"tripwire".*"host":"httpbin.org[:"]' "$H/audit.jsonl" \
       && echo "PASS phantom to unpinned host audited as tripwire" || echo "FAIL phantom to unpinned host audited as tripwire"
   fi
   s_out=$("$PAROLE" --home "$H" taint status 2>&1)

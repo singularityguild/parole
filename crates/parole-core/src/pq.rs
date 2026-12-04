@@ -311,10 +311,14 @@ pub fn exposure_report(entries: &[SignedAuditEntry]) -> ExposureReport {
                     .push(format!("{} {}", ev.timestamp.format("%Y-%m-%d %H:%M"), ev.reason));
                 continue;
             }
-            EventVerdict::BlockedPolicy
-            | EventVerdict::BlockedExfil
-            | EventVerdict::DeniedTouchId => continue,
-            _ => {}
+            // Only requests that actually went upstream have a key exchange. Everything else
+            // (blocks, refusals, tripwires, config changes, minted secrets, taint, OAuth
+            // bookkeeping) is a record about a request, not a connection.
+            EventVerdict::Allowed
+            | EventVerdict::AllowedPassthrough
+            | EventVerdict::AllowedLease
+            | EventVerdict::ApprovedTouchId => {}
+            _ => continue,
         }
         if ev.method == "MCP" || ev.host.is_empty() {
             continue;
