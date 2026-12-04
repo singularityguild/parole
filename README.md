@@ -2,6 +2,8 @@
 
 > **Stop handing agents your `.env`. Put them on `parole`.**
 
+mcp-name: io.github.singularityguild/parole
+
 `parole` is a local secret broker, same-site misuse firewall, AWS SigV4 signing oracle, MCP `stdio` guardrail, and macOS Touch ID gate for coding agents (`claude`, `codex`, `cursor`, and custom scripts).
 
 Your `.env` holds format-preserving phantom tokens (`ghp_parole_…`, `sk_live_parole_…`, `AKIAPAROLE…`). A local proxy outside the OS sandbox swaps real credentials into auth headers on the way out—and pauses risky actions for Touch ID.

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.singularityguild/parole",
+  "title": "Parole",
+  "description": "Keeps real API keys away from AI agents: key status, leak scans, quantum exposure. Never returns a key.",
+  "websiteUrl": "https://parole.sh",
+  "version": "0.2.0",
+  "packages": [
+    {
+      "registryType": "cargo",
+      "identifier": "parole",
+      "version": "0.2.0",
+      "transport": { "type": "stdio" },
+      "packageArguments": [ { "type": "positional", "value": "mcp-serve" } ]
+    }
+  ]
+}
