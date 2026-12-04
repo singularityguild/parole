@@ -153,6 +153,7 @@ fn event(i: u32) -> WiretapEvent {
         reason: "ok".into(),
         lease_id: None,
         upstream_kx: None,
+        agent: None,
     }
 }
 

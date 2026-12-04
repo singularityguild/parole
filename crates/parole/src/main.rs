@@ -8,6 +8,7 @@ mod mcp_serve;
 mod pq_cmd;
 mod sources;
 mod setup_cmd;
+mod remote_cmd;
 
 use anyhow::{anyhow, Context, Result};
 use clap::{Parser, Subcommand};
@@ -209,6 +210,52 @@ enum Commands {
 
         #[arg(long)]
         config: Option<PathBuf>,
+
+        /// Also accept remote agents (containers, VMs, other machines) on this `ip:port`.
+        /// Every request there needs an agent token (`parole agents add`). Default: the
+        /// `[remote] listen` key in <home>/parole.toml, if set.
+        #[arg(long)]
+        listen: Option<String>,
+    },
+
+    /// Remote agents: tokens for clients that use Parole over the network (`--listen`)
+    Agents {
+        #[command(subcommand)]
+        action: AgentsAction,
+    },
+
+    /// Run a Docker container whose only keys are phantoms and whose HTTP(S) goes through
+    /// Parole's authenticated listener (on Linux, on an --internal network with no other way out)
+    Docker {
+        /// Use an existing agent (its token in $PAROLE_AGENT_TOKEN). Default: a temporary agent
+        /// removed when the container exits.
+        #[arg(long)]
+        agent: Option<String>,
+
+        /// Image to run; the trailing arguments become its command. Without it, the trailing
+        /// arguments are raw `docker run` arguments (image included).
+        #[arg(long)]
+        image: Option<String>,
+
+        /// Secrets the temporary agent may use (comma-separated; default all)
+        #[arg(long, value_delimiter = ',')]
+        secrets: Vec<String>,
+
+        /// Egress mode for the temporary agent (open, touchid, allowlist; never looser than global)
+        #[arg(long)]
+        egress: Option<String>,
+
+        /// Linux: use the default bridge instead of the --internal `parole-net` network.
+        /// Direct egress is then NOT blocked.
+        #[arg(long)]
+        no_lockdown: bool,
+
+        /// Port for the remote listener
+        #[arg(long, default_value_t = parole_core::agents::DEFAULT_REMOTE_PORT)]
+        port: u16,
+
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
     },
 
     /// Check `paroled` broker & CNSA 2.0 cryptographic status
@@ -295,6 +342,34 @@ enum Commands {
     /// Shorthand: `parole claude` -> `parole run -- claude`
     #[command(external_subcommand)]
     External(Vec<String>),
+}
+
+#[derive(Subcommand, Debug)]
+enum AgentsAction {
+    /// Create an agent and print its token once (only a SHA-384 hash is stored)
+    Add {
+        name: String,
+        /// Secrets this agent may use (comma-separated). Default: all vaulted secrets
+        #[arg(long, value_delimiter = ',')]
+        secrets: Vec<String>,
+        /// Egress mode for this agent: open, touchid, allowlist (never looser than global)
+        #[arg(long)]
+        egress: Option<String>,
+    },
+    /// List agents (name, created, last used, restrictions)
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove an agent; its token stops working immediately
+    Rm { name: String },
+    /// Print the environment a remote agent needs (proxy with credentials, CA, phantoms)
+    Env {
+        name: String,
+        /// Address (host or host:port) the agent uses to reach this machine
+        #[arg(long)]
+        host: Option<String>,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -453,8 +528,43 @@ async fn main() -> Result<()> {
         Commands::Egress { action } => cmd_egress(&home, action).await,
         Commands::Leases => cmd_leases(&home).await,
         Commands::Revoke { id, all } => cmd_revoke(&home, id, all).await,
-        Commands::Daemon { port, config } => {
-            run_daemon(home, port, config, TouchIdMode::from_env()).await
+        Commands::Daemon {
+            port,
+            config,
+            listen,
+        } => run_daemon(home, port, config, TouchIdMode::from_env(), listen).await,
+        Commands::Agents { action } => match action {
+            AgentsAction::Add {
+                name,
+                secrets,
+                egress,
+            } => remote_cmd::cmd_agents_add(&home, &name, secrets, egress).await,
+            AgentsAction::List { json } => remote_cmd::cmd_agents_list(&home, json),
+            AgentsAction::Rm { name } => remote_cmd::cmd_agents_rm(&home, &name).await,
+            AgentsAction::Env { name, host } => remote_cmd::cmd_agents_env(&home, &name, host),
+        },
+        Commands::Docker {
+            agent,
+            image,
+            secrets,
+            egress,
+            no_lockdown,
+            port,
+            args,
+        } => {
+            remote_cmd::cmd_docker(
+                &home,
+                remote_cmd::DockerOpts {
+                    agent,
+                    image,
+                    secrets,
+                    egress,
+                    no_lockdown,
+                    port,
+                    args,
+                },
+            )
+            .await
         }
         Commands::Status => cmd_status(&home).await,
         Commands::Stop => cmd_stop(&home).await,
@@ -584,6 +694,8 @@ async fn cmd_init(
         if !s3_buckets.is_empty() {
             cfg.aws.allowed_s3_buckets = s3_buckets;
         }
+        // The remote listener is a global-only setting; never copy it into a project file.
+        cfg.remote = Default::default();
         let toml_str = toml::to_string_pretty(&cfg)?;
         fs::write(&policy_path, toml_str)?;
         let global_cfg = home.join("parole.toml");
@@ -1169,6 +1281,7 @@ async fn cmd_status(home: &Path) -> Result<()> {
             active_leases,
             crypto_suite,
             egress_mode,
+            remote_listeners,
         }) => {
             println!("\x1b[1;32m● paroled is running\x1b[0m");
             println!("  PID:            {}", pid);
@@ -1177,6 +1290,9 @@ async fn cmd_status(home: &Path) -> Result<()> {
             println!("  Secrets loaded: {}", secrets_loaded);
             println!("  Active leases:  {}", active_leases);
             println!("  Vault crypto:   {}", crypto_suite);
+            for r in remote_listeners {
+                println!("  Remote agents:  http://{} (agent token required)", r);
+            }
         }
         _ => {
             println!(

@@ -166,6 +166,7 @@ pub async fn run_mcp_stdio_firewall(
                                 reason,
                                 lease_id: None,
                                 upstream_kx: None,
+                                agent: None,
                             };
                             let _ = send_control_request(
                                 &home_owned,
