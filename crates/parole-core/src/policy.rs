@@ -80,6 +80,9 @@ pub struct EgressPolicy {
     pub include_default_dev_hosts: bool,
     pub allowed_hosts: Vec<String>,
     pub blocked_hosts: Vec<String>,
+    /// How long approving a new host with Touch ID lets the agent keep connecting to it (default 8 hours).
+    /// Risky actions (refunds, deletes) keep the short `lease_ttl_secs`.
+    pub approval_ttl_secs: u64,
 }
 
 impl Default for EgressPolicy {
@@ -89,6 +92,7 @@ impl Default for EgressPolicy {
             include_default_dev_hosts: true,
             allowed_hosts: Vec::new(),
             blocked_hosts: Vec::new(),
+            approval_ttl_secs: 8 * 3600,
         }
     }
 }
@@ -703,7 +707,7 @@ pub fn evaluate_egress_policy(
         },
         EgressMode::TouchidUnknown => PolicyVerdict::RequireTouchId {
             scope_key: format!("egress:host:{}", clean_host),
-            human_prompt: format!("Connect to unknown host '{}'", clean_host),
+            human_prompt: format!("your agent connecting to a new host, {}", clean_host),
             reason: format!(
                 "Outbound connection to new host '{}' requires TouchID",
                 clean_host

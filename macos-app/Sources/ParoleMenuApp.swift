@@ -176,11 +176,45 @@ final class ParoleMonitorViewModel: ObservableObject {
     @Published var savedLicense: SavedProLicense? = nil
     @Published var licenseInput: String = ""
     @Published var statusBanner: String? = nil
+    @Published var trialStartedAt: Date = Date()
+
+    /// Free trial length before the app's views need a licence. Protection itself (the CLI and broker) never stops.
+    static let trialLength: TimeInterval = 48 * 3600
+
+    var trialSecondsLeft: TimeInterval {
+        max(0, trialStartedAt.addingTimeInterval(Self.trialLength).timeIntervalSinceNow)
+    }
+
+    /// True once the trial has run out and no licence is activated.
+    var trialLocked: Bool { savedLicense == nil && trialSecondsLeft <= 0 }
+
+    var trialLabel: String {
+        let h = Int(ceil(trialSecondsLeft / 3600))
+        return h >= 1 ? "Trial: \(h) hour\(h == 1 ? "" : "s") left" : "Trial ended"
+    }
+
+    /// First launch is recorded both in the app's defaults and in ~/.parole; the earliest wins.
+    private func loadTrialStart() {
+        let key = "trialStartedAt"
+        let path = (UnixSocketRPC.paroleHome as NSString).appendingPathComponent(".trial_started")
+        var candidates: [Date] = []
+        if let d = UserDefaults.standard.object(forKey: key) as? Date { candidates.append(d) }
+        if let txt = try? String(contentsOfFile: path, encoding: .utf8),
+           let secs = TimeInterval(txt.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            candidates.append(Date(timeIntervalSince1970: secs))
+        }
+        let start = candidates.min() ?? Date()
+        trialStartedAt = start
+        UserDefaults.standard.set(start, forKey: key)
+        try? FileManager.default.createDirectory(atPath: UnixSocketRPC.paroleHome, withIntermediateDirectories: true)
+        try? String(Int(start.timeIntervalSince1970)).write(toFile: path, atomically: true, encoding: .utf8)
+    }
 
     private var pollTimer: Timer?
     private var streamTask: Task<Void, Never>?
 
     init() {
+        loadTrialStart()
         loadLicenseFromDisk()
         refreshAll()
         startPolling()
@@ -509,7 +543,7 @@ struct ParoleMenuApp: App {
         if let env = ProcessInfo.processInfo.environment["PAROLE_STORE_URL"], !env.isEmpty {
             return env
         }
-        return "https://parole.sh/#buy"
+        return "https://parole.sh/#pricing"
     }
 
     var body: some Scene {
@@ -522,6 +556,9 @@ struct ParoleMenuApp: App {
                 Divider()
 
                 Group {
+                    if vm.trialLocked && selectedTab != .pro && selectedTab != .setup {
+                        trialEndedView
+                    } else {
                     switch selectedTab {
                     case .wiretap:
                         wiretapView
@@ -533,6 +570,7 @@ struct ParoleMenuApp: App {
                         setupView
                     case .pro:
                         proLicenseView
+                    }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -581,7 +619,7 @@ struct ParoleMenuApp: App {
                 HStack(spacing: 6) {
                     Text("parole")
                         .font(.system(size: 15, weight: .bold, design: .monospaced))
-                    Text("Touch ID + L7 Firewall")
+                    Text(vm.savedLicense != nil ? "Licensed" : vm.trialLabel)
                         .font(.system(size: 9, weight: .semibold, design: .monospaced))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
@@ -626,7 +664,7 @@ struct ParoleMenuApp: App {
             }
             .pickerStyle(.segmented)
             .controlSize(.small)
-            .disabled(!vm.isRunning)
+            .disabled(!vm.isRunning || vm.trialLocked)
         }
         .padding(.horizontal, 14)
         .padding(.bottom, 8)
@@ -638,7 +676,7 @@ struct ParoleMenuApp: App {
             Text("Leases (\(vm.activeLeases.count))").tag(AppTab.leases)
             Text("Vault (\(vm.secrets.count))").tag(AppTab.vault)
             Text("Setup").tag(AppTab.setup)
-            Text(vm.savedLicense != nil ? "Pro ✓" : "Pro").tag(AppTab.pro)
+            Text(vm.savedLicense != nil ? "Licence ✓" : "Licence").tag(AppTab.pro)
         }
         .pickerStyle(.segmented)
         .padding(.horizontal, 12)
@@ -928,16 +966,42 @@ struct ParoleMenuApp: App {
         }
     }
 
+    private var trialEndedView: some View {
+        VStack(spacing: 12) {
+            Spacer()
+            Image(systemName: "lock.fill")
+                .font(.system(size: 28))
+                .foregroundColor(.secondary)
+            Text("Your 48-hour trial has ended")
+                .font(.headline)
+            Text("Your keys are still protected: the broker keeps running, and every parole command still works in the terminal. A licence unlocks the live view, allow and block, and modes.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 360)
+            HStack {
+                Button("Buy a licence ($19.99)") {
+                    if let url = URL(string: storefrontURL) { NSWorkspace.shared.open(url) }
+                }
+                .buttonStyle(.borderedProminent)
+                Button("I have a key") { selectedTab = .pro }
+            }
+            .controlSize(.small)
+            Spacer()
+        }
+        .padding(14)
+    }
+
     private var proLicenseView: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let lic = vm.savedLicense {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("Parole Pro Activated (Lifetime)", systemImage: "checkmark.seal.fill")
+                    Label("Licensed for life", systemImage: "checkmark.seal.fill")
                         .font(.headline)
                         .foregroundColor(.green)
                     Text("Licensed to: \(lic.claims.email)")
                         .font(.caption)
-                    Text("License ID: \(lic.claims.license_id) · Verified offline")
+                    Text("Licence \(lic.claims.license_id) · checked on this Mac, offline")
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(.secondary)
                 }
@@ -947,12 +1011,14 @@ struct ParoleMenuApp: App {
                 .cornerRadius(8)
             } else {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Parole.app for macOS — $19.99 One-Time")
+                    Text(vm.trialLocked ? "Your free trial has ended" : "Parole for Mac: $19.99 once")
                         .font(.headline)
-                    Text("No subscriptions. Zero cloud telemetry. 100% offline cryptographic license key.")
+                    Text(vm.trialLocked
+                        ? "Buy a licence to keep using the app. Your keys stay protected either way: the broker and CLI keep running."
+                        : "\(vm.trialLabel). One payment, no subscription, 14-day refund. The licence is checked offline.")
                         .font(.caption)
                         .foregroundColor(.secondary)
-                    Button("Buy Lifetime License ($19.99) →") {
+                    Button("Buy a licence ($19.99) →") {
                         if let url = URL(string: storefrontURL) {
                             NSWorkspace.shared.open(url)
                         }
@@ -963,14 +1029,14 @@ struct ParoleMenuApp: App {
 
                 Divider()
 
-                Text("Already purchased? Paste your `PAROLE1....` license key:")
+                Text("Already bought one? Paste the key from your receipt page:")
                     .font(.caption)
                 TextEditor(text: $vm.licenseInput)
                     .font(.system(size: 10, design: .monospaced))
                     .frame(height: 90)
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.3)))
 
-                Button("Verify & Activate Offline") {
+                Button("Activate") {
                     vm.activateLicense(vendorPublicKey: vendorPubKey)
                 }
                 .controlSize(.small)

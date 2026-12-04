@@ -10,7 +10,7 @@ use crate::signer::{
     inspect_and_inject_request_with, scrub_response, scrub_text_slice, CredentialTransform,
 };
 use crate::tls::MitmCertificateAuthority;
-use crate::touchid::{TouchIdGate, TouchIdOutcome};
+use crate::touchid::{ScopedApproval, TouchIdGate};
 use crate::vault::{SecretRecord, VaultStore};
 use anyhow::{Context, Result};
 use bytes::Bytes;
@@ -577,30 +577,32 @@ async fn process_l7_request(
             human_prompt,
             reason,
         } => {
-            if let Some(existing) = state.leases.find_active(&scope_key) {
-                active_verdict = EventVerdict::AllowedLease;
-                active_lease_id = Some(existing.id.clone());
-                verdict_reason = format!("Covered by active capability lease #{}", existing.id);
+            // A new host is approved for hours; risky actions only for the short lease.
+            let ttl = if scope_key.starts_with("egress:host:") {
+                policy_snapshot.egress.approval_ttl_secs
             } else {
+                policy_snapshot.lease_ttl_secs
+            };
+            {
                 match state
                     .touchid
-                    .prompt(&human_prompt, policy_snapshot.lease_ttl_secs)
+                    .prompt_for_scope(&scope_key, &human_prompt, ttl, &state.leases)
                     .await
                 {
-                    TouchIdOutcome::Approved => {
-                        let lease = state.leases.grant(
-                            scope_key,
-                            human_prompt.clone(),
-                            policy_snapshot.lease_ttl_secs,
-                        );
+                    ScopedApproval::Existing(existing) => {
+                        active_verdict = EventVerdict::AllowedLease;
+                        active_lease_id = Some(existing.id.clone());
+                        verdict_reason = format!("Covered by active capability lease #{}", existing.id);
+                    }
+                    ScopedApproval::Granted(lease) => {
                         active_verdict = EventVerdict::ApprovedTouchId;
                         active_lease_id = Some(lease.id.clone());
                         verdict_reason = format!(
                             "Approved via TouchID (minted {}s lease #{})",
-                            policy_snapshot.lease_ttl_secs, lease.id
+                            ttl, lease.id
                         );
                     }
-                    TouchIdOutcome::Denied => {
+                    ScopedApproval::Denied => {
                         let msg = format!("TouchID approval denied: {}", reason);
                         state.emit(WiretapEvent {
                             timestamp: Utc::now(),
@@ -623,7 +625,7 @@ async fn process_l7_request(
                             &msg,
                         );
                     }
-                    TouchIdOutcome::Unavailable => {
+                    ScopedApproval::Unavailable => {
                         let msg = format!(
                             "TouchID hardware/session unavailable — failing closed for high-risk action: {}",
                             reason

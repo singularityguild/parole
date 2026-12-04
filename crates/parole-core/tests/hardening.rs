@@ -367,6 +367,7 @@ fn egress_modes_enforce_allowlist_touchid_unknown_and_blocklist() {
         include_default_dev_hosts: true,
         allowed_hosts: vec![],
         blocked_hosts: vec!["pastebin.com".into()],
+        ..EgressPolicy::default()
     };
     assert!(matches!(
         evaluate_egress_policy(&cfg, "news.ycombinator.com", &pinned),

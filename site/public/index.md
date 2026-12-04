@@ -41,7 +41,7 @@ Also: AWS SigV4 re-signing, guards for local MCP servers, and `parole pq scan` t
 - See open Touch ID grants, revoke them all at once
 - Drag in a `.env` to vault it
 
-Lifetime licence, 14-day money-back guarantee, Apple silicon, macOS 13 or later.
+Free for 48 hours, then a lifetime licence; 14-day money-back guarantee; Apple silicon, macOS 13 or later.
 
 ## Questions
 
