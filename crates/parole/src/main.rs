@@ -3,6 +3,7 @@ mod demo;
 mod launch;
 mod mcp_runner;
 mod pq_cmd;
+mod sources;
 
 use anyhow::{anyhow, Context, Result};
 use clap::{Parser, Subcommand};
@@ -18,7 +19,9 @@ use parole_core::policy::{EgressMode, ParolePolicyConfig};
 use parole_core::sandbox::generate_launchd_plist;
 use parole_core::tls::MitmCertificateAuthority;
 use parole_core::touchid::TouchIdMode;
-use parole_core::vault::{migrate_dotenv_file, VaultStore};
+use parole_core::vault::{migrate_dotenv_file_with_resolver, VaultStore};
+use sources::{CommandRunner, SourceRef, SystemRunner};
+use zeroize::Zeroizing;
 use parole_core::{resolve_parole_home, DEFAULT_PROXY_PORT};
 use std::fs;
 use std::io::{self, BufRead, Write};
@@ -54,6 +57,11 @@ enum Commands {
 
         #[arg(long = "s3-bucket")]
         s3_buckets: Vec<String>,
+
+        /// Resolve secret-store references in .env instead of vaulting the reference itself.
+        /// `op`: values like `op://vault/item/field` are read with the 1Password CLI.
+        #[arg(long = "from")]
+        from: Option<String>,
     },
 
     /// Store or update a secret directly in the CNSA 2.0 vault without touching .env history
@@ -68,7 +76,58 @@ enum Commands {
 
         #[arg(long)]
         paired_key: Option<String>,
+
+        /// Read the value from a secret store and remember where it came from (for
+        /// `parole refresh`): op://vault/item/field, infisical:NAME[@env][/path],
+        /// doppler:NAME[@[project/]config], bws:<secret-id>, vault:<path>#<field>, env:VAR,
+        /// cmd:<shell command>
+        #[arg(long = "from", conflicts_with = "value")]
+        from: Option<String>,
     },
+
+    /// Bulk-import secrets from 1Password, Infisical, Doppler, Bitwarden Secrets Manager or
+    /// another .env into the vault; prints the phantom lines to put in your .env
+    Import {
+        /// op | infisical | doppler | bws | dotenv:<path>
+        #[arg(long = "from")]
+        from: String,
+
+        /// 1Password item to import every concealed / secret-like field of: op://vault/item
+        #[arg(long)]
+        item: Option<String>,
+
+        /// Infisical environment slug, or Doppler config
+        #[arg(long)]
+        env: Option<String>,
+
+        /// Infisical project id, Doppler project, or Bitwarden project id
+        #[arg(long)]
+        project: Option<String>,
+
+        /// Infisical folder path (e.g. /backend)
+        #[arg(long)]
+        path: Option<String>,
+
+        /// Prefix added to every imported name
+        #[arg(long)]
+        prefix: Option<String>,
+
+        /// Pin hosts per secret: NAME=host[,NAME=host...] (repeatable)
+        #[arg(long = "host-map")]
+        host_map: Vec<String>,
+
+        /// Show what would be imported (names only) and write nothing
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Do not ask for confirmation
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+
+    /// Re-read secrets that have a recorded source (after rotation) and reload the daemon.
+    /// With no names, refreshes every secret that has a source.
+    Refresh { names: Vec<String> },
 
     /// List vaulted secrets, phantom tokens, and pinned hosts (`--json` supported for UI apps)
     List {
@@ -285,13 +344,35 @@ async fn main() -> Result<()> {
             env,
             github_orgs,
             s3_buckets,
-        } => cmd_init(&home, &env, github_orgs, s3_buckets).await,
+            from,
+        } => cmd_init(&home, &env, github_orgs, s3_buckets, from).await,
         Commands::Set {
             name,
             value,
             hosts,
             paired_key,
-        } => cmd_set(&home, &name, value, hosts, paired_key).await,
+            from,
+        } => cmd_set(&home, &name, value, hosts, paired_key, from).await,
+        Commands::Import {
+            from,
+            item,
+            env,
+            project,
+            path,
+            prefix,
+            host_map,
+            dry_run,
+            yes,
+        } => {
+            let opts = sources::ImportOptions {
+                env,
+                project,
+                path,
+                item,
+            };
+            cmd_import(&home, &from, &opts, prefix.as_deref(), &host_map, dry_run, yes).await
+        }
+        Commands::Refresh { names } => cmd_refresh(&home, &names).await,
         Commands::List { json } => cmd_list(&home, json),
         Commands::Rm { name } => cmd_rm(&home, &name).await,
         Commands::Trust { file } => {
@@ -339,12 +420,54 @@ async fn cmd_init(
     dotenv_path: &Path,
     github_orgs: Vec<String>,
     s3_buckets: Vec<String>,
+    from: Option<String>,
 ) -> Result<()> {
+    match from.as_deref() {
+        None | Some("op") | Some("1password") => {}
+        Some(other) => {
+            return Err(anyhow!(
+                "`parole init --from` supports `op` (resolve op:// references in .env); for {} use `parole import --from {}`",
+                other,
+                other
+            ))
+        }
+    }
+    let resolve_op = from.is_some();
+    if !resolve_op && dotenv_path.exists() {
+        // A 1Password reference is not the secret: vaulting it would inject the literal text.
+        let refs: Vec<String> = fs::read_to_string(dotenv_path)?
+            .lines()
+            .filter_map(parole_core::vault::parse_dotenv_assignment)
+            .filter(|(_, v)| v.starts_with("op://"))
+            .map(|(k, _)| k)
+            .collect();
+        if !refs.is_empty() {
+            return Err(anyhow!(
+                "{} holds 1Password references ({}). Run `parole init --from op` to read the real values with `op read`.",
+                dotenv_path.display(),
+                refs.join(", ")
+            ));
+        }
+    }
+
     let vault = VaultStore::open(home)?;
     let _ca = MitmCertificateAuthority::load_or_init(home)?;
 
     if dotenv_path.exists() {
-        let migrated = migrate_dotenv_file(dotenv_path, &vault)?;
+        let runner = SystemRunner::from_env();
+        let mut resolver = |_key: &str, val: &str| -> Result<Option<(Zeroizing<String>, String)>> {
+            if !val.starts_with("op://") {
+                return Ok(None);
+            }
+            let src = SourceRef::parse(val)?;
+            let real = src.resolve(&runner)?;
+            Ok(Some((real, src.to_ref_string())))
+        };
+        let migrated = migrate_dotenv_file_with_resolver(
+            dotenv_path,
+            &vault,
+            if resolve_op { Some(&mut resolver) } else { None },
+        )?;
         if migrated.is_empty() {
             println!(
                 "\x1b[33m!\x1b[0m No unmigrated secrets found in {} (already phantomized or empty).",
@@ -403,15 +526,27 @@ async fn cmd_set(
     value: Option<String>,
     hosts: Vec<String>,
     paired_key: Option<String>,
+    from: Option<String>,
 ) -> Result<()> {
-    let secret_val = match value {
-        Some(v) => v,
-        None => {
+    let mut source = None;
+    let secret_val: Zeroizing<String> = match (value, from) {
+        (_, Some(f)) => {
+            let src = SourceRef::parse(&f)?;
+            let v = src
+                .resolve(&SystemRunner::from_env())
+                .with_context(|| format!("could not read {} from {}", name, src.kind()))?;
+            source = Some(src.to_ref_string());
+            v
+        }
+        (Some(v), None) => Zeroizing::new(v),
+        (None, None) => {
             eprint!("Enter secret value for {}: ", name);
             io::stderr().flush()?;
             let mut line = String::new();
             io::stdin().read_line(&mut line)?;
-            line.trim_end_matches(&['\r', '\n'][..]).to_string()
+            let v = Zeroizing::new(line.trim_end_matches(&['\r', '\n'][..]).to_string());
+            zeroize::Zeroize::zeroize(&mut line);
+            v
         }
     };
     if secret_val.is_empty() {
@@ -420,7 +555,13 @@ async fn cmd_set(
 
     let vault = VaultStore::open(home)?;
     let explicit_hosts = if hosts.is_empty() { None } else { Some(hosts) };
-    let rec = vault.upsert_secret(name, &secret_val, explicit_hosts, paired_key)?;
+    let rec = vault.upsert_secret_with_source(
+        name,
+        &secret_val,
+        explicit_hosts,
+        paired_key,
+        source.clone(),
+    )?;
     let _ = send_control_request(home, &ControlRequest::ReloadVault).await;
 
     println!(
@@ -429,11 +570,173 @@ async fn cmd_set(
         rec.provider.as_str(),
         vault.crypto_suite()
     );
+    if let Some(src) = &source {
+        println!("  Source (for `parole refresh`): {}", display_source(src));
+    }
     println!(
         "  Phantom token for .env: \x1b[36m{}={}\x1b[0m",
         rec.name, rec.phantom_token
     );
     println!("  Pinned hosts:           {:?}", rec.allowed_hosts);
+    Ok(())
+}
+
+/// A source reference for display. `cmd:` sources are shown by kind only, since a command line
+/// can embed credentials of its own.
+fn display_source(src: &str) -> String {
+    if src.starts_with("cmd:") {
+        "cmd:<command>".to_string()
+    } else {
+        src.to_string()
+    }
+}
+
+fn confirm(prompt: &str) -> Result<bool> {
+    eprint!("{} [y/N] ", prompt);
+    io::stderr().flush()?;
+    let mut line = String::new();
+    if io::stdin().read_line(&mut line)? == 0 {
+        return Ok(false);
+    }
+    Ok(matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes"))
+}
+
+async fn cmd_import(
+    home: &Path,
+    from: &str,
+    opts: &sources::ImportOptions,
+    prefix: Option<&str>,
+    host_map: &[String],
+    dry_run: bool,
+    yes: bool,
+) -> Result<()> {
+    let hosts = sources::parse_host_map(host_map)?;
+    let runner = SystemRunner::from_env();
+    let fetched = sources::fetch_import(from, opts, &runner as &dyn CommandRunner)
+        .with_context(|| format!("import from {} failed", from))?;
+    let res = sources::finish_import(fetched, prefix)?;
+
+    for name in hosts.keys() {
+        if !res.items.iter().any(|i| &i.name == name) {
+            return Err(anyhow!("--host-map names {}, which is not among the imported secrets", name));
+        }
+    }
+    if !res.skipped_phantoms.is_empty() {
+        println!(
+            "\x1b[90mSkipping {} value(s) that already look like Parole phantoms: {}\x1b[0m",
+            res.skipped_phantoms.len(),
+            res.skipped_phantoms.join(", ")
+        );
+    }
+    if res.items.is_empty() {
+        println!("Nothing to import from {}.", from);
+        return Ok(());
+    }
+
+    println!("Found {} secret(s) in {}:", res.items.len(), from);
+    for it in &res.items {
+        let pin = hosts
+            .get(&it.name)
+            .map(|h| format!("  \x1b[90m(pinned: {:?})\x1b[0m", h))
+            .unwrap_or_default();
+        println!("  • {}{}", it.name, pin);
+    }
+    if dry_run {
+        println!("\x1b[33mDry run: nothing written.\x1b[0m");
+        return Ok(());
+    }
+    if !yes && !confirm(&format!("Import {} secret(s) into the vault?", res.items.len()))? {
+        println!("Cancelled; nothing written.");
+        return Ok(());
+    }
+
+    let vault = VaultStore::open(home)?;
+    let mut lines = Vec::new();
+    for it in &res.items {
+        // Keep hosts and pairing already set on an existing secret unless --host-map says otherwise.
+        let existing = vault.get_by_name(&it.name)?;
+        let explicit = match hosts.get(&it.name) {
+            Some(h) => Some(h.clone()),
+            None => existing.as_ref().map(|r| r.allowed_hosts.clone()),
+        };
+        let paired = existing.as_ref().and_then(|r| r.paired_key.clone());
+        drop(existing);
+        let rec = vault.upsert_secret_with_source(&it.name, &it.value, explicit, paired, it.source.clone())?;
+        lines.push(format!("{}={}", rec.name, rec.phantom_token));
+    }
+    let _ = send_control_request(home, &ControlRequest::ReloadVault).await;
+
+    println!(
+        "\x1b[1;32m✓ Vaulted {} secret(s)\x1b[0m [{}]. Put these phantoms in your .env:\n",
+        lines.len(),
+        vault.crypto_suite()
+    );
+    for l in &lines {
+        println!("{}", l);
+    }
+    Ok(())
+}
+
+async fn cmd_refresh(home: &Path, names: &[String]) -> Result<()> {
+    let vault = VaultStore::open(home)?;
+    let all = vault.list_secrets()?;
+    let mut targets = Vec::new();
+    if names.is_empty() {
+        targets.extend(
+            all.iter()
+                .filter_map(|r| r.source.clone().map(|s| (r.name.clone(), s))),
+        );
+        if targets.is_empty() {
+            println!("No secrets have a recorded source. Use `parole set NAME --from <source>` or `parole import`.");
+            return Ok(());
+        }
+    } else {
+        for n in names {
+            let rec = all
+                .iter()
+                .find(|r| &r.name == n)
+                .ok_or_else(|| anyhow!("secret '{}' not found", n))?;
+            let src = rec.source.clone().ok_or_else(|| {
+                anyhow!("{} has no recorded source (set it with `parole set {} --from <source>`)", n, n)
+            })?;
+            targets.push((n.clone(), src));
+        }
+    }
+    drop(all);
+
+    let runner = SystemRunner::from_env();
+    let (mut changed, mut unchanged, mut failed) = (Vec::new(), 0usize, 0usize);
+    for (name, src) in &targets {
+        let result = SourceRef::parse(src).and_then(|r| r.resolve(&runner));
+        match result {
+            Ok(value) => {
+                if vault.replace_value(name, &value)? {
+                    println!("  \x1b[1;32m↻ {}\x1b[0m changed", name);
+                    changed.push(name.clone());
+                } else {
+                    println!("  \x1b[90m· {} unchanged\x1b[0m", name);
+                    unchanged += 1;
+                }
+            }
+            Err(e) => {
+                eprintln!("  \x1b[1;31m✗ {}\x1b[0m ({}): {:#}", name, display_source(src), e);
+                failed += 1;
+            }
+        }
+    }
+    if !changed.is_empty() {
+        let _ = send_control_request(home, &ControlRequest::ReloadVault).await;
+    }
+    println!(
+        "Refreshed {} secret(s): {} changed, {} unchanged, {} failed.",
+        targets.len(),
+        changed.len(),
+        unchanged,
+        failed
+    );
+    if failed > 0 {
+        return Err(anyhow!("{} source(s) could not be read", failed));
+    }
     Ok(())
 }
 
@@ -450,6 +753,7 @@ fn cmd_list(home: &Path, json_out: bool) -> Result<()> {
                     "phantom_token": s.phantom_token,
                     "allowed_hosts": s.allowed_hosts,
                     "created_at": s.created_at,
+                    "source_kind": s.source.as_deref().and_then(|src| SourceRef::parse(src).ok()).map(|r| r.kind()),
                 })
             })
             .collect();

@@ -16,6 +16,18 @@
   - **`Parole.app` for macOS (`macos-app/`):** Native SwiftUI Menu Bar app (`LSUIElement`) with live HTTP/MCP wiretap, 1-click Egress Mode switcher (`Keys Only` / `Ask via Touch ID` / `Strict Allowlist`), per-row Allow/Block Host controls, live 60s Touch ID lease countdowns + Panic Revoke All, Finder `.env` importer, `.zshrc`/MCP setup snippets, and offline `ML-DSA-87` license activation.
   - **Storefront + Stateless Stripe Licensing (`site/`):** Static dark-mode site (`site/public/index.html`, `success.html`) + Cloudflare Worker (`site/worker/src/index.ts`) that creates \$19.99 Stripe Checkout sessions (with automatic PDF tax invoices enabled) and mints offline `PAROLE1.…` `ML-DSA-87` license keys on the spot with zero database.
 
+### External secret sources (added 4 December 2026)
+
+`crates/parole/src/sources.rs` lets the source of truth stay in another secret manager:
+
+- `parole set NAME --from <source>` with `op://vault/item/field` (`op read --no-newline`), `infisical:NAME[@env][/path]` (`infisical secrets get --plain`), `doppler:NAME[@[project/]config]` (`doppler secrets get --plain`), `bws:<id>` (`bws secret get`, JSON `.value`), `vault:<path>#<field>` (`vault kv get -field=`), `env:VAR`, `cmd:<shell command>` (`/bin/sh -c`).
+- `parole import --from op|infisical|doppler|bws|dotenv:<path>` (`--item`, `--env`, `--project`, `--path`, `--prefix`, `--host-map`, `--dry-run`, `--yes`): lists names, asks, upserts, prints `NAME=phantom` lines. Values containing "parole" are skipped as phantoms. 1Password import covers one item (`--item op://vault/item`: concealed or secret-like fields); 1Password Environments are not supported yet.
+- `parole refresh [NAME...]`: re-reads every secret with a recorded source, keeps phantom/hosts/pairing, reports changed/unchanged/failed by name, then `ReloadVault`.
+- `parole init --from op`: `.env` values that are `op://` references are resolved and vaulted (whatever the variable name). Without `--from op`, `init` refuses a `.env` holding `op://` values instead of vaulting the reference text.
+- Runner rules: argv only (except `cmd:`), stdin `/dev/null`, own process group (killed as a group on timeout), stdout only, one trailing newline trimmed, 10 s timeout (`PAROLE_SOURCE_TIMEOUT_SECS`, 1–300), 64 KB cap per value (1 MB for bulk exports), values in `Zeroizing` buffers, tool stderr shown on failure with any stdout line it repeats redacted. Tools are found on `PATH`, and everything goes through the `CommandRunner` trait, so tests use fake scripts (`crates/parole/tests/sources_cli.rs`) or a fake runner (unit tests in `sources.rs`).
+- **Vault format decision:** `SecretRecord` gained `source: Option<String>` (`#[serde(default, skip_serializing_if = "Option::is_none")]`) *inside the encrypted payload* rather than a separate `sources.json`. Old vaults load (missing field → `None`, tested), older binaries ignore the extra field, and keeping it under AES-256-GCM means a `cmd:` source that `parole refresh` will execute cannot be planted or edited without the vault key. `parole set` without `--from` clears the source (a hand-typed value is the new truth). `parole list --json` shows only `source_kind`; `cmd:` sources are displayed as `cmd:<command>` because a command line can carry its own credentials.
+- Trade-off to tell users: Parole holds a copy. A key revoked at the source keeps working through the proxy until `parole refresh`; there is no scheduled refresh yet.
+
 ---
 
 ## 2. Current Verification Baseline
