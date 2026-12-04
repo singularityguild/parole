@@ -1,7 +1,7 @@
 // Aggregate daily counters in D1. Nothing about the visitor is stored: no IP, cookie or user agent,
 // only "how many" per day, plus the referring site's hostname for page views.
 
-export type StatEvent = "view" | "buy_click" | "checkout_created" | "download" | "sale" | `ref:${string}` | `ai:${string}`;
+export type StatEvent = "view" | "view:quantum" | "buy_click" | "checkout_created" | "download" | "sale" | `ref:${string}` | `ai:${string}`;
 
 const BOT_UA = /bot|crawl|spider|slurp|preview|fetch|curl|wget|python|httpx|go-http|headless|lighthouse|monitor/i;
 
@@ -35,6 +35,7 @@ export function assetEvents(request: Request, url: URL): StatEvent[] {
     const range = request.headers.get("range");
     return !range || /^bytes=0-/.test(range) ? ["download"] : [];
   }
+  if (path === "/quantum" || path === "/quantum.html") return ["view:quantum", ...refEvents(request, url)];
   if (path === "/" || path === "/index.html") {
     const events: StatEvent[] = ["view"];
     const ref = refHost(request.headers.get("referer"), url.hostname);
@@ -42,6 +43,11 @@ export function assetEvents(request: Request, url: URL): StatEvent[] {
     return events;
   }
   return [];
+}
+
+function refEvents(request: Request, url: URL): StatEvent[] {
+  const ref = refHost(request.headers.get("referer"), url.hostname);
+  return ref ? [`ref:${ref}`] : [];
 }
 
 function refHost(referer: string | null, ownHost: string): string | null {
@@ -99,6 +105,8 @@ const TWINS: Record<string, string> = {
   "/index.html": "/index.md",
   "/terms": "/terms.md",
   "/terms.html": "/terms.md",
+  "/quantum": "/quantum.md",
+  "/quantum.html": "/quantum.md",
 };
 export function markdownTwin(path: string): string | null {
   return TWINS[path] ?? null;

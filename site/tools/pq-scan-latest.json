@@ -1,0 +1,1506 @@
+[
+  {
+    "host": "api.anthropic.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:55.260642Z"
+  },
+  {
+    "host": "api.openai.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.462228Z"
+  },
+  {
+    "host": "generativelanguage.googleapis.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.537360Z"
+  },
+  {
+    "host": "api.mistral.ai",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:55.205925Z"
+  },
+  {
+    "host": "api.groq.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.376917Z"
+  },
+  {
+    "host": "api.together.xyz",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.370266Z"
+  },
+  {
+    "host": "api.perplexity.ai",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.445341Z"
+  },
+  {
+    "host": "api.x.ai",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.636218Z"
+  },
+  {
+    "host": "api.deepseek.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.750892Z"
+  },
+  {
+    "host": "openrouter.ai",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.454145Z"
+  },
+  {
+    "host": "api.cohere.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.560023Z"
+  },
+  {
+    "host": "api.replicate.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:58.616473Z"
+  },
+  {
+    "host": "huggingface.co",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.279301Z"
+  },
+  {
+    "host": "api.elevenlabs.io",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.910519Z"
+  },
+  {
+    "host": "api.pinecone.io",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.432479Z"
+  },
+  {
+    "host": "api.fireworks.ai",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.419747Z"
+  },
+  {
+    "host": "api.cerebras.ai",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.461332Z"
+  },
+  {
+    "host": "api.ai21.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.471389Z"
+  },
+  {
+    "host": "api.voyageai.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.479417Z"
+  },
+  {
+    "host": "api.jina.ai",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.535846Z"
+  },
+  {
+    "host": "api.stability.ai",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.416850Z"
+  },
+  {
+    "host": "api.assemblyai.com",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.719519Z"
+  },
+  {
+    "host": "api.deepgram.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.758897Z"
+  },
+  {
+    "host": "api.smith.langchain.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.559524Z"
+  },
+  {
+    "host": "api.wandb.ai",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.450133Z"
+  },
+  {
+    "host": "api.runwayml.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:59.146230Z"
+  },
+  {
+    "host": "api.fal.ai",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.829579Z"
+  },
+  {
+    "host": "api.anyscale.com",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.829440Z"
+  },
+  {
+    "host": "api.moonshot.ai",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.769074Z"
+  },
+  {
+    "host": "dashscope.aliyuncs.com",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:59.673473Z"
+  },
+  {
+    "host": "api.cohere.ai",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.942816Z"
+  },
+  {
+    "host": "bedrock-runtime.us-east-1.amazonaws.com",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:58.806833Z"
+  },
+  {
+    "host": "aiplatform.googleapis.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.613023Z"
+  },
+  {
+    "host": "models.inference.ai.azure.com",
+    "group": null,
+    "post_quantum": false,
+    "tls_version": null,
+    "error": "failed to lookup address information: nodename nor servname provided, or not known",
+    "checked_at": "2026-12-04T04:30:56.382985Z"
+  },
+  {
+    "host": "api.github.com",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.172800Z"
+  },
+  {
+    "host": "github.com",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.783574Z"
+  },
+  {
+    "host": "gitlab.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:55.218010Z"
+  },
+  {
+    "host": "api.bitbucket.org",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.610043Z"
+  },
+  {
+    "host": "registry.npmjs.org",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_2",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.195884Z"
+  },
+  {
+    "host": "pypi.org",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.195984Z"
+  },
+  {
+    "host": "crates.io",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.911986Z"
+  },
+  {
+    "host": "registry-1.docker.io",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:58.720174Z"
+  },
+  {
+    "host": "ghcr.io",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.359276Z"
+  },
+  {
+    "host": "proxy.golang.org",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.844499Z"
+  },
+  {
+    "host": "rubygems.org",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:55.206064Z"
+  },
+  {
+    "host": "api.nuget.org",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:59.139978Z"
+  },
+  {
+    "host": "repo1.maven.org",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.932472Z"
+  },
+  {
+    "host": "packagist.org",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.840063Z"
+  },
+  {
+    "host": "registry.yarnpkg.com",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_2",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:59.194574Z"
+  },
+  {
+    "host": "upload.pypi.org",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.750893Z"
+  },
+  {
+    "host": "circleci.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:55.198172Z"
+  },
+  {
+    "host": "api.buildkite.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.710348Z"
+  },
+  {
+    "host": "app.snyk.io",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:58.592704Z"
+  },
+  {
+    "host": "sonarcloud.io",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:55.198274Z"
+  },
+  {
+    "host": "codecov.io",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.022799Z"
+  },
+  {
+    "host": "api.npms.io",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.449799Z"
+  },
+  {
+    "host": "jsr.io",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:58.896104Z"
+  },
+  {
+    "host": "api.stripe.com",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.570799Z"
+  },
+  {
+    "host": "api.paypal.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.086441Z"
+  },
+  {
+    "host": "api.shopify.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:58.827805Z"
+  },
+  {
+    "host": "checkout-test.adyen.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:58.897757Z"
+  },
+  {
+    "host": "api.braintreegateway.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.557506Z"
+  },
+  {
+    "host": "connect.squareup.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.440528Z"
+  },
+  {
+    "host": "production.plaid.com",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_2",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.729591Z"
+  },
+  {
+    "host": "api.paddle.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.441391Z"
+  },
+  {
+    "host": "api.lemonsqueezy.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.910519Z"
+  },
+  {
+    "host": "api.wise.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.414752Z"
+  },
+  {
+    "host": "api.coinbase.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.465611Z"
+  },
+  {
+    "host": "api.checkout.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.918811Z"
+  },
+  {
+    "host": "api.mollie.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.505148Z"
+  },
+  {
+    "host": "api.razorpay.com",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.030156Z"
+  },
+  {
+    "host": "api.gocardless.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.325454Z"
+  },
+  {
+    "host": "api.chargebee.com",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.559603Z"
+  },
+  {
+    "host": "api.recurly.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.376723Z"
+  },
+  {
+    "host": "slack.com",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:31:00.846950Z"
+  },
+  {
+    "host": "hooks.slack.com",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:58.545742Z"
+  },
+  {
+    "host": "api.twilio.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:58.996340Z"
+  },
+  {
+    "host": "api.sendgrid.com",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.810975Z"
+  },
+  {
+    "host": "api.postmarkapp.com",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:59.906367Z"
+  },
+  {
+    "host": "api.mailgun.net",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_2",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.194083Z"
+  },
+  {
+    "host": "api.resend.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:58.933289Z"
+  },
+  {
+    "host": "discord.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:58.422170Z"
+  },
+  {
+    "host": "api.telegram.org",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.866191Z"
+  },
+  {
+    "host": "api.nexmo.com",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:58.045553Z"
+  },
+  {
+    "host": "api.pusherapp.com",
+    "group": "secp256r1",
+    "post_quantum": false,
+    "tls_version": "TLSv1_2",
+    "error": null,
+    "checked_at": "2026-12-04T04:31:00.282618Z"
+  },
+  {
+    "host": "rest.ably.io",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:55.209020Z"
+  },
+  {
+    "host": "api.intercom.io",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:58.762080Z"
+  },
+  {
+    "host": "api.mailchimp.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.697997Z"
+  },
+  {
+    "host": "api.brevo.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:31:00.041851Z"
+  },
+  {
+    "host": "email.us-east-1.amazonaws.com",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:55.366984Z"
+  },
+  {
+    "host": "track.customer.io",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.912444Z"
+  },
+  {
+    "host": "api.sparkpost.com",
+    "group": "secp256r1",
+    "post_quantum": false,
+    "tls_version": "TLSv1_2",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.882964Z"
+  },
+  {
+    "host": "api.loops.so",
+    "group": null,
+    "post_quantum": false,
+    "tls_version": null,
+    "error": "failed to lookup address information: nodename nor servname provided, or not known",
+    "checked_at": "2026-12-04T04:30:58.718521Z"
+  },
+  {
+    "host": "api.knock.app",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.697467Z"
+  },
+  {
+    "host": "api.novu.co",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.911636Z"
+  },
+  {
+    "host": "onesignal.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.499115Z"
+  },
+  {
+    "host": "sts.amazonaws.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.719398Z"
+  },
+  {
+    "host": "s3.amazonaws.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.763550Z"
+  },
+  {
+    "host": "api.cloudflare.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.137516Z"
+  },
+  {
+    "host": "api.vercel.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.413578Z"
+  },
+  {
+    "host": "api.netlify.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.337764Z"
+  },
+  {
+    "host": "api.heroku.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:58.940108Z"
+  },
+  {
+    "host": "api.digitalocean.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:59.194477Z"
+  },
+  {
+    "host": "api.supabase.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.420738Z"
+  },
+  {
+    "host": "management.azure.com",
+    "group": "secp384r1",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:58.265679Z"
+  },
+  {
+    "host": "storage.googleapis.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.012713Z"
+  },
+  {
+    "host": "oauth2.googleapis.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.839768Z"
+  },
+  {
+    "host": "firestore.googleapis.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.557842Z"
+  },
+  {
+    "host": "api.fly.io",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.416520Z"
+  },
+  {
+    "host": "api.render.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.506055Z"
+  },
+  {
+    "host": "backboard.railway.app",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.912706Z"
+  },
+  {
+    "host": "api.hetzner.cloud",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.542342Z"
+  },
+  {
+    "host": "api.linode.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.770887Z"
+  },
+  {
+    "host": "api.vultr.com",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.769111Z"
+  },
+  {
+    "host": "api.fastly.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:55.221071Z"
+  },
+  {
+    "host": "api.backblazeb2.com",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.733516Z"
+  },
+  {
+    "host": "console.neon.tech",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:55.173546Z"
+  },
+  {
+    "host": "api.planetscale.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.768818Z"
+  },
+  {
+    "host": "cloud.mongodb.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:59.642835Z"
+  },
+  {
+    "host": "api.upstash.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.665839Z"
+  },
+  {
+    "host": "api.turso.tech",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.832765Z"
+  },
+  {
+    "host": "dynamodb.us-east-1.amazonaws.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.139784Z"
+  },
+  {
+    "host": "lambda.us-east-1.amazonaws.com",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:58.089316Z"
+  },
+  {
+    "host": "api.tailscale.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:31:00.071866Z"
+  },
+  {
+    "host": "api.ngrok.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:59.234500Z"
+  },
+  {
+    "host": "api.convex.dev",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.455129Z"
+  },
+  {
+    "host": "api.notion.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:59.300486Z"
+  },
+  {
+    "host": "api.linear.app",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.467604Z"
+  },
+  {
+    "host": "api.atlassian.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.419879Z"
+  },
+  {
+    "host": "api.airtable.com",
+    "group": "secp256r1",
+    "post_quantum": false,
+    "tls_version": "TLSv1_2",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.292461Z"
+  },
+  {
+    "host": "api.hubapi.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.719146Z"
+  },
+  {
+    "host": "api.segment.io",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.949820Z"
+  },
+  {
+    "host": "api.datadoghq.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:58.020050Z"
+  },
+  {
+    "host": "sentry.io",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.104196Z"
+  },
+  {
+    "host": "api.zoom.us",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.809937Z"
+  },
+  {
+    "host": "api.dropboxapi.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:58.948371Z"
+  },
+  {
+    "host": "api.box.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:55.200361Z"
+  },
+  {
+    "host": "api.figma.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.419991Z"
+  },
+  {
+    "host": "app.asana.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:59.120927Z"
+  },
+  {
+    "host": "api.trello.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.739126Z"
+  },
+  {
+    "host": "api.monday.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:58.145260Z"
+  },
+  {
+    "host": "api.clickup.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.432523Z"
+  },
+  {
+    "host": "api.calendly.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:55.178264Z"
+  },
+  {
+    "host": "api.typeform.com",
+    "group": "secp256r1",
+    "post_quantum": false,
+    "tls_version": "TLSv1_2",
+    "error": null,
+    "checked_at": "2026-12-04T04:31:00.007396Z"
+  },
+  {
+    "host": "api.webflow.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.157929Z"
+  },
+  {
+    "host": "public-api.wordpress.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.425725Z"
+  },
+  {
+    "host": "hooks.zapier.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:55.209007Z"
+  },
+  {
+    "host": "login.salesforce.com",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.571556Z"
+  },
+  {
+    "host": "api.pagerduty.com",
+    "group": "secp256r1",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.221620Z"
+  },
+  {
+    "host": "api.newrelic.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.704206Z"
+  },
+  {
+    "host": "grafana.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.505912Z"
+  },
+  {
+    "host": "api.honeycomb.io",
+    "group": "secp256r1",
+    "post_quantum": false,
+    "tls_version": "TLSv1_2",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:59.186903Z"
+  },
+  {
+    "host": "api.mixpanel.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.780213Z"
+  },
+  {
+    "host": "api2.amplitude.com",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:58.131203Z"
+  },
+  {
+    "host": "us.i.posthog.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:59.025413Z"
+  },
+  {
+    "host": "app.launchdarkly.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:59.224926Z"
+  },
+  {
+    "host": "api.contentful.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.453634Z"
+  },
+  {
+    "host": "api.sanity.io",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.014401Z"
+  },
+  {
+    "host": "api.algolia.com",
+    "group": null,
+    "post_quantum": false,
+    "tls_version": null,
+    "error": "failed to lookup address information: nodename nor servname provided, or not known",
+    "checked_at": "2026-12-04T04:30:55.138682Z"
+  },
+  {
+    "host": "api.mapbox.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.414726Z"
+  },
+  {
+    "host": "maps.googleapis.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:59.178921Z"
+  },
+  {
+    "host": "docs.googleapis.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.462203Z"
+  },
+  {
+    "host": "sheets.googleapis.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:55.193475Z"
+  },
+  {
+    "host": "graph.microsoft.com",
+    "group": "secp384r1",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:59.016279Z"
+  },
+  {
+    "host": "api.loom.com",
+    "group": null,
+    "post_quantum": false,
+    "tls_version": null,
+    "error": "failed to lookup address information: nodename nor servname provided, or not known",
+    "checked_at": "2026-12-04T04:30:56.282326Z"
+  },
+  {
+    "host": "api.miro.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.481133Z"
+  },
+  {
+    "host": "login.microsoftonline.com",
+    "group": "secp384r1",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:55.323905Z"
+  },
+  {
+    "host": "accounts.google.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.620537Z"
+  },
+  {
+    "host": "api.workos.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.434100Z"
+  },
+  {
+    "host": "api.clerk.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.061745Z"
+  },
+  {
+    "host": "auth0.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.432090Z"
+  },
+  {
+    "host": "developer.okta.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:55.230666Z"
+  },
+  {
+    "host": "app.infisical.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.486538Z"
+  },
+  {
+    "host": "api.doppler.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:55.230416Z"
+  },
+  {
+    "host": "my.1password.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.557385Z"
+  },
+  {
+    "host": "api.bitwarden.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.505460Z"
+  },
+  {
+    "host": "api.stytch.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.524891Z"
+  },
+  {
+    "host": "api.x.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:59.969699Z"
+  },
+  {
+    "host": "graph.facebook.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.570434Z"
+  },
+  {
+    "host": "api.linkedin.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:59.940924Z"
+  },
+  {
+    "host": "oauth.reddit.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:55.221319Z"
+  },
+  {
+    "host": "api.twitch.tv",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:58.066002Z"
+  },
+  {
+    "host": "youtube.googleapis.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:55.217812Z"
+  },
+  {
+    "host": "api.spotify.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:56.465879Z"
+  },
+  {
+    "host": "api.pinterest.com",
+    "group": "X25519MLKEM768",
+    "post_quantum": true,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.682055Z"
+  },
+  {
+    "host": "api.tiktok.com",
+    "group": null,
+    "post_quantum": false,
+    "tls_version": null,
+    "error": "timed out",
+    "checked_at": "2026-12-04T04:31:02.941602Z"
+  },
+  {
+    "host": "bsky.social",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:58.993443Z"
+  },
+  {
+    "host": "api.openweathermap.org",
+    "group": "X25519",
+    "post_quantum": false,
+    "tls_version": "TLSv1_3",
+    "error": null,
+    "checked_at": "2026-12-04T04:30:57.727490Z"
+  }
+]

@@ -210,6 +210,31 @@ section.block { padding: 112px 0 0; }
 .compare .p::before { content: "◐ "; color: var(--faint); }
 @media (max-width: 860px) { .compare-wrap { margin: 0 -18px; border-radius: 0; border-left: 0; border-right: 0; } }
 
+/* Quantum Exposure Index */
+.qhero .eyebrow { margin-top: 40px; }
+.qhero h1 { font-size: clamp(42px, 6.6vw, 84px); max-width: 17ch; }
+.qstats { display: flex; flex-wrap: wrap; gap: 14px; margin: 8px 0 30px; }
+.qstats div { background: rgba(10,6,30,.35); border: 1px solid rgba(255,255,255,.12); border-radius: 14px; padding: 14px 20px; min-width: 150px; }
+.qstats b { display: block; font: 400 52px/1 var(--serif); color: var(--night-ink); }
+.qstats span { font: 500 12px/1.4 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--night-muted); }
+.qstats .ok b { color: var(--allow); } .qstats .bad b { color: var(--block); }
+.qstats .mix b { color: var(--touch); }
+.qtable tr.partial .st { color: #9a6a00; }
+.qtable { width: 100%; border-collapse: collapse; font-size: 14.5px; min-width: 640px; }
+.qtable th, .qtable td { padding: 12px 16px; text-align: left; border-top: 1px solid var(--line); vertical-align: middle; }
+.qtable thead th { border-top: 0; font: 500 12px/1.4 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
+.qtable td span { display: block; font: 12px var(--mono); color: var(--faint); }
+.qtable td code { background: none; padding: 0; color: var(--muted); }
+.qtable .st { font: 600 12px/1 var(--mono); letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; }
+.qtable tr.classical .st { color: #c2412f; } .qtable tr.pq .st { color: #23875a; }
+@media (prefers-color-scheme: dark) { .qtable tr.classical .st { color: var(--block); } .qtable tr.pq .st { color: var(--allow); } }
+.qtable tr.classical td:first-child { box-shadow: inset 3px 0 0 #e0604f; }
+.qchanges { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--ink); }
+.qchanges li { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.qchanges time { font: 12.5px var(--mono); color: var(--faint); margin-right: 12px; }
+.qchanges .pq { color: #23875a; font-weight: 600; } .qchanges .classical { color: #c2412f; font-weight: 600; }
+.qterm { background: var(--n4); color: var(--night-ink); }
+
 /* Pricing */
 .plans { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: stretch; }
 .plan { background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 32px; display: flex; flex-direction: column; }

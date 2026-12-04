@@ -1,0 +1,1665 @@
+{
+  "title": "Parole Quantum Exposure Index",
+  "url": "https://parole.sh/quantum",
+  "checked": "2026-12-04T04:31:00.846950Z",
+  "vantage_point": "London, UK",
+  "method": "TLS 1.3 ClientHello offering X25519MLKEM768 and X25519; the group the server picks is recorded.",
+  "summary": {
+    "scanned": 183,
+    "post_quantum": 144,
+    "classical": 39
+  },
+  "apis": [
+    {
+      "name": "GitHub",
+      "host": "github.com",
+      "category": "Code and packages",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.783574Z"
+    },
+    {
+      "name": "GitHub API",
+      "host": "api.github.com",
+      "category": "Code and packages",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.172800Z"
+    },
+    {
+      "name": "Stripe",
+      "host": "api.stripe.com",
+      "category": "Payments and commerce",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.570799Z"
+    },
+    {
+      "name": "Microsoft Graph",
+      "host": "graph.microsoft.com",
+      "category": "Productivity and data",
+      "status": "classical",
+      "group": "secp384r1",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:59.016279Z"
+    },
+    {
+      "name": "Microsoft Entra ID",
+      "host": "login.microsoftonline.com",
+      "category": "Identity and secrets",
+      "status": "classical",
+      "group": "secp384r1",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:55.323905Z"
+    },
+    {
+      "name": "Azure Resource Manager",
+      "host": "management.azure.com",
+      "category": "Cloud and hosting",
+      "status": "classical",
+      "group": "secp384r1",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:58.265679Z"
+    },
+    {
+      "name": "Slack",
+      "host": "slack.com",
+      "category": "Messaging and email",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:31:00.846950Z"
+    },
+    {
+      "name": "Slack webhooks",
+      "host": "hooks.slack.com",
+      "category": "Messaging and email",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:58.545742Z"
+    },
+    {
+      "name": "npm",
+      "host": "registry.npmjs.org",
+      "category": "Code and packages",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.2",
+      "checked_at": "2026-12-04T04:30:56.195884Z"
+    },
+    {
+      "name": "AWS Bedrock",
+      "host": "bedrock-runtime.us-east-1.amazonaws.com",
+      "category": "AI models",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:58.806833Z"
+    },
+    {
+      "name": "AWS Lambda",
+      "host": "lambda.us-east-1.amazonaws.com",
+      "category": "Cloud and hosting",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:58.089316Z"
+    },
+    {
+      "name": "Docker Hub",
+      "host": "registry-1.docker.io",
+      "category": "Code and packages",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:58.720174Z"
+    },
+    {
+      "name": "GitHub Container Registry",
+      "host": "ghcr.io",
+      "category": "Code and packages",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.359276Z"
+    },
+    {
+      "name": "Salesforce",
+      "host": "login.salesforce.com",
+      "category": "Productivity and data",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.571556Z"
+    },
+    {
+      "name": "Plaid",
+      "host": "production.plaid.com",
+      "category": "Payments and commerce",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.2",
+      "checked_at": "2026-12-04T04:30:57.729591Z"
+    },
+    {
+      "name": "SendGrid",
+      "host": "api.sendgrid.com",
+      "category": "Messaging and email",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.810975Z"
+    },
+    {
+      "name": "Mailgun",
+      "host": "api.mailgun.net",
+      "category": "Messaging and email",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.2",
+      "checked_at": "2026-12-04T04:30:57.194083Z"
+    },
+    {
+      "name": "Postmark",
+      "host": "api.postmarkapp.com",
+      "category": "Messaging and email",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:59.906367Z"
+    },
+    {
+      "name": "Airtable",
+      "host": "api.airtable.com",
+      "category": "Productivity and data",
+      "status": "classical",
+      "group": "secp256r1",
+      "tls": "TLS 1.2",
+      "checked_at": "2026-12-04T04:30:57.292461Z"
+    },
+    {
+      "name": "Segment",
+      "host": "api.segment.io",
+      "category": "Productivity and data",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.949820Z"
+    },
+    {
+      "name": "Alibaba DashScope",
+      "host": "dashscope.aliyuncs.com",
+      "category": "AI models",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:59.673473Z"
+    },
+    {
+      "name": "Anyscale",
+      "host": "api.anyscale.com",
+      "category": "AI models",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.829440Z"
+    },
+    {
+      "name": "AssemblyAI",
+      "host": "api.assemblyai.com",
+      "category": "AI models",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.719519Z"
+    },
+    {
+      "name": "Backblaze B2",
+      "host": "api.backblazeb2.com",
+      "category": "Cloud and hosting",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.733516Z"
+    },
+    {
+      "name": "Fly.io",
+      "host": "api.fly.io",
+      "category": "Cloud and hosting",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.416520Z"
+    },
+    {
+      "name": "Vultr",
+      "host": "api.vultr.com",
+      "category": "Cloud and hosting",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.769111Z"
+    },
+    {
+      "name": "Yarn registry",
+      "host": "registry.yarnpkg.com",
+      "category": "Code and packages",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.2",
+      "checked_at": "2026-12-04T04:30:59.194574Z"
+    },
+    {
+      "name": "Amazon SES",
+      "host": "email.us-east-1.amazonaws.com",
+      "category": "Messaging and email",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:55.366984Z"
+    },
+    {
+      "name": "Pusher",
+      "host": "api.pusherapp.com",
+      "category": "Messaging and email",
+      "status": "classical",
+      "group": "secp256r1",
+      "tls": "TLS 1.2",
+      "checked_at": "2026-12-04T04:31:00.282618Z"
+    },
+    {
+      "name": "SparkPost",
+      "host": "api.sparkpost.com",
+      "category": "Messaging and email",
+      "status": "classical",
+      "group": "secp256r1",
+      "tls": "TLS 1.2",
+      "checked_at": "2026-12-04T04:30:56.882964Z"
+    },
+    {
+      "name": "Vonage",
+      "host": "api.nexmo.com",
+      "category": "Messaging and email",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:58.045553Z"
+    },
+    {
+      "name": "Chargebee",
+      "host": "api.chargebee.com",
+      "category": "Payments and commerce",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.559603Z"
+    },
+    {
+      "name": "Razorpay",
+      "host": "api.razorpay.com",
+      "category": "Payments and commerce",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.030156Z"
+    },
+    {
+      "name": "Amplitude",
+      "host": "api2.amplitude.com",
+      "category": "Productivity and data",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:58.131203Z"
+    },
+    {
+      "name": "Honeycomb",
+      "host": "api.honeycomb.io",
+      "category": "Productivity and data",
+      "status": "classical",
+      "group": "secp256r1",
+      "tls": "TLS 1.2",
+      "checked_at": "2026-12-04T04:30:59.186903Z"
+    },
+    {
+      "name": "PagerDuty",
+      "host": "api.pagerduty.com",
+      "category": "Productivity and data",
+      "status": "classical",
+      "group": "secp256r1",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.221620Z"
+    },
+    {
+      "name": "Typeform",
+      "host": "api.typeform.com",
+      "category": "Productivity and data",
+      "status": "classical",
+      "group": "secp256r1",
+      "tls": "TLS 1.2",
+      "checked_at": "2026-12-04T04:31:00.007396Z"
+    },
+    {
+      "name": "Bluesky",
+      "host": "bsky.social",
+      "category": "Social and media",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:58.993443Z"
+    },
+    {
+      "name": "OpenWeather",
+      "host": "api.openweathermap.org",
+      "category": "Social and media",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.727490Z"
+    },
+    {
+      "name": "AI21",
+      "host": "api.ai21.com",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.471389Z"
+    },
+    {
+      "name": "Anthropic",
+      "host": "api.anthropic.com",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:55.260642Z"
+    },
+    {
+      "name": "Cerebras",
+      "host": "api.cerebras.ai",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.461332Z"
+    },
+    {
+      "name": "Cohere",
+      "host": "api.cohere.com",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.560023Z"
+    },
+    {
+      "name": "Cohere (legacy host)",
+      "host": "api.cohere.ai",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.942816Z"
+    },
+    {
+      "name": "Deepgram",
+      "host": "api.deepgram.com",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.758897Z"
+    },
+    {
+      "name": "DeepSeek",
+      "host": "api.deepseek.com",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.750892Z"
+    },
+    {
+      "name": "ElevenLabs",
+      "host": "api.elevenlabs.io",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.910519Z"
+    },
+    {
+      "name": "fal",
+      "host": "api.fal.ai",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.829579Z"
+    },
+    {
+      "name": "Fireworks AI",
+      "host": "api.fireworks.ai",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.419747Z"
+    },
+    {
+      "name": "Google Gemini",
+      "host": "generativelanguage.googleapis.com",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.537360Z"
+    },
+    {
+      "name": "Google Vertex AI",
+      "host": "aiplatform.googleapis.com",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.613023Z"
+    },
+    {
+      "name": "Groq",
+      "host": "api.groq.com",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.376917Z"
+    },
+    {
+      "name": "Hugging Face",
+      "host": "huggingface.co",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.279301Z"
+    },
+    {
+      "name": "Jina AI",
+      "host": "api.jina.ai",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.535846Z"
+    },
+    {
+      "name": "LangSmith",
+      "host": "api.smith.langchain.com",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.559524Z"
+    },
+    {
+      "name": "Mistral",
+      "host": "api.mistral.ai",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:55.205925Z"
+    },
+    {
+      "name": "Moonshot",
+      "host": "api.moonshot.ai",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.769074Z"
+    },
+    {
+      "name": "OpenAI",
+      "host": "api.openai.com",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.462228Z"
+    },
+    {
+      "name": "OpenRouter",
+      "host": "openrouter.ai",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.454145Z"
+    },
+    {
+      "name": "Perplexity",
+      "host": "api.perplexity.ai",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.445341Z"
+    },
+    {
+      "name": "Pinecone",
+      "host": "api.pinecone.io",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.432479Z"
+    },
+    {
+      "name": "Replicate",
+      "host": "api.replicate.com",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:58.616473Z"
+    },
+    {
+      "name": "Runway",
+      "host": "api.runwayml.com",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:59.146230Z"
+    },
+    {
+      "name": "Stability AI",
+      "host": "api.stability.ai",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.416850Z"
+    },
+    {
+      "name": "Together AI",
+      "host": "api.together.xyz",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.370266Z"
+    },
+    {
+      "name": "Voyage AI",
+      "host": "api.voyageai.com",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.479417Z"
+    },
+    {
+      "name": "Weights & Biases",
+      "host": "api.wandb.ai",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.450133Z"
+    },
+    {
+      "name": "xAI",
+      "host": "api.x.ai",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.636218Z"
+    },
+    {
+      "name": "AWS DynamoDB",
+      "host": "dynamodb.us-east-1.amazonaws.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.139784Z"
+    },
+    {
+      "name": "AWS S3",
+      "host": "s3.amazonaws.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.763550Z"
+    },
+    {
+      "name": "AWS STS",
+      "host": "sts.amazonaws.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.719398Z"
+    },
+    {
+      "name": "Cloudflare",
+      "host": "api.cloudflare.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.137516Z"
+    },
+    {
+      "name": "Convex",
+      "host": "api.convex.dev",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.455129Z"
+    },
+    {
+      "name": "DigitalOcean",
+      "host": "api.digitalocean.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:59.194477Z"
+    },
+    {
+      "name": "Fastly",
+      "host": "api.fastly.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:55.221071Z"
+    },
+    {
+      "name": "Firestore",
+      "host": "firestore.googleapis.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.557842Z"
+    },
+    {
+      "name": "Google Cloud Storage",
+      "host": "storage.googleapis.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.012713Z"
+    },
+    {
+      "name": "Google OAuth",
+      "host": "oauth2.googleapis.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.839768Z"
+    },
+    {
+      "name": "Heroku",
+      "host": "api.heroku.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:58.940108Z"
+    },
+    {
+      "name": "Hetzner Cloud",
+      "host": "api.hetzner.cloud",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.542342Z"
+    },
+    {
+      "name": "Linode",
+      "host": "api.linode.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.770887Z"
+    },
+    {
+      "name": "MongoDB Atlas",
+      "host": "cloud.mongodb.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:59.642835Z"
+    },
+    {
+      "name": "Neon",
+      "host": "console.neon.tech",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:55.173546Z"
+    },
+    {
+      "name": "Netlify",
+      "host": "api.netlify.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.337764Z"
+    },
+    {
+      "name": "ngrok",
+      "host": "api.ngrok.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:59.234500Z"
+    },
+    {
+      "name": "PlanetScale",
+      "host": "api.planetscale.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.768818Z"
+    },
+    {
+      "name": "Railway",
+      "host": "backboard.railway.app",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.912706Z"
+    },
+    {
+      "name": "Render",
+      "host": "api.render.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.506055Z"
+    },
+    {
+      "name": "Supabase",
+      "host": "api.supabase.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.420738Z"
+    },
+    {
+      "name": "Tailscale",
+      "host": "api.tailscale.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:31:00.071866Z"
+    },
+    {
+      "name": "Turso",
+      "host": "api.turso.tech",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.832765Z"
+    },
+    {
+      "name": "Upstash",
+      "host": "api.upstash.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.665839Z"
+    },
+    {
+      "name": "Vercel",
+      "host": "api.vercel.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.413578Z"
+    },
+    {
+      "name": "Bitbucket",
+      "host": "api.bitbucket.org",
+      "category": "Code and packages",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.610043Z"
+    },
+    {
+      "name": "Buildkite",
+      "host": "api.buildkite.com",
+      "category": "Code and packages",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.710348Z"
+    },
+    {
+      "name": "CircleCI",
+      "host": "circleci.com",
+      "category": "Code and packages",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:55.198172Z"
+    },
+    {
+      "name": "Codecov",
+      "host": "codecov.io",
+      "category": "Code and packages",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.022799Z"
+    },
+    {
+      "name": "crates.io",
+      "host": "crates.io",
+      "category": "Code and packages",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.911986Z"
+    },
+    {
+      "name": "GitLab",
+      "host": "gitlab.com",
+      "category": "Code and packages",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:55.218010Z"
+    },
+    {
+      "name": "Go module proxy",
+      "host": "proxy.golang.org",
+      "category": "Code and packages",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.844499Z"
+    },
+    {
+      "name": "JSR",
+      "host": "jsr.io",
+      "category": "Code and packages",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:58.896104Z"
+    },
+    {
+      "name": "Maven Central",
+      "host": "repo1.maven.org",
+      "category": "Code and packages",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.932472Z"
+    },
+    {
+      "name": "npms",
+      "host": "api.npms.io",
+      "category": "Code and packages",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.449799Z"
+    },
+    {
+      "name": "NuGet",
+      "host": "api.nuget.org",
+      "category": "Code and packages",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:59.139978Z"
+    },
+    {
+      "name": "Packagist",
+      "host": "packagist.org",
+      "category": "Code and packages",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.840063Z"
+    },
+    {
+      "name": "PyPI",
+      "host": "pypi.org",
+      "category": "Code and packages",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.195984Z"
+    },
+    {
+      "name": "PyPI uploads",
+      "host": "upload.pypi.org",
+      "category": "Code and packages",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.750893Z"
+    },
+    {
+      "name": "RubyGems",
+      "host": "rubygems.org",
+      "category": "Code and packages",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:55.206064Z"
+    },
+    {
+      "name": "Snyk",
+      "host": "app.snyk.io",
+      "category": "Code and packages",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:58.592704Z"
+    },
+    {
+      "name": "SonarCloud",
+      "host": "sonarcloud.io",
+      "category": "Code and packages",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:55.198274Z"
+    },
+    {
+      "name": "1Password",
+      "host": "my.1password.com",
+      "category": "Identity and secrets",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.557385Z"
+    },
+    {
+      "name": "Auth0",
+      "host": "auth0.com",
+      "category": "Identity and secrets",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.432090Z"
+    },
+    {
+      "name": "Bitwarden",
+      "host": "api.bitwarden.com",
+      "category": "Identity and secrets",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.505460Z"
+    },
+    {
+      "name": "Clerk",
+      "host": "api.clerk.com",
+      "category": "Identity and secrets",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.061745Z"
+    },
+    {
+      "name": "Doppler",
+      "host": "api.doppler.com",
+      "category": "Identity and secrets",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:55.230416Z"
+    },
+    {
+      "name": "Google accounts",
+      "host": "accounts.google.com",
+      "category": "Identity and secrets",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.620537Z"
+    },
+    {
+      "name": "Infisical",
+      "host": "app.infisical.com",
+      "category": "Identity and secrets",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.486538Z"
+    },
+    {
+      "name": "Okta",
+      "host": "developer.okta.com",
+      "category": "Identity and secrets",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:55.230666Z"
+    },
+    {
+      "name": "Stytch",
+      "host": "api.stytch.com",
+      "category": "Identity and secrets",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.524891Z"
+    },
+    {
+      "name": "WorkOS",
+      "host": "api.workos.com",
+      "category": "Identity and secrets",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.434100Z"
+    },
+    {
+      "name": "Ably",
+      "host": "rest.ably.io",
+      "category": "Messaging and email",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:55.209020Z"
+    },
+    {
+      "name": "Brevo",
+      "host": "api.brevo.com",
+      "category": "Messaging and email",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:31:00.041851Z"
+    },
+    {
+      "name": "Customer.io",
+      "host": "track.customer.io",
+      "category": "Messaging and email",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.912444Z"
+    },
+    {
+      "name": "Discord",
+      "host": "discord.com",
+      "category": "Messaging and email",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:58.422170Z"
+    },
+    {
+      "name": "Intercom",
+      "host": "api.intercom.io",
+      "category": "Messaging and email",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:58.762080Z"
+    },
+    {
+      "name": "Knock",
+      "host": "api.knock.app",
+      "category": "Messaging and email",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.697467Z"
+    },
+    {
+      "name": "Mailchimp",
+      "host": "api.mailchimp.com",
+      "category": "Messaging and email",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.697997Z"
+    },
+    {
+      "name": "Novu",
+      "host": "api.novu.co",
+      "category": "Messaging and email",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.911636Z"
+    },
+    {
+      "name": "OneSignal",
+      "host": "onesignal.com",
+      "category": "Messaging and email",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.499115Z"
+    },
+    {
+      "name": "Resend",
+      "host": "api.resend.com",
+      "category": "Messaging and email",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:58.933289Z"
+    },
+    {
+      "name": "Telegram",
+      "host": "api.telegram.org",
+      "category": "Messaging and email",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.866191Z"
+    },
+    {
+      "name": "Twilio",
+      "host": "api.twilio.com",
+      "category": "Messaging and email",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:58.996340Z"
+    },
+    {
+      "name": "Adyen",
+      "host": "checkout-test.adyen.com",
+      "category": "Payments and commerce",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:58.897757Z"
+    },
+    {
+      "name": "Braintree",
+      "host": "api.braintreegateway.com",
+      "category": "Payments and commerce",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.557506Z"
+    },
+    {
+      "name": "Checkout.com",
+      "host": "api.checkout.com",
+      "category": "Payments and commerce",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.918811Z"
+    },
+    {
+      "name": "Coinbase",
+      "host": "api.coinbase.com",
+      "category": "Payments and commerce",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.465611Z"
+    },
+    {
+      "name": "GoCardless",
+      "host": "api.gocardless.com",
+      "category": "Payments and commerce",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.325454Z"
+    },
+    {
+      "name": "Lemon Squeezy",
+      "host": "api.lemonsqueezy.com",
+      "category": "Payments and commerce",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.910519Z"
+    },
+    {
+      "name": "Mollie",
+      "host": "api.mollie.com",
+      "category": "Payments and commerce",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.505148Z"
+    },
+    {
+      "name": "Paddle",
+      "host": "api.paddle.com",
+      "category": "Payments and commerce",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.441391Z"
+    },
+    {
+      "name": "PayPal",
+      "host": "api.paypal.com",
+      "category": "Payments and commerce",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.086441Z"
+    },
+    {
+      "name": "Recurly",
+      "host": "api.recurly.com",
+      "category": "Payments and commerce",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.376723Z"
+    },
+    {
+      "name": "Shopify",
+      "host": "api.shopify.com",
+      "category": "Payments and commerce",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:58.827805Z"
+    },
+    {
+      "name": "Square",
+      "host": "connect.squareup.com",
+      "category": "Payments and commerce",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.440528Z"
+    },
+    {
+      "name": "Wise",
+      "host": "api.wise.com",
+      "category": "Payments and commerce",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.414752Z"
+    },
+    {
+      "name": "Asana",
+      "host": "app.asana.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:59.120927Z"
+    },
+    {
+      "name": "Atlassian",
+      "host": "api.atlassian.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.419879Z"
+    },
+    {
+      "name": "Box",
+      "host": "api.box.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:55.200361Z"
+    },
+    {
+      "name": "Calendly",
+      "host": "api.calendly.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:55.178264Z"
+    },
+    {
+      "name": "ClickUp",
+      "host": "api.clickup.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.432523Z"
+    },
+    {
+      "name": "Contentful",
+      "host": "api.contentful.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.453634Z"
+    },
+    {
+      "name": "Datadog",
+      "host": "api.datadoghq.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:58.020050Z"
+    },
+    {
+      "name": "Dropbox",
+      "host": "api.dropboxapi.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:58.948371Z"
+    },
+    {
+      "name": "Figma",
+      "host": "api.figma.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.419991Z"
+    },
+    {
+      "name": "Google Docs",
+      "host": "docs.googleapis.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.462203Z"
+    },
+    {
+      "name": "Google Maps",
+      "host": "maps.googleapis.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:59.178921Z"
+    },
+    {
+      "name": "Google Sheets",
+      "host": "sheets.googleapis.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:55.193475Z"
+    },
+    {
+      "name": "Grafana Cloud",
+      "host": "grafana.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.505912Z"
+    },
+    {
+      "name": "HubSpot",
+      "host": "api.hubapi.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.719146Z"
+    },
+    {
+      "name": "LaunchDarkly",
+      "host": "app.launchdarkly.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:59.224926Z"
+    },
+    {
+      "name": "Linear",
+      "host": "api.linear.app",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.467604Z"
+    },
+    {
+      "name": "Mapbox",
+      "host": "api.mapbox.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.414726Z"
+    },
+    {
+      "name": "Miro",
+      "host": "api.miro.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.481133Z"
+    },
+    {
+      "name": "Mixpanel",
+      "host": "api.mixpanel.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.780213Z"
+    },
+    {
+      "name": "monday.com",
+      "host": "api.monday.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:58.145260Z"
+    },
+    {
+      "name": "New Relic",
+      "host": "api.newrelic.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.704206Z"
+    },
+    {
+      "name": "Notion",
+      "host": "api.notion.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:59.300486Z"
+    },
+    {
+      "name": "PostHog",
+      "host": "us.i.posthog.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:59.025413Z"
+    },
+    {
+      "name": "Sanity",
+      "host": "api.sanity.io",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.014401Z"
+    },
+    {
+      "name": "Sentry",
+      "host": "sentry.io",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.104196Z"
+    },
+    {
+      "name": "Trello",
+      "host": "api.trello.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.739126Z"
+    },
+    {
+      "name": "Webflow",
+      "host": "api.webflow.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.157929Z"
+    },
+    {
+      "name": "WordPress.com",
+      "host": "public-api.wordpress.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.425725Z"
+    },
+    {
+      "name": "Zapier",
+      "host": "hooks.zapier.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:55.209007Z"
+    },
+    {
+      "name": "Zoom",
+      "host": "api.zoom.us",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.809937Z"
+    },
+    {
+      "name": "LinkedIn",
+      "host": "api.linkedin.com",
+      "category": "Social and media",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:59.940924Z"
+    },
+    {
+      "name": "Meta Graph",
+      "host": "graph.facebook.com",
+      "category": "Social and media",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.570434Z"
+    },
+    {
+      "name": "Pinterest",
+      "host": "api.pinterest.com",
+      "category": "Social and media",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:57.682055Z"
+    },
+    {
+      "name": "Reddit",
+      "host": "oauth.reddit.com",
+      "category": "Social and media",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:55.221319Z"
+    },
+    {
+      "name": "Spotify",
+      "host": "api.spotify.com",
+      "category": "Social and media",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:56.465879Z"
+    },
+    {
+      "name": "Twitch",
+      "host": "api.twitch.tv",
+      "category": "Social and media",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:58.066002Z"
+    },
+    {
+      "name": "X",
+      "host": "api.x.com",
+      "category": "Social and media",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:59.969699Z"
+    },
+    {
+      "name": "YouTube Data",
+      "host": "youtube.googleapis.com",
+      "category": "Social and media",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:30:55.217812Z"
+    }
+  ],
+  "changes": [],
+  "history": "https://parole.sh/quantum-history.json",
+  "updated": "daily",
+  "licence": "CC BY 4.0, credit parole.sh"
+}

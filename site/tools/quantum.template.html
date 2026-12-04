@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Quantum Exposure Index: {{CL}} of {{N}} APIs aren't quantum-safe · Parole</title>
+  <meta name="description" content="Which APIs negotiate post-quantum key exchange? {{PQ}} of {{N}} popular APIs do. {{CL}} still use classical key exchange that can be recorded now and decrypted later: {{CLASSICAL_LIST}}." />
+  <meta name="color-scheme" content="light dark" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="{{CL}} of {{N}} popular APIs aren't quantum-safe" />
+  <meta property="og:description" content="Live check of the APIs AI coding agents call most, {{DAY}}. Including {{CLASSICAL_LIST}}." />
+  <meta property="og:url" content="https://parole.sh/quantum" />
+  <meta property="og:image" content="https://parole.sh/og-quantum.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://parole.sh/og-quantum.png" />
+  <link rel="canonical" href="https://parole.sh/quantum" />
+  <link rel="alternate" type="text/markdown" href="https://parole.sh/quantum.md" title="This index as Markdown" />
+  <link rel="alternate" type="application/json" href="https://parole.sh/quantum.json" title="This index as JSON" />
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"Dataset","name":"Parole Quantum Exposure Index","description":"Which popular APIs negotiate post-quantum (X25519MLKEM768) TLS key exchange, checked {{DAY}}.","url":"https://parole.sh/quantum","license":"https://creativecommons.org/licenses/by/4.0/","dateModified":"{{WHEN}}","creator":{"@type":"Organization","name":"Parole","url":"https://parole.sh"},"distribution":[{"@type":"DataDownload","encodingFormat":"application/json","contentUrl":"https://parole.sh/quantum.json"}]}
+  </script>
+  <link rel="icon" href="./favicon.ico" sizes="any" />
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <section class="night hero qhero">
+    <div class="bars" aria-hidden="true"></div>
+    <div class="wrap">
+      <header class="nav on-night">
+        <a class="mark" href="./"><svg viewBox="0 0 22 22" aria-hidden="true"><defs> <mask id="pm"> <rect width="22" height="22" fill="#fff"/> <circle cx="8.4" cy="12.2" r="1.25" fill="#000"/> <circle cx="13.6" cy="12.2" r="1.25" fill="#000"/> <g stroke="#000" stroke-width="2.5"> <line x1="4.9" y1="0" x2="4.9" y2="22"/> <line x1="11" y1="8.6" x2="11" y2="22"/> <line x1="17.1" y1="0" x2="17.1" y2="22"/> </g> </mask> </defs> <g mask="url(#pm)"> <rect x="2.6" y="7.2" width="16.8" height="10.4" rx="3" fill="currentColor"/> <line x1="11" y1="7.2" x2="11" y2="4.6" stroke="currentColor" stroke-width="1.4"/> <circle cx="11" cy="4" r="1.3" fill="currentColor"/> </g> <g stroke="currentColor" stroke-width="1.3" stroke-linecap="round"> <line x1="4.9" y1="2.4" x2="4.9" y2="19.8"/> <line x1="11" y1="9.6" x2="11" y2="19.8"/> <line x1="17.1" y1="2.4" x2="17.1" y2="19.8"/> </g></svg>
+          parole
+        </a>
+        <nav class="nav-links">
+          <a href="./#how">How it works</a>
+          <a href="#table">The index</a>
+          <a href="./#pricing">Pricing</a>
+        </nav>
+      </header>
+      <p class="eyebrow">Quantum Exposure Index · {{DAY}}</p>
+      <h1>{{CL}} of {{N}} popular APIs <em>aren't quantum&#8209;safe.</em></h1>
+      <p class="lede">Traffic protected by classical key exchange can be <strong>recorded today and read once quantum computers can break it</strong>. Every API key sent that way stays exposed for as long as the key is valid. We checked the APIs AI coding agents call most.</p>
+      <div class="qstats">
+        <div><b>{{N}}</b><span>APIs checked</span></div>
+        <div class="ok"><b>{{PQ}}</b><span>quantum-safe</span></div>
+        <div class="bad"><b>{{CL}}</b><span>still classical</span></div>
+        <div class="mix"><b>{{MIXED}}</b><span>mixed</span></div>
+      </div>
+      <div class="cta">
+        <a class="btn btn-primary" href="{{SHARE}}" target="_blank" rel="noopener">Share the index</a>
+        <a class="btn btn-ghost" href="#yours">Check your own keys</a>
+        <a class="btn btn-ghost" href="./quantum.json">Data (JSON)</a>
+      </div>
+    </div>
+  </section>
+
+  <main class="wrap">
+    <section class="block" id="table">
+      <div class="head">
+        <div>
+          <p class="eyebrow"><span class="n">01</span> The index</p>
+          <h2>Who's ready, <em>and who isn't.</em></h2>
+        </div>
+        <p class="sub">Checked {{DAY}} from {{WHERE}}, and re-checked every day. The classical ones are at the top.</p>
+      </div>
+      <div class="compare-wrap">
+        <table class="qtable">
+          <thead><tr><th scope="col">API</th><th scope="col">Category</th><th scope="col">Status</th><th scope="col">Key exchange</th><th scope="col">TLS</th></tr></thead>
+          <tbody>
+{{ROWS}}
+          </tbody>
+        </table>
+      </div>
+      <p class="also">Method: a TLS 1.3 ClientHello offering the hybrid post-quantum group X25519MLKEM768 alongside classical X25519; we record the group each server chooses. Every API is checked three times per run; &ldquo;Mixed&rdquo; means its servers disagreed (some support post-quantum, some don&rsquo;t). Results vary by region and CDN edge, and change as providers roll out support. Data is CC BY 4.0: <a href="./quantum.json">quantum.json</a>, <a href="./quantum.md">quantum.md</a>.</p>
+    </section>
+
+    <section class="block" id="changes">
+      <div class="head">
+        <div>
+          <p class="eyebrow"><span class="n">02</span> Changes</p>
+          <h2>Who's <em>switching.</em></h2>
+        </div>
+        <p class="sub">Every API on this page is checked daily. When one changes its key exchange, it shows up here, and in <a href="./quantum-history.json">the history</a>.</p>
+      </div>
+      {{CHANGES}}
+    </section>
+
+    <section class="block" id="why">
+      <div class="head">
+        <div>
+          <p class="eyebrow"><span class="n">03</span> Why it matters</p>
+          <h2>Harvest now, <em>decrypt later.</em></h2>
+        </div>
+        <p class="sub">An attacker who records your traffic today doesn't need a quantum computer today. They only need one before your key expires, and API keys often live for years.</p>
+      </div>
+      <dl class="stops">
+        <div><dt>What's at risk</dt><dd>Every request carries its API key in a header. On a classical connection, a recording of that request is a recording of the key.</dd></div>
+        <div><dt>What fixes it</dt><dd>Hybrid key exchange (X25519MLKEM768) combines a classical and a post-quantum algorithm, so breaking it needs both to fail. The API provider has to turn it on.</dd></div>
+        <div><dt>What you can do now</dt><dd>Rotate keys for classical APIs often, prefer short-lived tokens, and ask those providers when they'll support post-quantum TLS.</dd></div>
+      </dl>
+    </section>
+
+    <section class="block" id="yours">
+      <div class="head">
+        <div>
+          <p class="eyebrow"><span class="n">04</span> Your keys</p>
+          <h2>Which of <em>your</em> keys are exposed?</h2>
+        </div>
+        <p class="sub">Parole sees every request your agent makes, so it can tell you which of your own keys travel over classical key exchange, from real traffic.</p>
+      </div>
+<pre class="term qterm"><span class="p">$</span> cargo install parole
+<span class="p">$</span> parole pq scan            <span class="c"># any API, right now</span>
+<span class="p">$</span> parole pq report          <span class="c"># your keys, from your agent's real traffic</span></pre>
+      <p class="also">Parole also seals its own vault with hybrid ML-KEM-1024 + X25519 and signs its audit log with ML-DSA-87 + Ed25519. It doesn't claim FIPS validation or CNSA 2.0 certification. <a href="./">See what else it does.</a></p>
+    </section>
+
+    <footer>
+      <span class="sign">parole</span>
+      <nav>
+        <a href="./">Home</a>
+        <a href="mailto:support@parole.sh">support@parole.sh</a>
+        <a href="./terms">Terms</a>
+        <a href="./llms.txt">llms.txt</a>
+      </nav>
+    </footer>
+  </main>
+</body>
+</html>

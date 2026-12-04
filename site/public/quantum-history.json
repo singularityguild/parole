@@ -1,0 +1,12 @@
+{
+ "first_scan": "2026-12-04",
+ "scans": 1,
+ "changes": [],
+ "daily": [
+  {
+   "date": "2026-12-04",
+   "post_quantum": 144,
+   "classical": 39
+  }
+ ]
+}
