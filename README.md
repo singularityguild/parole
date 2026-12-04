@@ -85,10 +85,12 @@ parole doctor                # pass/warn/fail checks and a grade: unsafe / basic
 parole setup claude          # print how to wire a client to Parole (claude, codex, gemini, opencode, cursor, windsurf)
 parole setup claude --shell  # typing `claude` now starts it under `parole run` (undo: --remove)
 parole setup cursor --mcp    # register Parole's MCP server in the client's config (merged, backup kept)
+parole setup claude --native-mask  # also turn on Claude Code's own credential mask mode for your phantoms
 ```
 
 - **`parole check [PATHS…] [--agents] [--json]`** looks for every vaulted key in every encoding the proxy blocks (raw, hex, percent-encoded, base64/base64url at all three alignments) and for provider key shapes (Anthropic, OpenAI, GitHub, AWS access key + nearby secret, Stripe live, Slack, Google, PEM private keys, high-entropy `*_KEY`/`*_TOKEN`/`*_SECRET` assignments). It reports file, line, secret name or key shape, encoding and a preview such as `sk-ant…(108 chars)`, **never the value**. Phantoms are ignored. It skips `.git`, `target`, `node_modules` and files over 50 MB, and exits 1 if anything is found. Inside `parole run` the vault is hidden, so only key shapes are checked.
-- **`parole doctor [--json] [--fast]`** checks the vault, unvaulted keys in `./.env*` (names only), a trusted `parole.toml`, the daemon and egress mode, the sandbox, the MITM CA (and whether macOS trusts it), whether this shell is inside `parole run`, the audit ledger, and agent transcripts (`--fast` skips that scan). Every problem comes with the command that fixes it.
+- **`parole doctor [--json] [--fast]`** checks the vault, unvaulted keys in `./.env*` (names only), a trusted `parole.toml`, the daemon and egress mode, the sandbox, the MITM CA (and whether macOS trusts it), whether this shell is inside `parole run`, the audit ledger, agent transcripts (`--fast` skips that scan), and whether Claude Code's credential mask mode is on (informational). Every problem comes with the command that fixes it.
+- **`parole setup claude --native-mask`** enables Claude Code's built-in `sandbox.credentials` mask mode for every vaulted variable, with `injectHosts` set to that secret's exact pinned hosts, plus `sandbox.enabled`, `network.tlsTerminate` and those hosts in `network.allowedDomains`. It writes `~/.claude/settings.json` (Claude Code ignores mask entries in a project's `.claude/settings.json`), merged, backed up to `settings.json.parole-bak`, and idempotent; `--print` previews, `--remove` undoes. AWS keys and secrets pinned only to wildcard hosts are left out. Use it together with `parole run -- claude`, so what Claude Code masks is a phantom, not a real key. Comparison and caveats: [docs/vs-claude-code.md](docs/vs-claude-code.md).
 - **`parole setup <client>`** prints what to do; `--mcp` registers `parole mcp-serve` (`claude mcp add` when the CLI is installed, else `.mcp.json`; `~/.cursor/mcp.json`, `~/.codeium/windsurf/mcp_config.json`, `~/.codex/config.toml`, `~/.gemini/settings.json`, `~/.config/opencode/opencode.json`), keeping other entries and writing `<file>.parole-bak` first; `--shell` adds a marked block to `~/.zshrc` or `~/.bashrc`; `--print` shows the snippets without writing. GUI IDEs (Cursor, Windsurf) are launched with `parole run --no-sandbox -- <app>`: they get the proxy and fake keys, **not** the sandbox. Claude Code users can also install the plugin: `/plugin marketplace add singularityguild/parole-plugin`.
 - **`parole mcp-serve`** is a stdio MCP server (protocol 2025-06-18) whose tools return no key values: `parole_status`, `parole_list_secrets` (names, providers, pinned hosts, phantom state of `.env`), `parole_doctor`, `parole_check`, and `parole_explain`, which turns a blocked request into an explanation and the command the *user* can run (for example `parole egress allow <host>`). No tool changes any setting.
 
@@ -167,6 +169,9 @@ touchid_on_unbounded_write = true # Touch ID on DELETE/PATCH /rest/v1/<table> wi
 
 [resend]
 allowed_to_domains = ["mycompany.com"]
+
+[tls]
+prefer_cnsa = false # true: offer SecP384r1MLKEM1024 (P-384 + ML-KEM-1024) before X25519MLKEM768 upstream; restart paroled after changing
 ```
 
 ## Quantum Exposure: Which of Your Keys Can Be Harvested Now?
@@ -175,8 +180,11 @@ Traffic recorded today can be decrypted once quantum attacks are practical ("har
 
 ```bash
 parole pq scan      # which key exchange each agent API negotiates right now
+parole pq scan --cnsa  # offer only SecP384r1MLKEM1024 / MLKEM1024: which servers accept them
 parole pq report    # per key, from the signed audit log: post-quantum vs. classical requests
 ```
+
+Upstream, Parole offers `X25519MLKEM768` first (what most servers deploy), then `SecP384r1MLKEM1024` (ECDH P-384 + ML-KEM-1024, the hybrid built from CNSA-suite algorithms), then `MLKEM1024`, then classical `X25519`, `P-384`, `P-256`. `[tls] prefer_cnsa = true` swaps the first two. The scan and report recognise `X25519MLKEM768`, `SecP256r1MLKEM768` and `SecP384r1MLKEM1024` as post-quantum. rustls has no built-in `SecP384r1MLKEM1024`, so Parole implements it (draft-ietf-tls-ecdhe-mlkem, codepoint `0x11ED`); it is tested against OpenSSL 3.5 in both directions.
 
 ```
 KEY                        REQUESTS       PQ  CLASSICAL  HOSTS
@@ -188,7 +196,8 @@ On 3 December 2026, from one Mac, the model APIs (Anthropic, OpenAI, Gemini, Mis
 
 - Every audit entry records the key exchange its request used, and `parole watch` flags a host that stops negotiating post-quantum (`PQ-DOWN`).
 - You cannot make GitHub's servers post-quantum. You can make a captured key worthless: give keys that travel over classical key exchange short lifetimes, or rotate them.
-- Everything Parole signs or seals is **hybrid**: the vault uses `ML-KEM-1024` + `X25519`, and every audit entry carries both an `ML-DSA-87` and an `Ed25519` signature. Breaking it needs both the lattice math and the elliptic-curve math to fail. That matters now: the NSA's 2 December 2026 advisory followed AI-assisted research that, by press accounts, weakens confidence in the lattice math behind ML-KEM and ML-DSA (no practical break).
+- Everything Parole signs or seals is **hybrid**: the vault uses `ML-KEM-1024` + `X25519`, and every audit entry carries an `ML-DSA-87` and an `Ed25519` signature. The audit log's security claim rests on **ML-DSA-87**: every entry must carry a valid one. Ed25519 is defence in depth against a flaw in the young ML-DSA implementation, not a guarantee: it does not resist a quantum attacker, and NSA advisory PP-26-4956 ("Immediate Actions to Push Toward Post-Quantum", December 2026) lists curves other than P-384/P-521 among the algorithms to replace. Some cryptographers read that as a hint that X25519, Ed25519 and P-256 are weakened; that is unconfirmed. `parole audit enable-p384` adds an ECDSA P-384 signature to new entries as a further classical layer; older entries keep verifying.
+- The local MITM CA and every leaf certificate it issues use **ECDSA P-384 with SHA-384** (they always have). `parole ca status` shows it; `parole ca rotate` replaces the CA explicitly (paroled must be stopped; it prints how to re-trust the new root). Parole never regenerates the CA on its own.
 
 ## Native macOS Menu Bar App (`Parole.app`)
 
@@ -203,7 +212,7 @@ open dist/Parole.app
 
 ### Cryptographic Footnote
 
-Vault envelopes use hybrid `ML-KEM-1024` + `X25519` + `HKDF-SHA-384` + `AES-256-GCM` (`mlock`ed in RAM), audit entries are signed with `ML-DSA-87` + `Ed25519` (hybrid) over a `SHA-384` hash chain, offline `Parole.app` licenses with `ML-DSA-87`, and upstream TLS 1.3 offers `X25519MLKEM768` hybrid key exchange. These are CNSA 2.0 algorithms used in hybrid mode; Parole is not a validated FIPS module and does not claim CNSA 2.0 compliance. None of the local sandbox guarantees depend on post-quantum primitives; they protect stored vaults, the audit log and recorded traffic.
+Vault envelopes use hybrid `ML-KEM-1024` + `X25519` + `HKDF-SHA-384` + `AES-256-GCM` (`mlock`ed in RAM), audit entries are signed with `ML-DSA-87` (the security claim) + `Ed25519` (defence in depth; optional ECDSA P-384 too) over a `SHA-384` hash chain, offline `Parole.app` licenses with `ML-DSA-87`, the local MITM CA and its leaves use ECDSA P-384 / SHA-384, and upstream TLS 1.3 offers `X25519MLKEM768` and `SecP384r1MLKEM1024` hybrid key exchange. The post-quantum parts are CNSA 2.0 algorithms used in hybrid mode; Parole is not a validated FIPS module and does not claim CNSA 2.0 compliance. None of the local sandbox guarantees depend on post-quantum primitives; they protect stored vaults, the audit log and recorded traffic.
 
 ## License
 

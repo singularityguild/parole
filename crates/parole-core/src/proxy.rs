@@ -7,8 +7,8 @@ use crate::policy::{
     evaluate_egress_policy, evaluate_l7_policy, LeaseManager, MutationRateTracker,
     ParolePolicyConfig, PolicyVerdict,
 };
-use crate::pq::{probe_host, probe_roots, PqHostCache, ProbeChange};
-use crate::pqc::parole_pq_tls_provider;
+use crate::pq::{probe_host_with, probe_roots, PqHostCache, ProbeChange};
+use crate::pqc::{parole_tls_provider, KxPreference};
 use crate::signer::{
     inspect_and_inject_request_with, scrub_response, scrub_text_slice, CredentialTransform,
 };
@@ -68,6 +68,8 @@ pub struct BrokerState {
     /// Key exchange each upstream host negotiates (see `pq.rs`)
     pub pq_hosts: PqHostCache,
     pq_probe_roots: Arc<RootCertStore>,
+    /// Upstream key-exchange order, fixed at startup from `[tls] prefer_cnsa`
+    pub kx_preference: KxPreference,
     /// Remote agents allowed on authenticated remote listeners (`agents.rs`)
     pub agents: AgentRegistry,
 }
@@ -92,8 +94,10 @@ impl BrokerState {
                 .context("failed to add custom root cert to upstream client")?;
         }
 
-        // Use CNSA 2.0 / Post-Quantum Hybrid TLS 1.3 (`TLS13_AES_256_GCM_SHA384` + `X25519MLKEM768`)
-        let tls_cfg = rustls::ClientConfig::builder_with_provider(parole_pq_tls_provider())
+        // Post-quantum hybrid TLS 1.3: `TLS13_AES_256_GCM_SHA384` with `X25519MLKEM768` and
+        // `SecP384r1MLKEM1024` (order from `[tls] prefer_cnsa`), classical ECDHE as fallback.
+        let kx_preference = policy.tls.kx_preference();
+        let tls_cfg = rustls::ClientConfig::builder_with_provider(parole_tls_provider(kx_preference))
             .with_safe_default_protocol_versions()?
             .with_root_certificates(root_store)
             .with_no_client_auth();
@@ -124,6 +128,7 @@ impl BrokerState {
             dns_overrides: RwLock::new(BTreeMap::new()),
             pq_hosts: PqHostCache::new(),
             pq_probe_roots,
+            kx_preference,
             agents,
         })
     }
@@ -141,8 +146,9 @@ impl BrokerState {
             let state = self.clone();
             let host_owned = host.to_string();
             let roots = self.pq_probe_roots.clone();
+            let pref = self.kx_preference;
             let task = async move {
-                let probe = probe_host(&host_owned, addr, roots).await;
+                let probe = probe_host_with(&host_owned, addr, roots, pref).await;
                 if let ProbeChange::Downgraded { from, to } = state.pq_hosts.record(probe) {
                     state.emit(WiretapEvent {
                         timestamp: Utc::now(),
@@ -1252,7 +1258,9 @@ async fn forward_to_override_addr(
         root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         root_store.add(state.ca.ca_cert_der())?;
 
-        let tls_cfg = rustls::ClientConfig::builder_with_provider(parole_pq_tls_provider())
+        let tls_cfg = rustls::ClientConfig::builder_with_provider(parole_tls_provider(
+            state.kx_preference,
+        ))
             .with_safe_default_protocol_versions()?
             .with_root_certificates(root_store)
             .with_no_client_auth();

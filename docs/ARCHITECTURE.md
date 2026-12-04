@@ -36,6 +36,8 @@ This document describes the internal architecture, file formats, IPC protocol, a
 │  6. Prompts native macOS Touch ID (`LocalAuthentication`) when gated    │
 │     -> mints revocable 60-second `CapabilityLease`                      │
 │  7. Connects upstream over TLS 1.3 offering `X25519MLKEM768` (`0x11ec`) │
+│     then `SecP384r1MLKEM1024` (`0x11ed`; first if `[tls] prefer_cnsa`), │
+│     `MLKEM1024`, then classical X25519 / P-384 / P-256                  │
 │  8. Scrubs echoed real secrets from responses (including `gzip`,        │
 │     `deflate`, and 0ms line-buffered `text/event-stream` SSE streams)   │
 │  9. Appends `SHA-384` + `ML-DSA-87` + `Ed25519` signed audit entry      │
@@ -59,6 +61,8 @@ Note: macOS limits `AF_UNIX` `sun_path` to 104 bytes; keep custom `--home` paths
 ├── ca-bundle.pem           # System root bundle (/etc/ssl/cert.pem) + Parole Root CA
 ├── audit_mldsa87.pub       # Public ML-DSA-87 audit verification key (base64)
 ├── audit_ed25519.pub       # Public Ed25519 hybrid audit verification key (base64)
+├── audit_ecdsa_p384.pub    # Optional (`parole audit enable-p384`): ECDSA P-384 public key (base64, SEC1 uncompressed)
+├── ca.crt.pem.retired-*    # Old roots kept by `parole ca rotate` (their keys are deleted)
 ├── audit.jsonl             # Append-only signed audit log (read-only inside sandbox)
 ├── parole.toml             # Global L7 & egress policy (read-only inside sandbox)
 ├── pro_license.json        # Optional activated Parole.app lifetime license
@@ -68,7 +72,8 @@ Note: macOS limits `AF_UNIX` `sun_path` to 104 bytes; keep custom `--home` paths
 │   ├── vault.enc           # 0600 — Encrypted secrets envelope (v2)
 │   ├── ca.key.pem          # 0600 — Private key for local MITM Root CA
 │   ├── audit_mldsa87.sk    # 0600 — ML-DSA-87 audit signing key
-│   ├── audit_ed25519.sk    # 0600 — Ed25519 audit signing key
+│   ├── audit_ed25519.pk8   # 0600 — Ed25519 audit signing key (PKCS#8, base64)
+│   ├── audit_ecdsa_p384.pk8# 0600 — optional ECDSA P-384 audit signing key (PKCS#8, base64)
 │   ├── audit.tip           # 0600 — Latest (seq, sha384) anchor to detect tail truncation
 │   ├── trusted_policies    # SHA-384 allowlist of user-approved project `parole.toml` files
 │   ├── agent_tokens.json   # 0600 — remote agents: name, SHA-384 of token, allowed secrets, egress
@@ -112,10 +117,16 @@ Remote listeners (`--listen`, `[remote] listen` in the global `parole.toml` only
 
 ### 4.2 Hybrid Tamper-Evident Audit Ledger (`audit.rs`)
 - Canonical string per entry: `"{seq}|{prev_hash_sha384}|{event_json}"` -> `entry_hash_sha384 = hex(SHA384(canonical))`.
-- Dual-signed over `entry_hash_sha384.as_bytes()` with:
-  1. **NIST FIPS 204 `ML-DSA-87`** (`context = b"parole.cnsa2.audit.mldsa87.v1"`)
-  2. **Ed25519** (`domain_prefix || entry_hash_sha384`)
-- `verify_audit_ledger` verifies **both** signatures on every row, verifies hash-chain continuity from genesis (`96` zeros), and checks `vault/audit.tip` so truncating the end of `audit.jsonl` or deleting `audit.jsonl` is caught immediately.
+- Signed over `entry_hash_sha384.as_bytes()` with:
+  1. **NIST FIPS 204 `ML-DSA-87`** (`context = b"parole.cnsa2.audit.mldsa87.v1"`): required on every entry; the security claim rests on it.
+  2. **Ed25519** (`b"parole.audit.ed25519.v1|" || entry_hash_sha384`): defence in depth.
+  3. Optional **ECDSA P-384 / SHA-384** (`b"parole.audit.ecdsa-p384.v1|" || entry_hash_sha384`, fixed 96-byte `r||s`, field `ecdsa_p384_sig_b64`, `signature_alg = "ML-DSA-87+Ed25519+ECDSA-P384/SHA-384"`) after `parole audit enable-p384`: defence in depth.
+- `verify_audit_ledger` verifies every signature present on every row, requires Ed25519 (and P-384) on every entry after the first one that has it (so it cannot be stripped from the tail), verifies hash-chain continuity from genesis (`96` zeros), and checks `vault/audit.tip` so truncating the end of `audit.jsonl` or deleting `audit.jsonl` is caught immediately.
+
+### 4.2b Local MITM CA (`tls.rs`) and upstream key exchange (`pqc.rs`)
+- Root and per-host leaves: **ECDSA P-384 / SHA-384** (`rcgen::PKCS_ECDSA_P384_SHA384`); leaves are `DigitalSignature` + `serverAuth` with an Authority Key Identifier. `load_or_init` always reuses an existing `ca.crt.pem` + `vault/ca.key.pem`; `MitmCertificateAuthority::rotate` (`parole ca rotate`, refused while `paroled` answers a `Ping`) is the only path that replaces them.
+- `SecP384r1MLKEM1024` (`0x11ED`, draft-ietf-tls-ecdhe-mlkem): client share = P-384 uncompressed point (97 B) || ML-KEM-1024 `ek` (1568 B); server share = P-384 point (97 B) || ML-KEM-1024 ciphertext (1568 B); shared secret = ECDH (48 B) || ML-KEM (32 B). The P-384 half is exposed through `hybrid_component()`, so rustls also offers plain `secp384r1` for free. Interop-tested with OpenSSL 3.5 (`tests/post_quantum.rs`, skipped when OpenSSL lacks the group).
+- `KxPreference`: `Compatible` (default) `X25519MLKEM768, SecP384r1MLKEM1024, MLKEM1024, X25519, secp384r1, secp256r1`; `PreferCnsa` (`[tls] prefer_cnsa = true`) swaps the first two; `CnsaOnly` (`parole pq scan --cnsa` only) offers `SecP384r1MLKEM1024, MLKEM1024`.
 
 ### 4.3 Offline \$19.99 Pro License Format (`license.rs` & `site/worker/src/index.ts`)
 - Token wire format:

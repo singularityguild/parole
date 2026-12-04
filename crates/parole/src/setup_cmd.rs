@@ -168,7 +168,7 @@ pub fn backup_path(path: &Path) -> PathBuf {
 }
 
 /// Writes `contents` to `path`, first copying any existing file to `<path>.parole-bak`.
-fn write_with_backup(path: &Path, contents: &str) -> Result<()> {
+pub(crate) fn write_with_backup(path: &Path, contents: &str) -> Result<()> {
     if path.exists() {
         fs::copy(path, backup_path(path))
             .with_context(|| format!("failed to back up {}", path.display()))?;
@@ -189,7 +189,7 @@ fn write_with_backup(path: &Path, contents: &str) -> Result<()> {
     Ok(())
 }
 
-fn read_json_object(path: &Path) -> Result<Value> {
+pub(crate) fn read_json_object(path: &Path) -> Result<Value> {
     if !path.exists() {
         return Ok(json!({}));
     }
@@ -446,6 +446,10 @@ fn print_guide(c: Client, env: &SetupEnv) {
             "\nClaude Code plugin (commands + MCP in one step): inside Claude Code run\n  \
              \x1b[1;97m/plugin marketplace add singularityguild/parole-plugin\x1b[0m"
         );
+        println!(
+            "\nAlso turn on Claude Code's own credential mask mode for your phantoms (writes \
+             ~/.claude/settings.json; backup kept):\n  \x1b[1;97mparole setup claude --native-mask\x1b[0m   (preview with --print)"
+        );
     }
     println!("\nUndo: parole setup {} --remove   (parole binary: {})", c.name(), exe);
 }
@@ -456,9 +460,11 @@ pub struct SetupArgs {
     pub mcp: bool,
     pub print: bool,
     pub remove: bool,
+    /// Claude Code only: enable its native credential mask mode for Parole's phantoms
+    pub native_mask: bool,
 }
 
-fn report(change: Change, what: &str, path: &Path) {
+pub(crate) fn report(change: Change, what: &str, path: &Path) {
     match change {
         Change::Written => println!(
             "\x1b[1;32m✓\x1b[0m {} {} (backup: {})",
@@ -600,8 +606,24 @@ pub fn run_setup(args: &SetupArgs, env: &SetupEnv) -> Result<()> {
     Ok(())
 }
 
-pub fn cmd_setup(args: SetupArgs) -> Result<()> {
+pub fn cmd_setup(home: &Path, args: SetupArgs) -> Result<()> {
     let env = SetupEnv::detect()?;
+    if args.native_mask {
+        if args.client != Client::Claude {
+            bail!("--native-mask is a Claude Code feature; use `parole setup claude --native-mask`");
+        }
+        let secrets = crate::claude_mask::load_mask_secrets(home)?;
+        crate::claude_mask::run_native_mask(
+            &env.user_home,
+            &env.cwd,
+            &secrets,
+            args.print,
+            args.remove,
+        )?;
+        if !args.shell && !args.mcp {
+            return Ok(());
+        }
+    }
     run_setup(&args, &env)
 }
 
@@ -632,6 +654,7 @@ mod tests {
             mcp,
             print: false,
             remove,
+            native_mask: false,
         }
     }
 

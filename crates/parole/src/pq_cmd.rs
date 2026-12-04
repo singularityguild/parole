@@ -3,8 +3,10 @@
 use anyhow::Result;
 use parole_core::audit::SignedAuditEntry;
 use parole_core::pq::{
-    exposure_report, probe_host, probe_roots, ExposureReport, KxClass, KxProbe, AGENT_API_HOSTS,
+    exposure_report, is_cnsa_group, probe_host_with, probe_roots, ExposureReport, KxClass,
+    KxProbe, AGENT_API_HOSTS,
 };
+use parole_core::pqc::KxPreference;
 use parole_core::vault::VaultStore;
 use std::collections::BTreeSet;
 use std::fs;
@@ -36,14 +38,27 @@ fn scan_targets(home: &Path, explicit: Vec<String>) -> Vec<String> {
     set.into_iter().collect()
 }
 
-pub async fn cmd_pq_scan(home: &Path, hosts: Vec<String>, json: bool) -> Result<()> {
+/// Scan preference: with `--cnsa` only SecP384r1MLKEM1024 and MLKEM1024 are offered;
+/// otherwise the order `paroled` uses (from `[tls] prefer_cnsa`).
+fn scan_preference(home: &Path, cnsa: bool) -> KxPreference {
+    if cnsa {
+        KxPreference::CnsaOnly
+    } else {
+        parole_core::policy::ParolePolicyConfig::load_merged(home, None)
+            .tls
+            .kx_preference()
+    }
+}
+
+pub async fn cmd_pq_scan(home: &Path, hosts: Vec<String>, json: bool, cnsa: bool) -> Result<()> {
     let targets = scan_targets(home, hosts);
     let roots = probe_roots(&[]);
+    let pref = scan_preference(home, cnsa);
     let mut set = tokio::task::JoinSet::new();
     for (i, h) in targets.iter().enumerate() {
         let roots = roots.clone();
         let h = h.clone();
-        set.spawn(async move { (i, probe_host(&h, None, roots).await) });
+        set.spawn(async move { (i, probe_host_with(&h, None, roots, pref).await) });
     }
     let mut results: Vec<(usize, KxProbe)> = Vec::new();
     while let Some(r) = set.join_next().await {
@@ -56,6 +71,11 @@ pub async fn cmd_pq_scan(home: &Path, hosts: Vec<String>, json: bool) -> Result<
 
     if json {
         println!("{}", serde_json::to_string_pretty(&probes)?);
+        return Ok(());
+    }
+
+    if cnsa {
+        print_cnsa_scan(&probes);
         return Ok(());
     }
 
@@ -91,6 +111,45 @@ pub async fn cmd_pq_scan(home: &Path, hosts: Vec<String>, json: bool) -> Result<
         pq, classical, failed
     );
     Ok(())
+}
+
+/// One line per host for `--cnsa`: did it complete a handshake when offered only
+/// SecP384r1MLKEM1024 and MLKEM1024?
+pub fn cnsa_verdict(p: &KxProbe) -> (&'static str, String) {
+    match (&p.group, &p.error) {
+        (Some(g), _) if is_cnsa_group(g) => ("accepts", g.clone()),
+        // Cannot happen with CnsaOnly (nothing else is offered), but never call it accepted.
+        (Some(g), _) => ("other", g.clone()),
+        (None, Some(e)) => ("refuses", short(e)),
+        (None, None) => ("refuses", "no answer".into()),
+    }
+}
+
+fn print_cnsa_scan(probes: &[KxProbe]) {
+    println!(
+        "Offered only SecP384r1MLKEM1024 (P-384 + ML-KEM-1024) and MLKEM1024.\n\n\x1b[1m{:<42} {:<20} RESULT\x1b[0m",
+        "HOST", "GROUP"
+    );
+    let mut accepted = 0;
+    for p in probes {
+        let (verdict, detail) = cnsa_verdict(p);
+        let line = match verdict {
+            "accepts" => {
+                accepted += 1;
+                "\x1b[32maccepts\x1b[0m".to_string()
+            }
+            _ => format!("\x1b[90mrefuses ({})\x1b[0m", detail),
+        };
+        let group = if verdict == "accepts" { detail.as_str() } else { "-" };
+        println!("{:<42} {:<20} {}", p.host, group, line);
+    }
+    println!(
+        "\n{} of {} hosts accept a CNSA-aligned group. A refusal here also covers network \
+         errors. paroled still connects to hosts that refuse, with the normal order \
+         (`parole pq scan` shows what they negotiate).",
+        accepted,
+        probes.len()
+    );
 }
 
 fn short(e: &str) -> String {
@@ -202,5 +261,39 @@ fn print_report(rep: &ExposureReport) {
         for d in &rep.downgrades {
             println!("  {}", d);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(group: Option<&str>, error: Option<&str>) -> KxProbe {
+        KxProbe {
+            host: "h.test".into(),
+            group: group.map(Into::into),
+            post_quantum: group.map(parole_core::pq::is_post_quantum_group).unwrap_or(false),
+            tls_version: None,
+            error: error.map(Into::into),
+            checked_at: chrono::Utc::now(),
+        }
+    }
+
+    #[test]
+    fn cnsa_verdicts() {
+        assert_eq!(cnsa_verdict(&p(Some("SecP384r1MLKEM1024"), None)).0, "accepts");
+        assert_eq!(cnsa_verdict(&p(Some("MLKEM1024"), None)).0, "accepts");
+        assert_eq!(cnsa_verdict(&p(Some("X25519MLKEM768"), None)).0, "other");
+        assert_eq!(cnsa_verdict(&p(None, Some("handshake failure"))).0, "refuses");
+    }
+
+    #[test]
+    fn scan_uses_cnsa_only_with_flag_and_policy_order_otherwise() {
+        let home = crate::check_cmd::tests::temp_dir("pqscan");
+        assert_eq!(scan_preference(&home, true), KxPreference::CnsaOnly);
+        assert_eq!(scan_preference(&home, false), KxPreference::Compatible);
+        fs::write(home.join("parole.toml"), "[tls]\nprefer_cnsa = true\n").unwrap();
+        assert_eq!(scan_preference(&home, false), KxPreference::PreferCnsa);
+        let _ = fs::remove_dir_all(&home);
     }
 }

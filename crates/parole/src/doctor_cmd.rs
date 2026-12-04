@@ -90,6 +90,46 @@ fn check(id: &'static str, status: CheckStatus, summary: String, fix: Option<&st
     }
 }
 
+/// `claude_mask`: is Claude Code's `sandbox.credentials` mask mode on? Never affects the grade.
+pub fn claude_mask_check(st: &crate::claude_mask::MaskStatus) -> DoctorCheck {
+    use CheckStatus::*;
+    let mut summary = if st.is_on() {
+        format!(
+            "Claude Code mask mode is on in {} ({} masked: {})",
+            st.settings_path.display(),
+            st.masked.len(),
+            st.masked.join(", ")
+        )
+    } else if !st.masked.is_empty() {
+        let missing: Vec<&str> = [
+            (!st.sandbox_enabled).then_some("sandbox.enabled"),
+            (!st.tls_terminate).then_some("sandbox.network.tlsTerminate"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        format!(
+            "Claude Code has mask entries in {} but they cannot work without {}",
+            st.settings_path.display(),
+            missing.join(" and ")
+        )
+    } else {
+        "Claude Code mask mode is off (optional second layer for Claude's sandboxed shell commands)".into()
+    };
+    for f in &st.ignored_project_files {
+        summary.push_str(&format!(
+            "; {} has mask entries that Claude Code ignores (project settings)",
+            f.display()
+        ));
+    }
+    check(
+        "claude_mask",
+        Info,
+        summary,
+        (!st.is_on()).then_some("parole setup claude --native-mask"),
+    )
+}
+
 /// Names (never values) of real-looking keys in a `.env` file.
 pub fn unvaulted_keys_in(path: &Path) -> Vec<String> {
     let Ok(content) = fs::read_to_string(path) else {
@@ -367,6 +407,11 @@ pub async fn run_doctor(home: &Path, opts: &DoctorOptions) -> DoctorReport {
         ));
     }
 
+    // 6b. Claude Code's native credential mask mode (informational: an extra layer, not required)
+    if let Some(user_home) = opts.user_home.clone().or_else(dirs::home_dir) {
+        checks.push(claude_mask_check(&crate::claude_mask::mask_status(&user_home, &opts.cwd)));
+    }
+
     // 7. Current shell
     checks.push(check(
         "session",
@@ -561,10 +606,14 @@ mod tests {
             &DoctorOptions {
                 cwd: temp_dir("nocwd"),
                 fast: true,
-                user_home: None,
+                user_home: Some(temp_dir("nouser")),
             },
         )
         .await;
+        let m = r.checks.iter().find(|c| c.id == "claude_mask").unwrap();
+        assert_eq!(m.status, CheckStatus::Info);
+        assert!(m.summary.contains("off"), "{}", m.summary);
+        assert_eq!(m.fix.as_deref(), Some("parole setup claude --native-mask"));
         if !inside_parole_run() {
             let v = r.checks.iter().find(|c| c.id == "vault").unwrap();
             assert_eq!(v.status, CheckStatus::Fail);
@@ -572,5 +621,26 @@ mod tests {
             assert_eq!(r.grade, Grade::Unsafe);
         }
         assert!(!home.join("vault").exists(), "doctor must not create a vault");
+    }
+
+    #[tokio::test]
+    async fn doctor_reports_claude_mask_mode_on() {
+        let home = temp_dir("maskdoc");
+        let user = temp_dir("maskdocuser");
+        fs::create_dir_all(user.join(".claude")).unwrap();
+        fs::write(
+            user.join(".claude/settings.json"),
+            r#"{"sandbox":{"enabled":true,"network":{"tlsTerminate":{},"allowedDomains":["api.openai.com"]},
+               "credentials":{"envVars":[{"name":"OPENAI_API_KEY","mode":"mask","injectHosts":["api.openai.com"]}]}}}"#,
+        )
+        .unwrap();
+        let r = run_doctor(
+            &home,
+            &DoctorOptions { cwd: temp_dir("maskdoccwd"), fast: true, user_home: Some(user) },
+        )
+        .await;
+        let m = r.checks.iter().find(|c| c.id == "claude_mask").unwrap();
+        assert!(m.summary.contains("mask mode is on") && m.summary.contains("OPENAI_API_KEY"), "{}", m.summary);
+        assert!(m.fix.is_none());
     }
 }
