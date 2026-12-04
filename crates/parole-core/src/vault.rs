@@ -85,6 +85,12 @@ pub struct SecretRecord {
     pub paired_key: Option<String>,
     #[zeroize(skip)]
     pub created_at: DateTime<Utc>,
+    /// Where the real value comes from (`op://…`, `infisical:…`, `env:…`, …) so
+    /// `parole refresh` can re-read it after rotation. Never the value itself. Stored inside
+    /// the encrypted payload, so a tampered reference (e.g. a `cmd:` source) cannot be planted
+    /// without the vault key. Absent in vaults written before external sources existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 impl std::fmt::Debug for SecretRecord {
@@ -95,6 +101,7 @@ impl std::fmt::Debug for SecretRecord {
             .field("real_value", &"[REDACTED]")
             .field("phantom_token", &self.phantom_token)
             .field("allowed_hosts", &self.allowed_hosts)
+            .field("source", &self.source)
             .finish()
     }
 }
@@ -216,6 +223,19 @@ impl VaultStore {
         explicit_hosts: Option<Vec<String>>,
         paired_key: Option<String>,
     ) -> Result<SecretRecord> {
+        self.upsert_secret_with_source(name, real_value, explicit_hosts, paired_key, None)
+    }
+
+    /// Like [`upsert_secret`](Self::upsert_secret), also recording where the value came from.
+    /// `source = None` clears any earlier source: a value typed in by hand is the new truth.
+    pub fn upsert_secret_with_source(
+        &self,
+        name: &str,
+        real_value: &str,
+        explicit_hosts: Option<Vec<String>>,
+        paired_key: Option<String>,
+        source: Option<String>,
+    ) -> Result<SecretRecord> {
         let mut payload = self.load_payload()?;
 
         // Reuse existing phantom token if updating the same secret name so .env stays stable
@@ -238,11 +258,30 @@ impl VaultStore {
             allowed_hosts,
             paired_key,
             created_at: Utc::now(),
+            source,
         };
 
         payload.secrets.insert(name.to_string(), record.clone());
         self.save_payload(&payload)?;
         Ok(record)
+    }
+
+    /// Replaces only the real value of an existing secret (phantom, hosts, provider, pairing and
+    /// source are kept), for `parole refresh`. Returns `Ok(false)` if the value was unchanged.
+    pub fn replace_value(&self, name: &str, real_value: &str) -> Result<bool> {
+        let mut payload = self.load_payload()?;
+        let rec = payload
+            .secrets
+            .get_mut(name)
+            .ok_or_else(|| anyhow!("secret '{}' not found", name))?;
+        if rec.real_value == real_value {
+            return Ok(false);
+        }
+        rec.real_value.zeroize();
+        rec.real_value = real_value.to_string();
+        rec.created_at = Utc::now();
+        self.save_payload(&payload)?;
+        Ok(true)
     }
 
     pub fn remove_secret(&self, name: &str) -> Result<bool> {
@@ -428,6 +467,23 @@ pub struct MigratedVar {
 /// Scans a `.env` file, imports real secrets into `VaultStore`, and rewrites `.env`
 /// in-place with format-preserving phantom tokens while keeping comments & non-secrets intact.
 pub fn migrate_dotenv_file(dotenv_path: &Path, vault: &VaultStore) -> Result<Vec<MigratedVar>> {
+    migrate_dotenv_file_with_resolver(dotenv_path, vault, None)
+}
+
+/// A value in `.env` that is a reference to an external secret store (e.g. `op://vault/item/field`)
+/// and how to resolve it: returns `Ok(Some((real_value, source_ref)))` for references it handles,
+/// `Ok(None)` for ordinary values.
+pub type ReferenceResolver<'a> =
+    dyn FnMut(&str, &str) -> Result<Option<(zeroize::Zeroizing<String>, String)>> + 'a;
+
+/// [`migrate_dotenv_file`] with an optional resolver for secret-store references. A value the
+/// resolver recognises is vaulted whatever its variable name, with the reference recorded as its
+/// source, so the reference itself is never mistaken for the secret.
+pub fn migrate_dotenv_file_with_resolver(
+    dotenv_path: &Path,
+    vault: &VaultStore,
+    mut resolver: Option<&mut ReferenceResolver<'_>>,
+) -> Result<Vec<MigratedVar>> {
     let content = fs::read_to_string(dotenv_path)
         .with_context(|| format!("failed to read {}", dotenv_path.display()))?;
 
@@ -453,7 +509,11 @@ pub fn migrate_dotenv_file(dotenv_path: &Path, vault: &VaultStore) -> Result<Vec
         }
 
         if let Some((key, val)) = parse_dotenv_assignment(line) {
-            if is_likely_secret_var(&key, &val) {
+            let resolved = match resolver.as_mut() {
+                Some(r) => r(&key, &val)?,
+                None => None,
+            };
+            if resolved.is_some() || is_likely_secret_var(&key, &val) {
                 let paired = if has_aws_pair && key == "AWS_ACCESS_KEY_ID" {
                     Some("AWS_SECRET_ACCESS_KEY".to_string())
                 } else if has_aws_pair && key == "AWS_SECRET_ACCESS_KEY" {
@@ -462,7 +522,16 @@ pub fn migrate_dotenv_file(dotenv_path: &Path, vault: &VaultStore) -> Result<Vec
                     None
                 };
 
-                let rec = vault.upsert_secret(&key, &val, None, paired)?;
+                let rec = match &resolved {
+                    Some((real, source)) => vault.upsert_secret_with_source(
+                        &key,
+                        real,
+                        None,
+                        paired,
+                        Some(source.clone()),
+                    )?,
+                    None => vault.upsert_secret(&key, &val, None, paired)?,
+                };
                 let has_export = trimmed.starts_with("export ");
                 let prefix = if has_export { "export " } else { "" };
                 out_lines.push(format!("{}{}={}", prefix, key, rec.phantom_token));
@@ -486,7 +555,7 @@ pub fn migrate_dotenv_file(dotenv_path: &Path, vault: &VaultStore) -> Result<Vec
     Ok(migrated)
 }
 
-fn parse_dotenv_assignment(line: &str) -> Option<(String, String)> {
+pub fn parse_dotenv_assignment(line: &str) -> Option<(String, String)> {
     let trimmed = line.trim();
     if trimmed.is_empty() || trimmed.starts_with('#') {
         return None;
@@ -586,4 +655,89 @@ fn write_master_key_file(key_file: &Path, key: &[u8; 32]) -> Result<()> {
     #[cfg(unix)]
     fs::set_permissions(key_file, fs::Permissions::from_mode(0o600))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod source_field_tests {
+    use super::*;
+
+    fn temp_home(tag: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!(
+            "parole-vault-src-{}-{}-{}",
+            tag,
+            std::process::id(),
+            rand::thread_rng().gen::<u32>()
+        ));
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    /// A vault written before `source` existed (no such key in the sealed JSON) must still load.
+    #[test]
+    fn vault_without_source_field_still_loads() {
+        let home = temp_home("legacy");
+        let vault = VaultStore::open(&home).unwrap();
+        let legacy_payload = serde_json::json!({
+            "version": 2,
+            "secrets": {
+                "OPENAI_API_KEY": {
+                    "name": "OPENAI_API_KEY",
+                    "provider": "openai",
+                    "real_value": "sk-legacy-real-value",
+                    "phantom_token": "sk-parole-legacyphantom",
+                    "allowed_hosts": ["api.openai.com"],
+                    "paired_key": null,
+                    "created_at": "2026-11-01T00:00:00Z"
+                }
+            }
+        });
+        let plaintext = serde_json::to_vec(&legacy_payload).unwrap();
+        let env = vault.cnsa_keyring.seal(&plaintext, VAULT_AAD_CONTEXT).unwrap();
+        fs::write(vault.vault_file(), serde_json::to_string(&env).unwrap()).unwrap();
+
+        let rec = vault.get_by_name("OPENAI_API_KEY").unwrap().unwrap();
+        assert_eq!(rec.real_value, "sk-legacy-real-value");
+        assert_eq!(rec.source, None);
+
+        // Updating it keeps the phantom; `source` is omitted when absent and older code
+        // ignores it when present (serde skips unknown fields), so both directions load.
+        vault
+            .upsert_secret_with_source(
+                "OPENAI_API_KEY",
+                "sk-new",
+                None,
+                None,
+                Some("op://Private/OpenAI/credential".into()),
+            )
+            .unwrap();
+        let rec = vault.get_by_name("OPENAI_API_KEY").unwrap().unwrap();
+        assert_eq!(rec.phantom_token, "sk-parole-legacyphantom");
+        assert_eq!(rec.source.as_deref(), Some("op://Private/OpenAI/credential"));
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn plain_upsert_clears_source_and_replace_value_keeps_it() {
+        let home = temp_home("replace");
+        let vault = VaultStore::open(&home).unwrap();
+        vault
+            .upsert_secret_with_source(
+                "API_TOKEN",
+                "one",
+                Some(vec!["api.example.com".into()]),
+                None,
+                Some("env:X".into()),
+            )
+            .unwrap();
+        assert!(!vault.replace_value("API_TOKEN", "one").unwrap());
+        assert!(vault.replace_value("API_TOKEN", "two").unwrap());
+        let rec = vault.get_by_name("API_TOKEN").unwrap().unwrap();
+        assert_eq!(rec.real_value, "two");
+        assert_eq!(rec.source.as_deref(), Some("env:X"));
+        assert_eq!(rec.allowed_hosts, vec!["api.example.com".to_string()]);
+        vault.upsert_secret("API_TOKEN", "three", None, None).unwrap();
+        assert_eq!(vault.get_by_name("API_TOKEN").unwrap().unwrap().source, None);
+        let _ = fs::remove_dir_all(&home);
+    }
 }

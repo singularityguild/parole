@@ -47,6 +47,38 @@ parole audit verify
 
 ---
 
+## Keep Your Secrets Where They Are
+
+Already using 1Password, Infisical, Doppler, Bitwarden Secrets Manager or HashiCorp Vault? Keep it as the source of truth. Parole reads the value once with that tool's own CLI, keeps a copy in its vault, and the agent still gets only a phantom.
+
+```bash
+# One secret, from any store (the value is never printed)
+parole set OPENAI_API_KEY --from op://Private/OpenAI/credential
+parole set STRIPE_SECRET_KEY --from infisical:STRIPE_KEY@prod/backend
+parole set RESEND_API_KEY --from doppler:RESEND_API_KEY@web/prd
+parole set LINEAR_API_KEY --from bws:be8e0ad8-d545-4017-a55a-b02f014d4158
+parole set DB_PASSWORD --from 'vault:secret/myapp#db_password' --host db.internal
+parole set CI_TOKEN --from env:CI_TOKEN --host api.example.com
+parole set LEGACY_TOKEN --from 'cmd:security find-generic-password -s legacy -w' --host legacy.example.com
+
+# Everything in an item / environment / project (names shown first; --dry-run writes nothing)
+parole import --from op --item op://Dev/Stripe --prefix STRIPE_
+parole import --from infisical --env prod --path /backend
+parole import --from doppler --project web --env prd --host-map SENTRY_TOKEN=sentry.io
+parole import --from bws --project <project-id>
+parole import --from dotenv:../old-app/.env
+
+# A .env full of 1Password references (op://…) works too
+parole init --from op
+
+# After rotating a key at the source
+parole refresh            # or: parole refresh STRIPE_SECRET_KEY
+```
+
+Tools run with an argument list (no shell, except `cmd:`), with a 10-second timeout (`PAROLE_SOURCE_TIMEOUT_SECS`) and a 64 KB cap; only stdout is read. The source reference (never the value) is stored inside the encrypted vault, so `parole refresh` can re-read it and a sandboxed agent cannot rewrite it. Parole keeps its own copy: until you run `parole refresh`, a key revoked at the source still works through the proxy, and one rotated at the source fails.
+
+---
+
 ## What It Stops (and What It Doesn't)
 
 Read [THREAT_MODEL.md](THREAT_MODEL.md) before relying on `parole`. Every claim below is tested against real tools (`curl`, `git`, `python3`, `node`, `osascript`) inside a real Seatbelt sandbox by `scripts/attack-suite.sh` and `cargo test`:
