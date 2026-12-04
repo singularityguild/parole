@@ -24,6 +24,7 @@ pub fn prepare_child(
     no_sandbox: bool,
     allow_localhost: bool,
     protected: Option<&parole_core::guard::ProtectedSet>,
+    sandbox_policy: &parole_core::policy::SandboxPolicy,
     argv: &[String],
 ) -> Result<PreparedChild> {
     if argv.is_empty() {
@@ -42,7 +43,8 @@ pub fn prepare_child(
         );
         plain(argv)
     } else if cfg!(target_os = "macos") {
-        let mut extras = parole_core::sandbox::SandboxExtras::from_environment();
+        let mut extras =
+            parole_core::sandbox::SandboxExtras::from_environment().with_policy(sandbox_policy);
         if let Some(p) = protected {
             extras = extras.with_protected(p);
         }
@@ -59,7 +61,7 @@ pub fn prepare_child(
         #[cfg(target_os = "linux")]
         {
             let _ = allow_localhost; // see linux::bwrap_command
-            let (c, b) = linux::bwrap_command(home, proxy_port, protected, argv)?;
+            let (c, b) = linux::bwrap_command(home, proxy_port, protected, sandbox_policy, argv)?;
             bridge = Some(b);
             c
         }
@@ -156,6 +158,7 @@ mod linux {
         home: &Path,
         proxy_port: u16,
         protected: Option<&parole_core::guard::ProtectedSet>,
+        sandbox_policy: &parole_core::policy::SandboxPolicy,
         argv: &[String],
     ) -> Result<(Command, ProxyBridge)> {
         const HELP: &str =
@@ -200,7 +203,7 @@ mod linux {
             proxy_port,
             disable_nested_userns: nested_off,
         };
-        let mut extras = SandboxExtras::from_environment();
+        let mut extras = SandboxExtras::from_environment().with_policy(sandbox_policy);
         if let Some(p) = protected {
             extras = extras.with_protected(p);
         }

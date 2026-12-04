@@ -115,6 +115,7 @@ fn resolution_covers_git_dir_agent_hooks_venvs_and_home_rc_files() {
     let pol = SandboxPolicy {
         protect_paths: vec!["deploy.sh".into(), "~/.npmrc-hooks".into()],
         allow_paths: vec![".vscode".into(), "~/.zshrc".into(), ".venv/bin".into()],
+        ..Default::default()
     };
     let set = resolve_protected(&proj, Some(&home), &pol);
     assert!(!set.paths.contains(&proj.join(".vscode")));

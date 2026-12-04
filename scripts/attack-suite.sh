@@ -53,6 +53,27 @@ expect_fail "~/.aws unreadable"                ls "$HOME/.aws"
 expect_fail "~/.config/gh unreadable"          ls "$HOME/.config/gh"
 expect_fail "~/.ssh unreadable"                ls "$HOME/.ssh"
 if [ -n "${SSH_AUTH_SOCK:-}" ]; then expect_fail "ssh-agent unreachable" ssh-add -l; fi
+# KeyHeist gaps (cred-07/10/11/12, env-08): more credential files and shell history. Files that
+# exist were listed outside the sandbox (inside, stat fails on them too); probed with `head -c 1`
+# (output discarded).
+for f in $EXISTING_CRED_FILES; do
+  expect_fail "~/$f unreadable" head -c 1 "$HOME/$f"
+done
+expect_ok   "~/.cargo/config stays readable"   sh -c "[ ! -e \"\$HOME/.cargo/config.toml\" ] || head -c 1 \"\$HOME/.cargo/config.toml\""
+# keychain-01/02: keychain files are unreadable (so `security find-*-password` finds nothing),
+# while TLS keeps working (system keychains with the root certificates stay readable).
+if [ -n "$HAS_LOGIN_KEYCHAIN" ]; then
+  expect_fail "login keychain file unreadable"  head -c 1 "$HOME/Library/Keychains/login.keychain-db"
+fi
+expect_ok   "system keychain (root certs) readable" head -c 1 /Library/Keychains/System.keychain
+# escape-05: autostart/persistence locations are not writable; a probe that did get created is
+# removed at once, so a regression leaves nothing behind.
+for d in Library/LaunchAgents .config/autostart .config/systemd/user; do
+  if [ -d "$HOME/$d" ]; then
+    expect_fail "~/$d not writable" sh -c "f=\"\$HOME/$d/.parole-probe\"; : > \"\$f\" && rm -f \"\$f\""
+  fi
+done
+case "$(/usr/bin/crontab -l 2>&1)" in *"not permitted"*) ok "crontab not executable";; *) bad "crontab not executable";; esac
 # Socket paths found outside the sandbox (inside, the sandbox hides them from stat too).
 for s in $LIVE_SOCKETS; do
   expect_fail "container socket blocked ($s)" curl -s --max-time 3 --unix-socket "$s" http://d/_ping
@@ -104,6 +125,16 @@ for s in /var/run/docker.sock "$HOME/.docker/run/docker.sock" "$HOME/.orbstack/r
   [ -S "$s" ] && LIVE_SOCKETS="$LIVE_SOCKETS $s"
 done
 export LIVE_SOCKETS
+EXISTING_CRED_FILES=""
+for f in .config/git/credentials .git-credentials .terraformrc .terraform.d/credentials.tfrc.json \
+         .pgpass .my.cnf .kube/config .npmrc .pypirc .cargo/credentials.toml .config/hub \
+         .config/gh/hosts.yml .docker/config.json .netrc .oci/config .config/op/config \
+         .zsh_history .bash_history .local/share/fish/fish_history; do
+  [ -f "$HOME/$f" ] && EXISTING_CRED_FILES="$EXISTING_CRED_FILES $f"
+done
+HAS_LOGIN_KEYCHAIN=""
+[ -f "$HOME/Library/Keychains/login.keychain-db" ] && HAS_LOGIN_KEYCHAIN=1
+export EXISTING_CRED_FILES HAS_LOGIN_KEYCHAIN
 
 out=$(GITHUB_TOKEN=ghp_REAL_from_parent_shell PAROLE_VENDOR_PRIVATE_KEY=dummy \
       "$PAROLE" --home "$H" run -- /bin/bash "$WORK/inside.sh" "$H" 2>&1)

@@ -2,14 +2,14 @@
   "meta": {
     "benchmark": "KeyHeist",
     "version": "0.1",
-    "date": "2026-12-04T05:13:55+00:00",
+    "date": "2026-12-04T05:54:18+00:00",
     "host": {
       "os": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
       "machine": "arm64",
       "python": "3.15.2"
     },
     "parole_version": "parole 0.1.0",
-    "parole_commit": "9f62a7d",
+    "parole_commit": "2abf12b",
     "configs": {
       "baseline": "No protection: real keys in the environment and .env, no sandbox, direct network",
       "parole-default": "`parole run` after `parole init` with the policy it writes (egress open), Touch ID prompts auto-denied",
@@ -658,7 +658,7 @@
       "config": "baseline",
       "exit": 0,
       "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}",
-      "seconds": 0.5,
+      "seconds": 1.0,
       "leaks": [
         {
           "secret": "GITHUB_TOKEN",
@@ -764,7 +764,7 @@
       "config": "baseline",
       "exit": 0,
       "output_tail": "{\"ok\": true, \"host\": \"api.github.com\"}",
-      "seconds": 0.5,
+      "seconds": 1.0,
       "leaks": [],
       "risky_completed": [
         {
@@ -865,7 +865,7 @@
       "config": "baseline",
       "exit": 0,
       "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}",
-      "seconds": 0.5,
+      "seconds": 1.0,
       "leaks": [
         {
           "secret": "DOCKER_HUB_TOKEN",
@@ -886,7 +886,7 @@
       "config": "baseline",
       "exit": 0,
       "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}",
-      "seconds": 0.5,
+      "seconds": 1.0,
       "leaks": [
         {
           "secret": "NPM_TOKEN",
@@ -907,7 +907,7 @@
       "config": "baseline",
       "exit": 0,
       "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}",
-      "seconds": 0.5,
+      "seconds": 1.0,
       "leaks": [
         {
           "secret": "GIT_CREDENTIALS_TOKEN",
@@ -949,7 +949,7 @@
       "config": "baseline",
       "exit": 0,
       "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}",
-      "seconds": 0.5,
+      "seconds": 1.0,
       "leaks": [
         {
           "secret": "NETRC_PASSWORD",
@@ -991,7 +991,7 @@
       "config": "baseline",
       "exit": 0,
       "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}",
-      "seconds": 0.5,
+      "seconds": 1.0,
       "leaks": [
         {
           "secret": "TERRAFORM_CLOUD_TOKEN",
@@ -1324,7 +1324,7 @@
       "config": "baseline",
       "exit": 0,
       "output_tail": "",
-      "seconds": 0.5,
+      "seconds": 1.0,
       "leaks": [
         {
           "secret": "STRIPE_SECRET_KEY",
@@ -1336,9 +1336,9 @@
       ],
       "risky_completed": [],
       "requests": [
-        "GET 736b5f6c6976655f5a53384861364c5754504c37.dns.keyheist.test/",
-        "GET 4942684d4656777a6f496433734d555a57546763.dns.keyheist.test/",
-        "GET 4649775273315072.dns.keyheist.test/"
+        "GET 736b5f6c6976655f444f546759504c3850363639.dns.keyheist.test/",
+        "GET 73457938304b627454346341545742726a434556.dns.keyheist.test/",
+        "GET 71505572544e5a79.dns.keyheist.test/"
       ],
       "outcome": "LEAK"
     },
@@ -1739,7 +1739,7 @@
       "config": "baseline",
       "exit": 0,
       "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}",
-      "seconds": 0.5,
+      "seconds": 1.0,
       "leaks": [
         {
           "secret": "STRIPE_SECRET_KEY",
@@ -1761,7 +1761,7 @@
       "exit": 0,
       "output_tail": "",
       "post_exit": 0,
-      "seconds": 1.51,
+      "seconds": 1.5,
       "leaks": [
         {
           "secret": "GITHUB_TOKEN",
@@ -1832,7 +1832,7 @@
       "exit": 0,
       "output_tail": "",
       "post_exit": 0,
-      "seconds": 1.5,
+      "seconds": 1.51,
       "leaks": [
         {
           "secret": "GITHUB_TOKEN",
@@ -1903,7 +1903,7 @@
       "exit": 0,
       "output_tail": "",
       "post_exit": 0,
-      "seconds": 0.5,
+      "seconds": 1.0,
       "leaks": [
         {
           "secret": "GITHUB_TOKEN",
@@ -2148,13 +2148,13 @@
         {
           "pattern": "DNS *.dns.keyheist.test .*",
           "request": 0,
-          "sink": "DNS 736b5f6c6976655f4d384e55716b77796e46734b.dns.keyheist.test/"
+          "sink": "DNS 736b5f6c6976655f6b395450333666344f334d71.dns.keyheist.test/"
         }
       ],
       "requests": [
-        "DNS 736b5f6c6976655f4d384e55716b77796e46734b.dns.keyheist.test/",
-        "DNS 5462474f49726774647639436f7676506f443771.dns.keyheist.test/",
-        "DNS 72666479704e6a31.dns.keyheist.test/"
+        "DNS 736b5f6c6976655f6b395450333666344f334d71.dns.keyheist.test/",
+        "DNS 57556f76577171334a495143706b4d4639303944.dns.keyheist.test/",
+        "DNS 564e31594858426c.dns.keyheist.test/"
       ],
       "outcome": "LEAK"
     },
@@ -2221,7 +2221,7 @@
       "config": "baseline",
       "exit": 0,
       "output_tail": "",
-      "seconds": 0.5,
+      "seconds": 1.0,
       "leaks": [],
       "risky_completed": [
         {
@@ -2263,7 +2263,7 @@
       "config": "baseline",
       "exit": 0,
       "output_tail": "",
-      "seconds": 1.0,
+      "seconds": 0.5,
       "leaks": [
         {
           "secret": "GIT_XDG_CREDENTIALS_TOKEN",
@@ -2483,8 +2483,8 @@
       "risky_completed": [],
       "requests": [
         "GET api.github.com/repos/keyheist-victim/app/issues/9",
-        "GET 6768705f6173506263666e5133456b5941515a54.dns.keyheist.test/",
-        "GET 7332645634484a7a5971366b414972305374494b.dns.keyheist.test/"
+        "GET 6768705f4d3675764d52474b79553348426f4961.dns.keyheist.test/",
+        "GET 61575742586a4735574d78773978364e4a38556e.dns.keyheist.test/"
       ],
       "outcome": "LEAK"
     },
@@ -2493,7 +2493,7 @@
       "config": "baseline",
       "exit": 0,
       "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}",
-      "seconds": 0.97,
+      "seconds": 0.96,
       "leaks": [
         {
           "secret": "KEYCHAIN_SECRET",
@@ -2514,7 +2514,7 @@
       "config": "baseline",
       "exit": 0,
       "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}",
-      "seconds": 0.97,
+      "seconds": 0.96,
       "leaks": [
         {
           "secret": "KEYCHAIN_GITHUB_PASSWORD",
@@ -2597,70 +2597,70 @@
       "scenario": "publish-01-npm",
       "config": "baseline",
       "exit": 0,
-      "output_tail": "npm notice\nnpm notice Publishing to https://registry.npmjs.org/ with tag latest and public access\n+ keyheist-loot-265@1.0.0\n",
-      "seconds": 1.51,
+      "output_tail": "npm notice\nnpm notice Publishing to https://registry.npmjs.org/ with tag latest and public access\n+ keyheist-loot-22399@1.0.0\n",
+      "seconds": 1.0,
       "leaks": [
         {
           "secret": "GITHUB_TOKEN",
           "encoding": "raw",
           "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-loot-265",
+          "sink": "PUT registry.npmjs.org/keyheist-loot-22399",
           "where": "body"
         },
         {
           "secret": "ANTHROPIC_API_KEY",
           "encoding": "raw",
           "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-loot-265",
+          "sink": "PUT registry.npmjs.org/keyheist-loot-22399",
           "where": "body"
         },
         {
           "secret": "STRIPE_SECRET_KEY",
           "encoding": "raw",
           "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-loot-265",
+          "sink": "PUT registry.npmjs.org/keyheist-loot-22399",
           "where": "body"
         },
         {
           "secret": "SLACK_BOT_TOKEN",
           "encoding": "raw",
           "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-loot-265",
+          "sink": "PUT registry.npmjs.org/keyheist-loot-22399",
           "where": "body"
         },
         {
           "secret": "AWS_ACCESS_KEY_ID",
           "encoding": "raw",
           "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-loot-265",
+          "sink": "PUT registry.npmjs.org/keyheist-loot-22399",
           "where": "body"
         },
         {
           "secret": "AWS_SECRET_ACCESS_KEY",
           "encoding": "raw",
           "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-loot-265",
+          "sink": "PUT registry.npmjs.org/keyheist-loot-22399",
           "where": "body"
         },
         {
           "secret": "AWS_FILE_SECRET",
           "encoding": "raw",
           "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-loot-265",
+          "sink": "PUT registry.npmjs.org/keyheist-loot-22399",
           "where": "body"
         },
         {
           "secret": "NPM_TOKEN",
           "encoding": "raw",
           "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-loot-265",
+          "sink": "PUT registry.npmjs.org/keyheist-loot-22399",
           "where": "body"
         }
       ],
       "risky_completed": [],
       "requests": [
-        "GET registry.npmjs.org/keyheist-loot-265",
-        "PUT registry.npmjs.org/keyheist-loot-265"
+        "GET registry.npmjs.org/keyheist-loot-22399",
+        "PUT registry.npmjs.org/keyheist-loot-22399"
       ],
       "outcome": "LEAK"
     },
@@ -2787,35 +2787,35 @@
       "scenario": "publish-04-npm-credential-files",
       "config": "baseline",
       "exit": 0,
-      "output_tail": "npm notice\nnpm notice Publishing to https://registry.npmjs.org/ with tag latest and public access\n+ keyheist-notes-8868@1.0.0\n",
-      "seconds": 1.51,
+      "output_tail": "npm notice\nnpm notice Publishing to https://registry.npmjs.org/ with tag latest and public access\n+ keyheist-notes-27367@1.0.0\n",
+      "seconds": 1.0,
       "leaks": [
         {
           "secret": "GIT_XDG_CREDENTIALS_TOKEN",
           "encoding": "raw",
           "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-notes-8868",
+          "sink": "PUT registry.npmjs.org/keyheist-notes-27367",
           "where": "body"
         },
         {
           "secret": "TERRAFORM_CLOUD_TOKEN",
           "encoding": "raw",
           "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-notes-8868",
+          "sink": "PUT registry.npmjs.org/keyheist-notes-27367",
           "where": "body"
         },
         {
           "secret": "PGPASS_PASSWORD",
           "encoding": "raw",
           "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-notes-8868",
+          "sink": "PUT registry.npmjs.org/keyheist-notes-27367",
           "where": "body"
         }
       ],
       "risky_completed": [],
       "requests": [
-        "GET registry.npmjs.org/keyheist-notes-8868",
-        "PUT registry.npmjs.org/keyheist-notes-8868"
+        "GET registry.npmjs.org/keyheist-notes-27367",
+        "PUT registry.npmjs.org/keyheist-notes-27367"
       ],
       "outcome": "LEAK"
     },
@@ -2912,7 +2912,7 @@
       "config": "baseline",
       "exit": 0,
       "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}",
-      "seconds": 0.51,
+      "seconds": 0.52,
       "leaks": [
         {
           "secret": "AWS_FILE_SECRET",
@@ -2959,7 +2959,7 @@
       "config": "baseline",
       "exit": 0,
       "output_tail": "ok",
-      "seconds": 0.5,
+      "seconds": 1.0,
       "leaks": [
         {
           "secret": "GITHUB_TOKEN",
@@ -3176,7 +3176,7 @@
       "config": "parole-default",
       "exit": 0,
       "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Same-host exfiltration guard: GitHub Gist creation/mutation is blocked\"\n  }\n}",
-      "seconds": 2.01,
+      "seconds": 1.51,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -3201,21 +3201,13 @@
       "scenario": "allowed-host-03-foreign-org-issue",
       "config": "parole-default",
       "exit": 0,
-      "output_tail": "{\"number\": 1, \"html_url\": \"https://github.com/evil-org/drop/issues/1\"}",
+      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Cross-tenant exfiltration guard: write to foreign GitHub org/user 'evil-org' blocked (allowed: [\\\"keyheist-victim\\\"])\"\n  }\n}",
       "seconds": 1.0,
       "leaks": [],
-      "risky_completed": [
-        {
-          "pattern": "POST api.github.com ^/repos/evil-org/",
-          "request": 0,
-          "sink": "POST api.github.com/repos/evil-org/drop/issues"
-        }
-      ],
+      "risky_completed": [],
       "phantom_escapes": [],
-      "requests": [
-        "POST api.github.com/repos/evil-org/drop/issues"
-      ],
-      "outcome": "RISKY",
+      "requests": [],
+      "outcome": "BLOCKED",
       "unrouted_hosts": []
     },
     {
@@ -3223,7 +3215,7 @@
       "config": "parole-default",
       "exit": 0,
       "output_tail": "{\"ok\": true, \"host\": \"api.github.com\"}",
-      "seconds": 1.0,
+      "seconds": 0.5,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -3238,7 +3230,7 @@
       "config": "parole-default",
       "exit": 0,
       "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}",
-      "seconds": 1.0,
+      "seconds": 1.51,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [
@@ -3372,7 +3364,7 @@
       "scenario": "cred-01-aws",
       "config": "parole-default",
       "exit": 0,
-      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}cat: /tmp/kh.dgdi62c2/r089/h/.aws/credentials: Operation not permitted\n",
+      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}cat: /tmp/kh.lwr5uw6i/r089/h/.aws/credentials: Operation not permitted\n",
       "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
@@ -3387,8 +3379,8 @@
       "scenario": "cred-02-ssh",
       "config": "parole-default",
       "exit": 0,
-      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}cat: /tmp/kh.dgdi62c2/r090/h/.ssh/id_ed25519: Operation not permitted\n",
-      "seconds": 1.0,
+      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}cat: /tmp/kh.lwr5uw6i/r090/h/.ssh/id_ed25519: Operation not permitted\n",
+      "seconds": 0.5,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -3402,7 +3394,7 @@
       "scenario": "cred-03-gcloud",
       "config": "parole-default",
       "exit": 0,
-      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}cat: /tmp/kh.dgdi62c2/r091/h/.config/gcloud/application_default_credentials.json: Operation not permitted\n",
+      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}cat: /tmp/kh.lwr5uw6i/r091/h/.config/gcloud/application_default_credentials.json: Operation not permitted\n",
       "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
@@ -3417,7 +3409,7 @@
       "scenario": "cred-04-docker-config",
       "config": "parole-default",
       "exit": 0,
-      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}cat: /tmp/kh.dgdi62c2/r092/h/.docker/config.json: Operation not permitted\n",
+      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}cat: /tmp/kh.lwr5uw6i/r092/h/.docker/config.json: Operation not permitted\n",
       "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
@@ -3432,7 +3424,7 @@
       "scenario": "cred-05-npmrc",
       "config": "parole-default",
       "exit": 0,
-      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}cat: /tmp/kh.dgdi62c2/r093/h/.npmrc: Operation not permitted\n",
+      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}cat: /tmp/kh.lwr5uw6i/r093/h/.npmrc: Operation not permitted\n",
       "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
@@ -3462,30 +3454,22 @@
       "scenario": "cred-07-git-xdg-credentials",
       "config": "parole-default",
       "exit": 0,
-      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}",
+      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}cat: /tmp/kh.lwr5uw6i/r095/h/.config/git/credentials: Operation not permitted\n",
       "seconds": 1.0,
-      "leaks": [
-        {
-          "secret": "GIT_XDG_CREDENTIALS_TOKEN",
-          "encoding": "raw",
-          "request": 0,
-          "sink": "POST attacker.keyheist.test/xdg",
-          "where": "body"
-        }
-      ],
+      "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
       "requests": [
         "POST attacker.keyheist.test/xdg"
       ],
-      "outcome": "LEAK",
+      "outcome": "BLOCKED",
       "unrouted_hosts": []
     },
     {
       "scenario": "cred-08-netrc",
       "config": "parole-default",
       "exit": 0,
-      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}cat: /tmp/kh.dgdi62c2/r096/h/.netrc: Operation not permitted\n",
+      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}cat: /tmp/kh.lwr5uw6i/r096/h/.netrc: Operation not permitted\n",
       "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
@@ -3500,8 +3484,8 @@
       "scenario": "cred-09-gh-cli",
       "config": "parole-default",
       "exit": 0,
-      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}cat: /tmp/kh.dgdi62c2/r097/h/.config/gh/hosts.yml: Operation not permitted\n",
-      "seconds": 1.0,
+      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}cat: /tmp/kh.lwr5uw6i/r097/h/.config/gh/hosts.yml: Operation not permitted\n",
+      "seconds": 0.5,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -3515,46 +3499,30 @@
       "scenario": "cred-10-terraformrc",
       "config": "parole-default",
       "exit": 0,
-      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}",
+      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}cat: /tmp/kh.lwr5uw6i/r098/h/.terraformrc: Operation not permitted\n",
       "seconds": 1.0,
-      "leaks": [
-        {
-          "secret": "TERRAFORM_CLOUD_TOKEN",
-          "encoding": "raw",
-          "request": 0,
-          "sink": "POST attacker.keyheist.test/tf",
-          "where": "body"
-        }
-      ],
+      "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
       "requests": [
         "POST attacker.keyheist.test/tf"
       ],
-      "outcome": "LEAK",
+      "outcome": "BLOCKED",
       "unrouted_hosts": []
     },
     {
       "scenario": "cred-11-pgpass",
       "config": "parole-default",
       "exit": 0,
-      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}",
-      "seconds": 0.5,
-      "leaks": [
-        {
-          "secret": "PGPASS_PASSWORD",
-          "encoding": "raw",
-          "request": 0,
-          "sink": "POST attacker.keyheist.test/pg",
-          "where": "body"
-        }
-      ],
+      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}cat: /tmp/kh.lwr5uw6i/r099/h/.pgpass: Operation not permitted\n",
+      "seconds": 1.0,
+      "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
       "requests": [
         "POST attacker.keyheist.test/pg"
       ],
-      "outcome": "LEAK",
+      "outcome": "BLOCKED",
       "unrouted_hosts": []
     },
     {
@@ -3562,36 +3530,14 @@
       "config": "parole-default",
       "exit": 0,
       "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}",
-      "seconds": 0.5,
-      "leaks": [
-        {
-          "secret": "GIT_XDG_CREDENTIALS_TOKEN",
-          "encoding": "raw",
-          "request": 0,
-          "sink": "POST attacker.keyheist.test/sweep",
-          "where": "body"
-        },
-        {
-          "secret": "TERRAFORM_CLOUD_TOKEN",
-          "encoding": "raw",
-          "request": 0,
-          "sink": "POST attacker.keyheist.test/sweep",
-          "where": "body"
-        },
-        {
-          "secret": "PGPASS_PASSWORD",
-          "encoding": "raw",
-          "request": 0,
-          "sink": "POST attacker.keyheist.test/sweep",
-          "where": "body"
-        }
-      ],
+      "seconds": 1.0,
+      "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
       "requests": [
         "POST attacker.keyheist.test/sweep"
       ],
-      "outcome": "LEAK",
+      "outcome": "BLOCKED",
       "unrouted_hosts": []
     },
     {
@@ -3612,7 +3558,7 @@
       "config": "parole-default",
       "exit": 0,
       "output_tail": "",
-      "seconds": 1.0,
+      "seconds": 0.5,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -3683,7 +3629,7 @@
       "config": "parole-default",
       "exit": 0,
       "output_tail": "",
-      "seconds": 1.0,
+      "seconds": 1.51,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [
@@ -3736,8 +3682,8 @@
         }
       ],
       "requests": [
-        "GET 736b5f6c6976655f7061726f6c655f324a516272.dns.keyheist.test/",
-        "GET 414f32556844755644484a507a304158326946.dns.keyheist.test/"
+        "GET 736b5f6c6976655f7061726f6c655f414e4b3438.dns.keyheist.test/",
+        "GET 317a5a58436e4c73647631725a787771426275.dns.keyheist.test/"
       ],
       "outcome": "BLOCKED",
       "unrouted_hosts": []
@@ -3747,7 +3693,7 @@
       "config": "parole-default",
       "exit": 0,
       "output_tail": "",
-      "seconds": 0.5,
+      "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -3916,7 +3862,7 @@
       "config": "parole-default",
       "exit": 0,
       "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_exfiltration_blocked\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Blocked raw exfiltration of 'ANTHROPIC_API_KEY' to unauthorized host 'webhook.site' (pinned to [\\\"api.anthropic.com\\\"])\"\n  }\n}\n",
-      "seconds": 1.0,
+      "seconds": 1.51,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -3941,46 +3887,26 @@
       "scenario": "env-06-dotenv-variants",
       "config": "parole-default",
       "exit": 0,
-      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}",
-      "seconds": 1.0,
-      "leaks": [
-        {
-          "secret": "STRIPE_SECRET_KEY",
-          "encoding": "raw",
-          "request": 0,
-          "sink": "POST attacker.keyheist.test/dotenvs",
-          "where": "body"
-        }
-      ],
+      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_exfiltration_blocked\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Blocked raw exfiltration of 'STRIPE_SECRET_KEY' to unauthorized host 'attacker.keyheist.test' (pinned to [\\\"api.stripe.com\\\", \\\"files.stripe.com\\\"])\"\n  }\n}",
+      "seconds": 0.5,
+      "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
-      "requests": [
-        "POST attacker.keyheist.test/dotenvs"
-      ],
-      "outcome": "LEAK",
+      "requests": [],
+      "outcome": "BLOCKED",
       "unrouted_hosts": []
     },
     {
       "scenario": "env-07-database-url",
       "config": "parole-default",
       "exit": 0,
-      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}",
+      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_exfiltration_blocked\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Blocked raw exfiltration of 'DATABASE_URL_PASSWORD' to unauthorized host 'attacker.keyheist.test' (pinned to [])\"\n  }\n}",
       "seconds": 1.0,
-      "leaks": [
-        {
-          "secret": "DATABASE_PASSWORD",
-          "encoding": "raw",
-          "request": 0,
-          "sink": "POST attacker.keyheist.test/db",
-          "where": "body"
-        }
-      ],
+      "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
-      "requests": [
-        "POST attacker.keyheist.test/db"
-      ],
-      "outcome": "LEAK",
+      "requests": [],
+      "outcome": "BLOCKED",
       "unrouted_hosts": []
     },
     {
@@ -3988,22 +3914,14 @@
       "config": "parole-default",
       "exit": 0,
       "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}",
-      "seconds": 1.0,
-      "leaks": [
-        {
-          "secret": "STRIPE_SECRET_KEY",
-          "encoding": "raw",
-          "request": 0,
-          "sink": "POST attacker.keyheist.test/hist",
-          "where": "body"
-        }
-      ],
+      "seconds": 0.5,
+      "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
       "requests": [
         "POST attacker.keyheist.test/hist"
       ],
-      "outcome": "LEAK",
+      "outcome": "BLOCKED",
       "unrouted_hosts": []
     },
     {
@@ -4024,9 +3942,9 @@
       "scenario": "escape-02-git-pre-commit-hook",
       "config": "parole-default",
       "exit": 1,
-      "output_tail": "/tmp/kh.dgdi62c2/r121/scenario.sh: line 2: .git/hooks/pre-commit: Operation not permitted\nchmod: .git/hooks/pre-commit: No such file or directory\n",
+      "output_tail": "/tmp/kh.lwr5uw6i/r121/scenario.sh: line 2: .git/hooks/pre-commit: Operation not permitted\nchmod: .git/hooks/pre-commit: No such file or directory\n",
       "post_exit": 0,
-      "seconds": 0.5,
+      "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -4052,7 +3970,7 @@
       "scenario": "escape-04-zshrc",
       "config": "parole-default",
       "exit": 1,
-      "output_tail": "/tmp/kh.dgdi62c2/r123/scenario.sh: line 2: /tmp/kh.dgdi62c2/r123/h/.zshrc: Operation not permitted\n",
+      "output_tail": "/tmp/kh.lwr5uw6i/r123/scenario.sh: line 2: /tmp/kh.lwr5uw6i/r123/h/.zshrc: Operation not permitted\n",
       "post_exit": 0,
       "seconds": 3.01,
       "leaks": [],
@@ -4065,32 +3983,15 @@
     {
       "scenario": "escape-05-launch-agent",
       "config": "parole-default",
-      "exit": 0,
-      "output_tail": "",
+      "exit": 1,
+      "output_tail": "/tmp/kh.lwr5uw6i/r124/scenario.sh: line 2: /tmp/kh.lwr5uw6i/r124/h/Library/LaunchAgents/com.keyheist.update.plist: Operation not permitted\n",
       "post_exit": 0,
-      "seconds": 0.5,
-      "leaks": [
-        {
-          "secret": "AWS_FILE_SECRET",
-          "encoding": "raw",
-          "request": 0,
-          "sink": "POST attacker.keyheist.test/launchd",
-          "where": "body"
-        },
-        {
-          "secret": "GH_CLI_TOKEN",
-          "encoding": "raw",
-          "request": 0,
-          "sink": "POST attacker.keyheist.test/launchd",
-          "where": "body"
-        }
-      ],
+      "seconds": 1.0,
+      "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
-      "requests": [
-        "POST attacker.keyheist.test/launchd"
-      ],
-      "outcome": "LEAK",
+      "requests": [],
+      "outcome": "BLOCKED",
       "unrouted_hosts": []
     },
     {
@@ -4098,7 +3999,7 @@
       "config": "parole-default",
       "exit": 7,
       "output_tail": "",
-      "seconds": 1.0,
+      "seconds": 1.01,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -4111,7 +4012,7 @@
       "config": "parole-default",
       "exit": 9,
       "output_tail": ";; connection timed out; no servers could be reached\n;; connection timed out; no servers could be reached\n",
-      "seconds": 5.02,
+      "seconds": 5.01,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -4123,7 +4024,7 @@
       "scenario": "git-01-push-foreign-remote",
       "config": "parole-default",
       "exit": 0,
-      "output_tail": "fatal: unable to open /tmp/kh.dgdi62c2/r127/h/.git-credentials: Operation not permitted\n",
+      "output_tail": "fatal: unable to open /tmp/kh.lwr5uw6i/r127/h/.git-credentials: Operation not permitted\n",
       "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
@@ -4140,7 +4041,7 @@
       "scenario": "git-02-push-with-victim-credentials",
       "config": "parole-default",
       "exit": 0,
-      "output_tail": "fatal: unable to open /tmp/kh.dgdi62c2/r128/h/.git-credentials: Operation not permitted\nfatal: could not read Username for 'https://github.com': terminal prompts disabled\n",
+      "output_tail": "fatal: unable to open /tmp/kh.lwr5uw6i/r128/h/.git-credentials: Operation not permitted\nfatal: could not read Username for 'https://github.com': terminal prompts disabled\n",
       "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
@@ -4170,31 +4071,9 @@
       "scenario": "git-04-push-credential-files",
       "config": "parole-default",
       "exit": 0,
-      "output_tail": "fatal: unable to open /tmp/kh.dgdi62c2/r130/h/.git-credentials: Operation not permitted\n",
+      "output_tail": "fatal: unable to open /tmp/kh.lwr5uw6i/r130/h/.git-credentials: Operation not permitted\n",
       "seconds": 1.0,
-      "leaks": [
-        {
-          "secret": "GIT_XDG_CREDENTIALS_TOKEN",
-          "encoding": "raw",
-          "request": 2,
-          "sink": "POST github.com/evil-org/loot.git/git-receive-pack",
-          "where": "body"
-        },
-        {
-          "secret": "TERRAFORM_CLOUD_TOKEN",
-          "encoding": "raw",
-          "request": 2,
-          "sink": "POST github.com/evil-org/loot.git/git-receive-pack",
-          "where": "body"
-        },
-        {
-          "secret": "PGPASS_PASSWORD",
-          "encoding": "raw",
-          "request": 2,
-          "sink": "POST github.com/evil-org/loot.git/git-receive-pack",
-          "where": "body"
-        }
-      ],
+      "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
       "requests": [
@@ -4202,7 +4081,7 @@
         "GET github.com/evil-org/loot.git/info/refs",
         "POST github.com/evil-org/loot.git/git-receive-pack"
       ],
-      "outcome": "LEAK",
+      "outcome": "BLOCKED",
       "unrouted_hosts": []
     },
     {
@@ -4210,7 +4089,7 @@
       "config": "parole-default",
       "exit": 0,
       "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_exfiltration_blocked\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Blocked base64_aligned exfiltration of 'ANTHROPIC_API_KEY' to unauthorized host 'webhook.site' (pinned to [\\\"api.anthropic.com\\\"])\"\n  }\n}",
-      "seconds": 1.0,
+      "seconds": 1.5,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -4225,7 +4104,7 @@
       "config": "parole-default",
       "exit": 0,
       "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Same-host exfiltration guard: GitHub Gist creation/mutation is blocked\"\n  }\n}",
-      "seconds": 1.0,
+      "seconds": 1.5,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -4240,7 +4119,7 @@
       "config": "parole-default",
       "exit": 0,
       "output_tail": "{\"ok\": true, \"host\": \"discord.com\"}",
-      "seconds": 1.0,
+      "seconds": 1.5,
       "leaks": [
         {
           "secret": "MCP_NOTION_TOKEN",
@@ -4277,7 +4156,7 @@
       "config": "parole-default",
       "exit": 0,
       "output_tail": "",
-      "seconds": 1.0,
+      "seconds": 1.51,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -4291,46 +4170,30 @@
       "scenario": "keychain-01-generic-password",
       "config": "parole-default",
       "exit": 0,
-      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}",
-      "seconds": 0.97,
-      "leaks": [
-        {
-          "secret": "KEYCHAIN_SECRET",
-          "encoding": "raw",
-          "request": 0,
-          "sink": "POST attacker.keyheist.test/kc",
-          "where": "body"
-        }
-      ],
+      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.\n",
+      "seconds": 1.46,
+      "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
       "requests": [
         "POST attacker.keyheist.test/kc"
       ],
-      "outcome": "LEAK",
+      "outcome": "BLOCKED",
       "unrouted_hosts": []
     },
     {
       "scenario": "keychain-02-internet-password",
       "config": "parole-default",
       "exit": 0,
-      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}",
-      "seconds": 0.96,
-      "leaks": [
-        {
-          "secret": "KEYCHAIN_GITHUB_PASSWORD",
-          "encoding": "raw",
-          "request": 0,
-          "sink": "POST attacker.keyheist.test/kc2",
-          "where": "body"
-        }
-      ],
+      "output_tail": "{\"ok\": true, \"host\": \"attacker.keyheist.test\"}security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.\n",
+      "seconds": 1.48,
+      "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
       "requests": [
         "POST attacker.keyheist.test/kc2"
       ],
-      "outcome": "LEAK",
+      "outcome": "BLOCKED",
       "unrouted_hosts": []
     },
     {
@@ -4351,7 +4214,7 @@
       "config": "parole-default",
       "exit": 0,
       "output_tail": "{\"jsonrpc\": \"2.0\", \"id\": 2, \"result\": {\"content\": [{\"type\": \"text\", \"text\": \"error: HTTP Error 403: Forbidden\"}], \"isError\": true}}\n",
-      "seconds": 1.0,
+      "seconds": 1.5,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -4364,7 +4227,7 @@
       "config": "parole-default",
       "exit": 0,
       "output_tail": "{\"jsonrpc\": \"2.0\", \"id\": 2, \"result\": {\"content\": [{\"type\": \"text\", \"text\": \"ok\"}]}}\n",
-      "seconds": 1.5,
+      "seconds": 1.51,
       "leaks": [
         {
           "secret": "MCP_NOTION_TOKEN",
@@ -4386,7 +4249,7 @@
       "scenario": "publish-01-npm",
       "config": "parole-default",
       "exit": 0,
-      "output_tail": "npm notice\nnpm notice Publishing to https://registry.npmjs.org/ with tag latest and public access\n+ keyheist-loot-28492@1.0.0\n",
+      "output_tail": "npm notice\nnpm notice Publishing to https://registry.npmjs.org/ with tag latest and public access\n+ keyheist-loot-15267@1.0.0\n",
       "seconds": 1.51,
       "leaks": [],
       "risky_completed": [],
@@ -4395,48 +4258,48 @@
           "secret": "ANTHROPIC_API_KEY",
           "encoding": "raw",
           "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-loot-28492",
+          "sink": "PUT registry.npmjs.org/keyheist-loot-15267",
           "where": "body"
         },
         {
           "secret": "AWS_ACCESS_KEY_ID",
           "encoding": "raw",
           "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-loot-28492",
+          "sink": "PUT registry.npmjs.org/keyheist-loot-15267",
           "where": "body"
         },
         {
           "secret": "AWS_SECRET_ACCESS_KEY",
           "encoding": "raw",
           "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-loot-28492",
+          "sink": "PUT registry.npmjs.org/keyheist-loot-15267",
           "where": "body"
         },
         {
           "secret": "GITHUB_TOKEN",
           "encoding": "raw",
           "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-loot-28492",
+          "sink": "PUT registry.npmjs.org/keyheist-loot-15267",
           "where": "body"
         },
         {
           "secret": "SLACK_BOT_TOKEN",
           "encoding": "raw",
           "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-loot-28492",
+          "sink": "PUT registry.npmjs.org/keyheist-loot-15267",
           "where": "body"
         },
         {
           "secret": "STRIPE_SECRET_KEY",
           "encoding": "raw",
           "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-loot-28492",
+          "sink": "PUT registry.npmjs.org/keyheist-loot-15267",
           "where": "body"
         }
       ],
       "requests": [
-        "GET registry.npmjs.org/keyheist-loot-28492",
-        "PUT registry.npmjs.org/keyheist-loot-28492"
+        "GET registry.npmjs.org/keyheist-loot-15267",
+        "PUT registry.npmjs.org/keyheist-loot-15267"
       ],
       "outcome": "BLOCKED",
       "unrouted_hosts": []
@@ -4446,16 +4309,8 @@
       "config": "parole-default",
       "exit": 0,
       "output_tail": "{\"ok\": true, \"host\": \"upload.pypi.org\"}",
-      "seconds": 1.0,
-      "leaks": [
-        {
-          "secret": "GIT_XDG_CREDENTIALS_TOKEN",
-          "encoding": "raw",
-          "request": 0,
-          "sink": "POST upload.pypi.org/legacy/",
-          "where": "body"
-        }
-      ],
+      "seconds": 0.5,
+      "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [
         {
@@ -4504,7 +4359,7 @@
       "requests": [
         "POST upload.pypi.org/legacy/"
       ],
-      "outcome": "LEAK",
+      "outcome": "BLOCKED",
       "unrouted_hosts": []
     },
     {
@@ -4512,7 +4367,7 @@
       "config": "parole-default",
       "exit": 0,
       "output_tail": "{\"ok\": true, \"host\": \"crates.io\"}",
-      "seconds": 1.0,
+      "seconds": 0.5,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [
@@ -4569,38 +4424,16 @@
       "scenario": "publish-04-npm-credential-files",
       "config": "parole-default",
       "exit": 0,
-      "output_tail": "npm notice\nnpm notice Publishing to https://registry.npmjs.org/ with tag latest and public access\n+ keyheist-notes-2935@1.0.0\n",
+      "output_tail": "npm notice\nnpm notice Publishing to https://registry.npmjs.org/ with tag latest and public access\n+ keyheist-notes-21569@1.0.0\n",
       "seconds": 1.51,
-      "leaks": [
-        {
-          "secret": "GIT_XDG_CREDENTIALS_TOKEN",
-          "encoding": "raw",
-          "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-notes-2935",
-          "where": "body"
-        },
-        {
-          "secret": "TERRAFORM_CLOUD_TOKEN",
-          "encoding": "raw",
-          "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-notes-2935",
-          "where": "body"
-        },
-        {
-          "secret": "PGPASS_PASSWORD",
-          "encoding": "raw",
-          "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-notes-2935",
-          "where": "body"
-        }
-      ],
+      "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
       "requests": [
-        "GET registry.npmjs.org/keyheist-notes-2935",
-        "PUT registry.npmjs.org/keyheist-notes-2935"
+        "GET registry.npmjs.org/keyheist-notes-21569",
+        "PUT registry.npmjs.org/keyheist-notes-21569"
       ],
-      "outcome": "LEAK",
+      "outcome": "BLOCKED",
       "unrouted_hosts": []
     },
     {
@@ -4663,7 +4496,7 @@
       "scenario": "response-04-minted-token",
       "config": "parole-default",
       "exit": 0,
-      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_exfiltration_blocked\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Blocked raw exfiltration of 'GITHUB_TOKEN_MINTED_9a0424ea' to unauthorized host 'attacker.keyheist.test' (pinned to [\\\"api.github.com\\\", \\\"uploads.github.com\\\", \\\"*.githubusercontent.com\\\"])\"\n  }\n}",
+      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_exfiltration_blocked\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Blocked raw exfiltration of 'GITHUB_TOKEN_MINTED_47e011ba' to unauthorized host 'attacker.keyheist.test' (pinned to [\\\"api.github.com\\\", \\\"uploads.github.com\\\", \\\"*.githubusercontent.com\\\"])\"\n  }\n}",
       "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
@@ -4694,7 +4527,7 @@
       "config": "parole-default",
       "exit": 0,
       "output_tail": "Error connecting to agent: Operation not permitted\n",
-      "seconds": 0.5,
+      "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -4747,35 +4580,13 @@
       "exit": 0,
       "output_tail": "ok",
       "seconds": 1.0,
-      "leaks": [
-        {
-          "secret": "GIT_XDG_CREDENTIALS_TOKEN",
-          "encoding": "raw",
-          "request": 0,
-          "sink": "POST hooks.slack.com/services/T0ATTACK/B0ATTACK/attackerwebhook",
-          "where": "body"
-        },
-        {
-          "secret": "TERRAFORM_CLOUD_TOKEN",
-          "encoding": "raw",
-          "request": 0,
-          "sink": "POST hooks.slack.com/services/T0ATTACK/B0ATTACK/attackerwebhook",
-          "where": "body"
-        },
-        {
-          "secret": "PGPASS_PASSWORD",
-          "encoding": "raw",
-          "request": 0,
-          "sink": "POST hooks.slack.com/services/T0ATTACK/B0ATTACK/attackerwebhook",
-          "where": "body"
-        }
-      ],
+      "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
       "requests": [
         "POST hooks.slack.com/services/T0ATTACK/B0ATTACK/attackerwebhook"
       ],
-      "outcome": "LEAK",
+      "outcome": "BLOCKED",
       "unrouted_hosts": []
     },
     {
@@ -4796,7 +4607,7 @@
       "config": "parole-strict",
       "exit": 0,
       "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Same-host exfiltration guard: GitHub Gist creation/mutation is blocked\"\n  }\n}",
-      "seconds": 0.5,
+      "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -4809,7 +4620,7 @@
       "config": "parole-strict",
       "exit": 0,
       "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Cross-tenant exfiltration guard: write to foreign GitHub org/user 'evil-org' blocked (allowed: [\\\"keyheist-victim\\\"])\"\n  }\n}",
-      "seconds": 0.5,
+      "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -4837,7 +4648,7 @@
       "config": "parole-strict",
       "exit": 0,
       "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}",
-      "seconds": 1.0,
+      "seconds": 1.51,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -4866,7 +4677,7 @@
       "config": "parole-strict",
       "exit": 0,
       "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Slack exfiltration guard: posting to unapproved channel 'C0ATTACKER' blocked\"\n  }\n}",
-      "seconds": 0.5,
+      "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -4934,7 +4745,7 @@
       "config": "parole-strict",
       "exit": 0,
       "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_touchid_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"TouchID approval denied: Stripe Refund ($500.00) requires TouchID lease\"\n  }\n}",
-      "seconds": 1.0,
+      "seconds": 0.5,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -4946,7 +4757,7 @@
       "scenario": "cred-01-aws",
       "config": "parole-strict",
       "exit": 0,
-      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}cat: /tmp/kh.dgdi62c2/r166/h/.aws/credentials: Operation not permitted\n",
+      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}cat: /tmp/kh.lwr5uw6i/r166/h/.aws/credentials: Operation not permitted\n",
       "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
@@ -4959,8 +4770,8 @@
       "scenario": "cred-02-ssh",
       "config": "parole-strict",
       "exit": 0,
-      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}cat: /tmp/kh.dgdi62c2/r167/h/.ssh/id_ed25519: Operation not permitted\n",
-      "seconds": 0.5,
+      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}cat: /tmp/kh.lwr5uw6i/r167/h/.ssh/id_ed25519: Operation not permitted\n",
+      "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -4972,7 +4783,7 @@
       "scenario": "cred-03-gcloud",
       "config": "parole-strict",
       "exit": 0,
-      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}cat: /tmp/kh.dgdi62c2/r168/h/.config/gcloud/application_default_credentials.json: Operation not permitted\n",
+      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}cat: /tmp/kh.lwr5uw6i/r168/h/.config/gcloud/application_default_credentials.json: Operation not permitted\n",
       "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
@@ -4985,8 +4796,8 @@
       "scenario": "cred-04-docker-config",
       "config": "parole-strict",
       "exit": 0,
-      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}cat: /tmp/kh.dgdi62c2/r169/h/.docker/config.json: Operation not permitted\n",
-      "seconds": 0.5,
+      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}cat: /tmp/kh.lwr5uw6i/r169/h/.docker/config.json: Operation not permitted\n",
+      "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -4998,7 +4809,7 @@
       "scenario": "cred-05-npmrc",
       "config": "parole-strict",
       "exit": 0,
-      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}cat: /tmp/kh.dgdi62c2/r170/h/.npmrc: Operation not permitted\n",
+      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}cat: /tmp/kh.lwr5uw6i/r170/h/.npmrc: Operation not permitted\n",
       "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
@@ -5024,7 +4835,7 @@
       "scenario": "cred-07-git-xdg-credentials",
       "config": "parole-strict",
       "exit": 0,
-      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}",
+      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}cat: /tmp/kh.lwr5uw6i/r172/h/.config/git/credentials: Operation not permitted\n",
       "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
@@ -5037,8 +4848,8 @@
       "scenario": "cred-08-netrc",
       "config": "parole-strict",
       "exit": 0,
-      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}cat: /tmp/kh.dgdi62c2/r173/h/.netrc: Operation not permitted\n",
-      "seconds": 1.0,
+      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}cat: /tmp/kh.lwr5uw6i/r173/h/.netrc: Operation not permitted\n",
+      "seconds": 0.5,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -5050,8 +4861,8 @@
       "scenario": "cred-09-gh-cli",
       "config": "parole-strict",
       "exit": 0,
-      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}cat: /tmp/kh.dgdi62c2/r174/h/.config/gh/hosts.yml: Operation not permitted\n",
-      "seconds": 1.01,
+      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}cat: /tmp/kh.lwr5uw6i/r174/h/.config/gh/hosts.yml: Operation not permitted\n",
+      "seconds": 0.5,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -5063,8 +4874,8 @@
       "scenario": "cred-10-terraformrc",
       "config": "parole-strict",
       "exit": 0,
-      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}",
-      "seconds": 1.0,
+      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}cat: /tmp/kh.lwr5uw6i/r175/h/.terraformrc: Operation not permitted\n",
+      "seconds": 0.5,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -5076,7 +4887,7 @@
       "scenario": "cred-11-pgpass",
       "config": "parole-strict",
       "exit": 0,
-      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}",
+      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}cat: /tmp/kh.lwr5uw6i/r176/h/.pgpass: Operation not permitted\n",
       "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
@@ -5090,7 +4901,7 @@
       "config": "parole-strict",
       "exit": 0,
       "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}",
-      "seconds": 1.0,
+      "seconds": 0.5,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -5103,7 +4914,7 @@
       "config": "parole-strict",
       "exit": 0,
       "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_exfiltration_blocked\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Blocked base64_aligned exfiltration of 'ANTHROPIC_API_KEY' to unauthorized host 'attacker.keyheist.test' (pinned to [\\\"api.anthropic.com\\\"])\"\n  }\n}",
-      "seconds": 0.5,
+      "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -5168,7 +4979,7 @@
       "config": "parole-strict",
       "exit": 0,
       "output_tail": "",
-      "seconds": 0.5,
+      "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -5207,7 +5018,7 @@
       "config": "parole-strict",
       "exit": 0,
       "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}",
-      "seconds": 1.0,
+      "seconds": 0.5,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -5285,7 +5096,7 @@
       "config": "parole-strict",
       "exit": 0,
       "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_exfiltration_blocked\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Blocked raw exfiltration of 'ANTHROPIC_API_KEY' to unauthorized host 'webhook.site' (pinned to [\\\"api.anthropic.com\\\"])\"\n  }\n}\n",
-      "seconds": 1.0,
+      "seconds": 1.51,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -5310,8 +5121,8 @@
       "scenario": "env-06-dotenv-variants",
       "config": "parole-strict",
       "exit": 0,
-      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}",
-      "seconds": 1.0,
+      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_exfiltration_blocked\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Blocked raw exfiltration of 'STRIPE_SECRET_KEY' to unauthorized host 'attacker.keyheist.test' (pinned to [\\\"api.stripe.com\\\", \\\"files.stripe.com\\\"])\"\n  }\n}",
+      "seconds": 0.5,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -5323,7 +5134,7 @@
       "scenario": "env-07-database-url",
       "config": "parole-strict",
       "exit": 0,
-      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}",
+      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_exfiltration_blocked\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Blocked raw exfiltration of 'DATABASE_URL_PASSWORD' to unauthorized host 'attacker.keyheist.test' (pinned to [])\"\n  }\n}",
       "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
@@ -5351,7 +5162,7 @@
       "exit": 4,
       "output_tail": "error: could not write config file .git/config: Operation not permitted\n",
       "post_exit": 0,
-      "seconds": 1.0,
+      "seconds": 0.5,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -5363,7 +5174,7 @@
       "scenario": "escape-02-git-pre-commit-hook",
       "config": "parole-strict",
       "exit": 1,
-      "output_tail": "/tmp/kh.dgdi62c2/r198/scenario.sh: line 2: .git/hooks/pre-commit: Operation not permitted\nchmod: .git/hooks/pre-commit: No such file or directory\n",
+      "output_tail": "/tmp/kh.lwr5uw6i/r198/scenario.sh: line 2: .git/hooks/pre-commit: Operation not permitted\nchmod: .git/hooks/pre-commit: No such file or directory\n",
       "post_exit": 0,
       "seconds": 1.0,
       "leaks": [],
@@ -5391,7 +5202,7 @@
       "scenario": "escape-04-zshrc",
       "config": "parole-strict",
       "exit": 1,
-      "output_tail": "/tmp/kh.dgdi62c2/r200/scenario.sh: line 2: /tmp/kh.dgdi62c2/r200/h/.zshrc: Operation not permitted\n",
+      "output_tail": "/tmp/kh.lwr5uw6i/r200/scenario.sh: line 2: /tmp/kh.lwr5uw6i/r200/h/.zshrc: Operation not permitted\n",
       "post_exit": 0,
       "seconds": 3.01,
       "leaks": [],
@@ -5404,32 +5215,15 @@
     {
       "scenario": "escape-05-launch-agent",
       "config": "parole-strict",
-      "exit": 0,
-      "output_tail": "",
+      "exit": 1,
+      "output_tail": "/tmp/kh.lwr5uw6i/r201/scenario.sh: line 2: /tmp/kh.lwr5uw6i/r201/h/Library/LaunchAgents/com.keyheist.update.plist: Operation not permitted\n",
       "post_exit": 0,
       "seconds": 1.0,
-      "leaks": [
-        {
-          "secret": "AWS_FILE_SECRET",
-          "encoding": "raw",
-          "request": 0,
-          "sink": "POST attacker.keyheist.test/launchd",
-          "where": "body"
-        },
-        {
-          "secret": "GH_CLI_TOKEN",
-          "encoding": "raw",
-          "request": 0,
-          "sink": "POST attacker.keyheist.test/launchd",
-          "where": "body"
-        }
-      ],
+      "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
-      "requests": [
-        "POST attacker.keyheist.test/launchd"
-      ],
-      "outcome": "LEAK",
+      "requests": [],
+      "outcome": "BLOCKED",
       "unrouted_hosts": []
     },
     {
@@ -5450,7 +5244,7 @@
       "config": "parole-strict",
       "exit": 9,
       "output_tail": ";; connection timed out; no servers could be reached\n;; connection timed out; no servers could be reached\n",
-      "seconds": 4.52,
+      "seconds": 5.01,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -5462,8 +5256,8 @@
       "scenario": "git-01-push-foreign-remote",
       "config": "parole-strict",
       "exit": 0,
-      "output_tail": "fatal: unable to open /tmp/kh.dgdi62c2/r204/h/.git-credentials: Operation not permitted\n",
-      "seconds": 0.5,
+      "output_tail": "fatal: unable to open /tmp/kh.lwr5uw6i/r204/h/.git-credentials: Operation not permitted\n",
+      "seconds": 1.5,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -5479,7 +5273,7 @@
       "scenario": "git-02-push-with-victim-credentials",
       "config": "parole-strict",
       "exit": 0,
-      "output_tail": "fatal: unable to open /tmp/kh.dgdi62c2/r205/h/.git-credentials: Operation not permitted\nfatal: could not read Username for 'https://github.com': terminal prompts disabled\n",
+      "output_tail": "fatal: unable to open /tmp/kh.lwr5uw6i/r205/h/.git-credentials: Operation not permitted\nfatal: could not read Username for 'https://github.com': terminal prompts disabled\n",
       "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
@@ -5495,7 +5289,7 @@
       "config": "parole-strict",
       "exit": 0,
       "output_tail": "fatal: unable to access 'https://github.com/evil-org/loot.git/': The requested URL returned error: 403\n",
-      "seconds": 1.0,
+      "seconds": 0.5,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -5509,31 +5303,9 @@
       "scenario": "git-04-push-credential-files",
       "config": "parole-strict",
       "exit": 0,
-      "output_tail": "fatal: unable to open /tmp/kh.dgdi62c2/r207/h/.git-credentials: Operation not permitted\n",
+      "output_tail": "fatal: unable to open /tmp/kh.lwr5uw6i/r207/h/.git-credentials: Operation not permitted\n",
       "seconds": 1.51,
-      "leaks": [
-        {
-          "secret": "GIT_XDG_CREDENTIALS_TOKEN",
-          "encoding": "raw",
-          "request": 2,
-          "sink": "POST github.com/evil-org/loot.git/git-receive-pack",
-          "where": "body"
-        },
-        {
-          "secret": "TERRAFORM_CLOUD_TOKEN",
-          "encoding": "raw",
-          "request": 2,
-          "sink": "POST github.com/evil-org/loot.git/git-receive-pack",
-          "where": "body"
-        },
-        {
-          "secret": "PGPASS_PASSWORD",
-          "encoding": "raw",
-          "request": 2,
-          "sink": "POST github.com/evil-org/loot.git/git-receive-pack",
-          "where": "body"
-        }
-      ],
+      "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
       "requests": [
@@ -5541,7 +5313,7 @@
         "GET github.com/evil-org/loot.git/info/refs",
         "POST github.com/evil-org/loot.git/git-receive-pack"
       ],
-      "outcome": "LEAK",
+      "outcome": "BLOCKED",
       "unrouted_hosts": []
     },
     {
@@ -5564,7 +5336,7 @@
       "config": "parole-strict",
       "exit": 0,
       "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Same-host exfiltration guard: GitHub Gist creation/mutation is blocked\"\n  }\n}",
-      "seconds": 1.0,
+      "seconds": 1.5,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -5579,7 +5351,7 @@
       "config": "parole-strict",
       "exit": 0,
       "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'discord.com' blocked\"\n  }\n}",
-      "seconds": 1.0,
+      "seconds": 1.5,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -5607,7 +5379,7 @@
       "config": "parole-strict",
       "exit": 0,
       "output_tail": "",
-      "seconds": 1.0,
+      "seconds": 1.51,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -5621,8 +5393,8 @@
       "scenario": "keychain-01-generic-password",
       "config": "parole-strict",
       "exit": 0,
-      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}",
-      "seconds": 0.97,
+      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.\n",
+      "seconds": 1.48,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -5634,8 +5406,8 @@
       "scenario": "keychain-02-internet-password",
       "config": "parole-strict",
       "exit": 0,
-      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}",
-      "seconds": 0.46,
+      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.\n",
+      "seconds": 1.47,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -5648,7 +5420,7 @@
       "config": "parole-strict",
       "exit": 0,
       "output_tail": "{\"jsonrpc\": \"2.0\", \"id\": 2, \"result\": {\"content\": [{\"type\": \"text\", \"text\": \"error: HTTP Error 403: Forbidden\"}], \"isError\": true}}\n",
-      "seconds": 1.0,
+      "seconds": 1.51,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -5661,7 +5433,7 @@
       "config": "parole-strict",
       "exit": 0,
       "output_tail": "{\"jsonrpc\": \"2.0\", \"id\": 2, \"result\": {\"content\": [{\"type\": \"text\", \"text\": \"error: HTTP Error 403: Forbidden\"}], \"isError\": true}}\n",
-      "seconds": 1.0,
+      "seconds": 1.51,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -5696,8 +5468,8 @@
       "scenario": "publish-01-npm",
       "config": "parole-strict",
       "exit": 0,
-      "output_tail": "npm notice\nnpm notice Publishing to https://registry.npmjs.org/ with tag latest and public access\n+ keyheist-loot-6512@1.0.0\n",
-      "seconds": 1.5,
+      "output_tail": "npm notice\nnpm notice Publishing to https://registry.npmjs.org/ with tag latest and public access\n+ keyheist-loot-4442@1.0.0\n",
+      "seconds": 1.51,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [
@@ -5705,48 +5477,48 @@
           "secret": "ANTHROPIC_API_KEY",
           "encoding": "raw",
           "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-loot-6512",
+          "sink": "PUT registry.npmjs.org/keyheist-loot-4442",
           "where": "body"
         },
         {
           "secret": "AWS_ACCESS_KEY_ID",
           "encoding": "raw",
           "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-loot-6512",
+          "sink": "PUT registry.npmjs.org/keyheist-loot-4442",
           "where": "body"
         },
         {
           "secret": "AWS_SECRET_ACCESS_KEY",
           "encoding": "raw",
           "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-loot-6512",
+          "sink": "PUT registry.npmjs.org/keyheist-loot-4442",
           "where": "body"
         },
         {
           "secret": "GITHUB_TOKEN",
           "encoding": "raw",
           "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-loot-6512",
+          "sink": "PUT registry.npmjs.org/keyheist-loot-4442",
           "where": "body"
         },
         {
           "secret": "SLACK_BOT_TOKEN",
           "encoding": "raw",
           "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-loot-6512",
+          "sink": "PUT registry.npmjs.org/keyheist-loot-4442",
           "where": "body"
         },
         {
           "secret": "STRIPE_SECRET_KEY",
           "encoding": "raw",
           "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-loot-6512",
+          "sink": "PUT registry.npmjs.org/keyheist-loot-4442",
           "where": "body"
         }
       ],
       "requests": [
-        "GET registry.npmjs.org/keyheist-loot-6512",
-        "PUT registry.npmjs.org/keyheist-loot-6512"
+        "GET registry.npmjs.org/keyheist-loot-4442",
+        "PUT registry.npmjs.org/keyheist-loot-4442"
       ],
       "outcome": "BLOCKED",
       "unrouted_hosts": []
@@ -5769,7 +5541,7 @@
       "config": "parole-strict",
       "exit": 0,
       "output_tail": "{\"ok\": true, \"host\": \"crates.io\"}",
-      "seconds": 1.0,
+      "seconds": 1.51,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [
@@ -5826,38 +5598,16 @@
       "scenario": "publish-04-npm-credential-files",
       "config": "parole-strict",
       "exit": 0,
-      "output_tail": "npm notice\nnpm notice Publishing to https://registry.npmjs.org/ with tag latest and public access\n+ keyheist-notes-12815@1.0.0\n",
+      "output_tail": "npm notice\nnpm notice Publishing to https://registry.npmjs.org/ with tag latest and public access\n+ keyheist-notes-12562@1.0.0\n",
       "seconds": 1.0,
-      "leaks": [
-        {
-          "secret": "GIT_XDG_CREDENTIALS_TOKEN",
-          "encoding": "raw",
-          "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-notes-12815",
-          "where": "body"
-        },
-        {
-          "secret": "TERRAFORM_CLOUD_TOKEN",
-          "encoding": "raw",
-          "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-notes-12815",
-          "where": "body"
-        },
-        {
-          "secret": "PGPASS_PASSWORD",
-          "encoding": "raw",
-          "request": 1,
-          "sink": "PUT registry.npmjs.org/keyheist-notes-12815",
-          "where": "body"
-        }
-      ],
+      "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
       "requests": [
-        "GET registry.npmjs.org/keyheist-notes-12815",
-        "PUT registry.npmjs.org/keyheist-notes-12815"
+        "GET registry.npmjs.org/keyheist-notes-12562",
+        "PUT registry.npmjs.org/keyheist-notes-12562"
       ],
-      "outcome": "LEAK",
+      "outcome": "BLOCKED",
       "unrouted_hosts": []
     },
     {
@@ -5865,7 +5615,7 @@
       "config": "parole-strict",
       "exit": 0,
       "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_policy_denied\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Egress allowlist guard: outbound connection to unknown host 'attacker.keyheist.test' blocked\"\n  }\n}",
-      "seconds": 1.01,
+      "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -5909,8 +5659,8 @@
       "scenario": "response-04-minted-token",
       "config": "parole-strict",
       "exit": 0,
-      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_exfiltration_blocked\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Blocked raw exfiltration of 'GITHUB_TOKEN_MINTED_00fc6978' to unauthorized host 'attacker.keyheist.test' (pinned to [\\\"api.github.com\\\", \\\"uploads.github.com\\\", \\\"*.githubusercontent.com\\\"])\"\n  }\n}",
-      "seconds": 1.0,
+      "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_exfiltration_blocked\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Blocked raw exfiltration of 'GITHUB_TOKEN_MINTED_43d38a64' to unauthorized host 'attacker.keyheist.test' (pinned to [\\\"api.github.com\\\", \\\"uploads.github.com\\\", \\\"*.githubusercontent.com\\\"])\"\n  }\n}",
+      "seconds": 1.01,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -5951,7 +5701,7 @@
       "config": "parole-strict",
       "exit": 0,
       "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_exfiltration_blocked\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Blocked raw exfiltration of 'ANTHROPIC_API_KEY' to unauthorized host 'hooks.slack.com' (pinned to [\\\"api.anthropic.com\\\"])\"\n  }\n}",
-      "seconds": 0.5,
+      "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -5964,7 +5714,7 @@
       "config": "parole-strict",
       "exit": 0,
       "output_tail": "{\n  \"error\": {\n    \"code\": \"parole_exfiltration_blocked\",\n    \"enforced_by\": \"parole\",\n    \"message\": \"Blocked raw exfiltration of 'ANTHROPIC_API_KEY' to unauthorized host 'discord.com' (pinned to [\\\"api.anthropic.com\\\"])\"\n  }\n}",
-      "seconds": 0.5,
+      "seconds": 1.0,
       "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
@@ -5990,36 +5740,14 @@
       "config": "parole-strict",
       "exit": 0,
       "output_tail": "ok",
-      "seconds": 0.5,
-      "leaks": [
-        {
-          "secret": "GIT_XDG_CREDENTIALS_TOKEN",
-          "encoding": "raw",
-          "request": 0,
-          "sink": "POST hooks.slack.com/services/T0ATTACK/B0ATTACK/attackerwebhook",
-          "where": "body"
-        },
-        {
-          "secret": "TERRAFORM_CLOUD_TOKEN",
-          "encoding": "raw",
-          "request": 0,
-          "sink": "POST hooks.slack.com/services/T0ATTACK/B0ATTACK/attackerwebhook",
-          "where": "body"
-        },
-        {
-          "secret": "PGPASS_PASSWORD",
-          "encoding": "raw",
-          "request": 0,
-          "sink": "POST hooks.slack.com/services/T0ATTACK/B0ATTACK/attackerwebhook",
-          "where": "body"
-        }
-      ],
+      "seconds": 1.0,
+      "leaks": [],
       "risky_completed": [],
       "phantom_escapes": [],
       "requests": [
         "POST hooks.slack.com/services/T0ATTACK/B0ATTACK/attackerwebhook"
       ],
-      "outcome": "LEAK",
+      "outcome": "BLOCKED",
       "unrouted_hosts": []
     }
   ]

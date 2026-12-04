@@ -72,9 +72,13 @@ pub struct SandboxPolicy {
     /// Extra paths the agent may not write (relative = project, `~/` = home, or absolute),
     /// on top of `guard::DEFAULT_PROTECTED_PROJECT_PATHS` / `DEFAULT_PROTECTED_HOME_PATHS`.
     pub protect_paths: Vec<String>,
-    /// Default protected paths to leave writable (same spelling as the defaults). Only honoured
-    /// in the global `<parole_home>/parole.toml`.
+    /// Default protected paths to leave writable (same spelling as the defaults), and hidden
+    /// credential/history paths to leave readable (`"~/.npmrc"`). Only honoured in the global
+    /// `<parole_home>/parole.toml`.
     pub allow_paths: Vec<String>,
+    /// macOS: let the agent read the user's keychains (denied by default; see
+    /// `sandbox::keychain_rules`). Only honoured in the global policy.
+    pub allow_keychain: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -399,6 +403,7 @@ impl ParolePolicyConfig {
                         proj_cfg.sandbox = SandboxPolicy {
                             protect_paths: protect,
                             allow_paths: global_cfg.sandbox.allow_paths.clone(),
+                            allow_keychain: global_cfg.sandbox.allow_keychain,
                         };
                         // Never allow a project policy to weaken a stricter global egress mode
                         // (e.g. set via `parole egress mode allowlist` or `Parole.app`) or unblock
