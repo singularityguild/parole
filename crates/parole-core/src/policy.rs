@@ -32,6 +32,28 @@ pub struct ParolePolicyConfig {
     /// `<parole_home>/parole.toml` only: a project policy can never open a network listener.
     #[serde(default, skip_serializing_if = "RemotePolicy::is_unset")]
     pub remote: RemotePolicy,
+    /// Upstream TLS key-exchange preference (`[tls]`)
+    pub tls: TlsPolicy,
+}
+
+/// `[tls]` in `parole.toml`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct TlsPolicy {
+    /// Offer `SecP384r1MLKEM1024` (ECDH P-384 + ML-KEM-1024) before `X25519MLKEM768` on
+    /// upstream connections. Servers that support only X25519MLKEM768 still work (one extra
+    /// round trip). Read when `paroled` starts; restart it (`parole stop`) after changing it.
+    pub prefer_cnsa: bool,
+}
+
+impl TlsPolicy {
+    pub fn kx_preference(&self) -> crate::pqc::KxPreference {
+        if self.prefer_cnsa {
+            crate::pqc::KxPreference::PreferCnsa
+        } else {
+            crate::pqc::KxPreference::Compatible
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -182,6 +204,7 @@ impl Default for ParolePolicyConfig {
             custom_rules: Vec::new(),
             injection: InjectionPolicy::default(),
             remote: RemotePolicy::default(),
+            tls: TlsPolicy::default(),
         }
     }
 }
@@ -208,6 +231,9 @@ impl ParolePolicyConfig {
                     if let Ok(mut proj_cfg) = toml::from_str::<ParolePolicyConfig>(&raw) {
                         // Network exposure is a global, user-only decision.
                         proj_cfg.remote = global_cfg.remote.clone();
+                        // A project may ask for the CNSA-first order but never turn off a
+                        // global `prefer_cnsa`.
+                        proj_cfg.tls.prefer_cnsa |= global_cfg.tls.prefer_cnsa;
                         // Never allow a project policy to weaken a stricter global egress mode
                         // (e.g. set via `parole egress mode allowlist` or `Parole.app`) or unblock
                         // globally blocked hosts.

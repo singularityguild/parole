@@ -5,7 +5,8 @@
 //! - Digital Signatures: **ML-DSA-87** (NIST FIPS 204, Category 5 highest security)
 //! - Symmetric Encryption: **AES-256-GCM** (NIST FIPS 197, 256-bit key + 96-bit nonce + AAD)
 //! - Hashing & KDF: **SHA-384** / **HKDF-SHA-384** (NIST FIPS 180-4 / RFC 5869)
-//! - Transport TLS 1.3: **TLS13_AES_256_GCM_SHA384** + **X25519MLKEM768** (`0x11ec` hybrid PQ-TLS)
+//! - Transport TLS 1.3: **TLS13_AES_256_GCM_SHA384** + **X25519MLKEM768** (`0x11ec` hybrid PQ-TLS),
+//!   **SecP384r1MLKEM1024** (`0x11ed`, P-384 + ML-KEM-1024) and **MLKEM1024**
 
 use aes_gcm::{
     aead::{Aead, KeyInit, Payload},
@@ -356,13 +357,62 @@ fn derive_cnsa2_aes256_key(
     Ok(okm)
 }
 
-// ── Pure-Rust Post-Quantum TLS 1.3 CryptoProvider (`X25519MLKEM768` + `MLKEM1024`) ──────────
+// ── Pure-Rust Post-Quantum TLS 1.3 CryptoProvider ──────────────────────────────────────────
+
+/// IANA codepoint of `SecP384r1MLKEM1024` (0x11ED, draft-ietf-tls-ecdhe-mlkem): ECDH on P-384
+/// plus ML-KEM-1024. rustls 0.23 has no named variant for it (0.23.48 neither, and Parole uses
+/// the `ring` provider, not aws-lc-rs), so Parole implements the group here.
+pub const SECP384R1_MLKEM1024: NamedGroup = NamedGroup::Unknown(0x11ed);
+
+/// Which key-exchange groups Parole's TLS offers, and in what order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KxPreference {
+    /// `X25519MLKEM768` first (what most servers deploy), then `SecP384r1MLKEM1024`, then pure
+    /// `MLKEM1024`, then classical ECDHE.
+    #[default]
+    Compatible,
+    /// `[tls] prefer_cnsa = true`: `SecP384r1MLKEM1024` first, then the `Compatible` order.
+    PreferCnsa,
+    /// Only `SecP384r1MLKEM1024` and `MLKEM1024`; a server accepting neither fails the
+    /// handshake. Used by `parole pq scan --cnsa`, never by the proxy.
+    CnsaOnly,
+}
+
+/// Key-exchange groups in preference order for `pref`.
+pub fn kx_groups_for(pref: KxPreference) -> Vec<&'static dyn SupportedKxGroup> {
+    let classical: [&'static dyn SupportedKxGroup; 3] = [
+        rustls::crypto::ring::kx_group::X25519,
+        rustls::crypto::ring::kx_group::SECP384R1,
+        rustls::crypto::ring::kx_group::SECP256R1,
+    ];
+    let mut v: Vec<&'static dyn SupportedKxGroup> = match pref {
+        KxPreference::Compatible => vec![
+            &X25519MlKem768Group,
+            &SecP384r1MlKem1024Group,
+            &MlKem1024Group,
+        ],
+        KxPreference::PreferCnsa => vec![
+            &SecP384r1MlKem1024Group,
+            &X25519MlKem768Group,
+            &MlKem1024Group,
+        ],
+        KxPreference::CnsaOnly => return vec![&SecP384r1MlKem1024Group, &MlKem1024Group],
+    };
+    v.extend(classical);
+    v
+}
 
 /// Builds a `rustls::crypto::CryptoProvider` that prioritizes:
 /// 1. Cipher suite: `TLS13_AES_256_GCM_SHA384` (CNSA 2.0 symmetric + SHA-384 suite)
-/// 2. Key exchange: `X25519MLKEM768` (`0x11ec` IETF hybrid post-quantum TLS 1.3 with zero-RTT
-///    `hybrid_component()` classical share fallback) + `MLKEM1024` + classical ECDHE fallbacks.
+/// 2. Key exchange: `X25519MLKEM768` (`0x11ec`), `SecP384r1MLKEM1024` (`0x11ed`), `MLKEM1024`,
+///    then classical ECDHE fallbacks (see [`kx_groups_for`]).
 pub fn parole_pq_tls_provider() -> Arc<CryptoProvider> {
+    parole_tls_provider(KxPreference::Compatible)
+}
+
+/// [`parole_pq_tls_provider`] with an explicit key-exchange preference.
+pub fn parole_tls_provider(pref: KxPreference) -> Arc<CryptoProvider> {
     let base = rustls::crypto::ring::default_provider();
 
     // Order TLS13_AES_256_GCM_SHA384 first per CNSA 2.0 preference
@@ -374,21 +424,158 @@ pub fn parole_pq_tls_provider() -> Arc<CryptoProvider> {
         }
     }
 
-    let kx_groups: Vec<&'static dyn SupportedKxGroup> = vec![
-        &X25519MlKem768Group,
-        &MlKem1024Group,
-        rustls::crypto::ring::kx_group::X25519,
-        rustls::crypto::ring::kx_group::SECP384R1,
-        rustls::crypto::ring::kx_group::SECP256R1,
-    ];
-
     Arc::new(CryptoProvider {
         cipher_suites: suites,
-        kx_groups,
+        kx_groups: kx_groups_for(pref),
         signature_verification_algorithms: base.signature_verification_algorithms,
         secure_random: base.secure_random,
         key_provider: base.key_provider,
     })
+}
+
+// ── SecP384r1MLKEM1024 (0x11ED) ─────────────────────────────────────────────────────────────
+// Wire format (draft-ietf-tls-ecdhe-mlkem): the classical part comes FIRST, unlike
+// X25519MLKEM768. Client share = P-384 uncompressed point (97 B) || ML-KEM-1024 encapsulation
+// key (1568 B); server share = P-384 point (97 B) || ML-KEM-1024 ciphertext (1568 B); shared
+// secret = ECDH secret (48 B) || ML-KEM secret (32 B).
+
+const P384_SHARE_LEN: usize = 97;
+
+#[derive(Debug)]
+struct SecP384r1MlKem1024Group;
+
+impl SupportedKxGroup for SecP384r1MlKem1024Group {
+    fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, TlsError> {
+        let classical = rustls::crypto::ring::kx_group::SECP384R1.start()?;
+        if classical.pub_key().len() != P384_SHARE_LEN {
+            return Err(TlsError::General("unexpected P-384 share length".into()));
+        }
+        let (ek, dk) = ml_kem_1024::KG::try_keygen()
+            .map_err(|_| TlsError::General("ML-KEM-1024 keygen failed".into()))?;
+        let mut combined_pub_key = Vec::with_capacity(P384_SHARE_LEN + ml_kem_1024::EK_LEN);
+        combined_pub_key.extend_from_slice(classical.pub_key());
+        combined_pub_key.extend_from_slice(&ek.into_bytes());
+        Ok(Box::new(ActiveSecP384r1MlKem1024 {
+            classical: Some(classical),
+            dk_bytes: dk.into_bytes().to_vec(),
+            combined_pub_key,
+        }))
+    }
+
+    fn start_and_complete(&self, client_share: &[u8]) -> Result<CompletedKeyExchange, TlsError> {
+        if client_share.len() != P384_SHARE_LEN + ml_kem_1024::EK_LEN {
+            return Err(TlsError::from(PeerMisbehaved::InvalidKeyShare));
+        }
+        let (cl_share, pq_share) = client_share.split_at(P384_SHARE_LEN);
+        let mut ek_arr = [0u8; ml_kem_1024::EK_LEN];
+        ek_arr.copy_from_slice(pq_share);
+        let ek = ml_kem_1024::EncapsKey::try_from_bytes(ek_arr)
+            .map_err(|_| TlsError::from(PeerMisbehaved::InvalidKeyShare))?;
+        let (pq_ss, ct) = ek
+            .try_encaps()
+            .map_err(|_| TlsError::General("ML-KEM-1024 encaps failed".into()))?;
+        let cl = rustls::crypto::ring::kx_group::SECP384R1.start_and_complete(cl_share)?;
+
+        let mut pub_key = Vec::with_capacity(P384_SHARE_LEN + ml_kem_1024::CT_LEN);
+        pub_key.extend_from_slice(&cl.pub_key);
+        pub_key.extend_from_slice(&ct.into_bytes());
+        let mut secret = Vec::with_capacity(48 + 32);
+        secret.extend_from_slice(cl.secret.secret_bytes());
+        secret.extend_from_slice(&pq_ss.into_bytes());
+        Ok(CompletedKeyExchange {
+            group: SECP384R1_MLKEM1024,
+            pub_key,
+            secret: SharedSecret::from(secret),
+        })
+    }
+
+    fn ffdhe_group(&self) -> Option<FfdheGroup<'static>> {
+        None
+    }
+
+    fn name(&self) -> NamedGroup {
+        SECP384R1_MLKEM1024
+    }
+
+    fn usable_for_version(&self, version: ProtocolVersion) -> bool {
+        version == ProtocolVersion::TLSv1_3
+    }
+}
+
+struct ActiveSecP384r1MlKem1024 {
+    classical: Option<Box<dyn ActiveKeyExchange>>,
+    dk_bytes: Vec<u8>,
+    combined_pub_key: Vec<u8>,
+}
+
+impl Drop for ActiveSecP384r1MlKem1024 {
+    fn drop(&mut self) {
+        self.dk_bytes.zeroize();
+    }
+}
+
+impl ActiveSecP384r1MlKem1024 {
+    fn complete_classical(&mut self, peer: &[u8]) -> Result<SharedSecret, TlsError> {
+        self.classical
+            .take()
+            .ok_or_else(|| TlsError::General("P-384 share already used".into()))?
+            .complete(peer)
+    }
+}
+
+impl ActiveKeyExchange for ActiveSecP384r1MlKem1024 {
+    fn complete(mut self: Box<Self>, peer_pub_key: &[u8]) -> Result<SharedSecret, TlsError> {
+        if peer_pub_key.len() != P384_SHARE_LEN + ml_kem_1024::CT_LEN {
+            return Err(TlsError::from(PeerMisbehaved::InvalidKeyShare));
+        }
+        let (cl_peer, ct_slice) = peer_pub_key.split_at(P384_SHARE_LEN);
+        let mut ct_arr = [0u8; ml_kem_1024::CT_LEN];
+        ct_arr.copy_from_slice(ct_slice);
+        let ct = ml_kem_1024::CipherText::try_from_bytes(ct_arr)
+            .map_err(|_| TlsError::from(PeerMisbehaved::InvalidKeyShare))?;
+
+        let mut dk_arr = [0u8; ml_kem_1024::DK_LEN];
+        dk_arr.copy_from_slice(&self.dk_bytes);
+        self.dk_bytes.zeroize();
+        let dk = ml_kem_1024::DecapsKey::try_from_bytes(dk_arr)
+            .map_err(|_| TlsError::General("invalid ML-KEM-1024 dk".into()))?;
+        dk_arr.zeroize();
+        let pq_ss = dk
+            .try_decaps(&ct)
+            .map_err(|_| TlsError::from(PeerMisbehaved::InvalidKeyShare))?;
+
+        let cl_ss = self.complete_classical(cl_peer)?;
+        let mut secret = Vec::with_capacity(48 + 32);
+        secret.extend_from_slice(cl_ss.secret_bytes());
+        secret.extend_from_slice(&pq_ss.into_bytes());
+        Ok(SharedSecret::from(secret))
+    }
+
+    /// Lets rustls also offer the P-384 share on its own for free (and accept a server that
+    /// picks plain `secp384r1`), as it does for X25519MLKEM768's X25519 half.
+    fn hybrid_component(&self) -> Option<(NamedGroup, &[u8])> {
+        Some((NamedGroup::secp384r1, &self.combined_pub_key[..P384_SHARE_LEN]))
+    }
+
+    fn complete_hybrid_component(
+        mut self: Box<Self>,
+        peer_pub_key: &[u8],
+    ) -> Result<SharedSecret, TlsError> {
+        self.dk_bytes.zeroize();
+        self.complete_classical(peer_pub_key)
+    }
+
+    fn pub_key(&self) -> &[u8] {
+        &self.combined_pub_key
+    }
+
+    fn ffdhe_group(&self) -> Option<FfdheGroup<'static>> {
+        None
+    }
+
+    fn group(&self) -> NamedGroup {
+        SECP384R1_MLKEM1024
+    }
 }
 
 #[derive(Debug)]

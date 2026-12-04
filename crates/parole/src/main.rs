@@ -1,4 +1,6 @@
+mod ca_cmd;
 mod check_cmd;
+mod claude_mask;
 mod daemon_server;
 mod demo;
 mod doctor_cmd;
@@ -277,6 +279,13 @@ enum Commands {
         action: PqAction,
     },
 
+    /// The local MITM CA: show its algorithm, or rotate it (explicit migration; paroled must
+    /// be stopped)
+    Ca {
+        #[command(subcommand)]
+        action: CaAction,
+    },
+
     /// Run the end-to-end 8-stage CNSA 2.0 Post-Quantum & Prompt-Injection live showcase
     Demo {
         #[arg(long)]
@@ -318,9 +327,14 @@ enum Commands {
         /// Print the snippets instead of writing anything
         #[arg(long)]
         print: bool,
-        /// Undo --shell and/or --mcp (both if neither is given)
+        /// Undo --shell and/or --mcp (both if neither is given), or --native-mask
         #[arg(long)]
         remove: bool,
+        /// Claude Code: enable its native credential mask mode (`sandbox.credentials`) for
+        /// Parole's phantoms, with injectHosts from each secret's pinned hosts. Writes
+        /// ~/.claude/settings.json (merged; backup kept)
+        #[arg(long = "native-mask")]
+        native_mask: bool,
     },
 
     /// Stdio MCP server with value-free tools (status, secrets list, doctor, check, explain)
@@ -383,6 +397,19 @@ enum EgressAction {
 }
 
 #[derive(Subcommand, Debug)]
+enum CaAction {
+    /// Show the CA's algorithm, path and SHA-384 fingerprint
+    Status,
+    /// Replace the CA with a fresh ECDSA P-384 / SHA-384 root and print how to re-trust it.
+    /// Refuses while paroled is running.
+    Rotate {
+        /// Do not ask for confirmation
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
 enum PqAction {
     /// Test which key exchange each host negotiates (default: common agent APIs plus every
     /// host your vaulted keys are pinned to)
@@ -390,6 +417,10 @@ enum PqAction {
         hosts: Vec<String>,
         #[arg(long)]
         json: bool,
+        /// Offer only CNSA-aligned groups (SecP384r1MLKEM1024, MLKEM1024) and report which
+        /// servers accept them
+        #[arg(long)]
+        cnsa: bool,
     },
     /// Per-key report from the signed audit log: how many requests carrying each key crossed
     /// post-quantum vs. classical key exchange
@@ -408,6 +439,10 @@ enum AuditAction {
         #[arg(short = 'n', long, default_value_t = 20)]
         limit: usize,
     },
+    /// Also sign every new entry with ECDSA P-384 / SHA-384 (defence in depth; older entries
+    /// keep verifying). Takes effect when paroled next starts.
+    #[command(name = "enable-p384")]
+    EnableP384,
 }
 
 #[derive(Subcommand, Debug)]
@@ -570,8 +605,14 @@ async fn main() -> Result<()> {
         Commands::Stop => cmd_stop(&home).await,
         Commands::Service { port } => cmd_service(&home, port),
         Commands::Pq { action } => match action {
-            PqAction::Scan { hosts, json } => pq_cmd::cmd_pq_scan(&home, hosts, json).await,
+            PqAction::Scan { hosts, json, cnsa } => {
+                pq_cmd::cmd_pq_scan(&home, hosts, json, cnsa).await
+            }
             PqAction::Report { json } => pq_cmd::cmd_pq_report(&home, json),
+        },
+        Commands::Ca { action } => match action {
+            CaAction::Status => ca_cmd::cmd_ca_status(&home),
+            CaAction::Rotate { yes } => ca_cmd::cmd_ca_rotate(&home, yes).await,
         },
         Commands::Demo { headless } => demo::run_live_demo(headless).await,
         Commands::Check {
@@ -586,13 +627,18 @@ async fn main() -> Result<()> {
             mcp,
             print,
             remove,
-        } => setup_cmd::cmd_setup(setup_cmd::SetupArgs {
-            client: setup_cmd::Client::parse(&client)?,
-            shell,
-            mcp,
-            print,
-            remove,
-        }),
+            native_mask,
+        } => setup_cmd::cmd_setup(
+            &home,
+            setup_cmd::SetupArgs {
+                client: setup_cmd::Client::parse(&client)?,
+                shell,
+                mcp,
+                print,
+                remove,
+                native_mask,
+            },
+        ),
         Commands::McpServe => mcp_serve::cmd_mcp_serve(&home).await,
     }
 }
@@ -1123,7 +1169,25 @@ fn cmd_audit(home: &Path, action: AuditAction) -> Result<()> {
             if let Some(fp) = &report.ed25519_fingerprint_sha384 {
                 println!("  Ed25519 key:            {}", fp);
             }
+            if let Some(fp) = &report.ecdsa_p384_fingerprint_sha384 {
+                println!(
+                    "  ECDSA P-384 key:        {} (on {} entries)",
+                    fp, report.ecdsa_p384_entries
+                );
+            }
+            println!("  Security rests on ML-DSA-87; Ed25519 (and P-384) are defence in depth.");
             println!("  Tip hash (SHA-384):     {}", report.tip_hash_sha384);
+        }
+        AuditAction::EnableP384 => {
+            if parole_core::audit::enable_ecdsa_p384(home)? {
+                println!(
+                    "\x1b[1;32m✓ ECDSA P-384 audit signatures enabled\x1b[0m. New entries carry \
+                     ML-DSA-87 + Ed25519 + ECDSA P-384. Restart paroled to start signing: `parole stop` \
+                     (it restarts on the next `parole run`)."
+                );
+            } else {
+                println!("ECDSA P-384 audit signatures are already enabled.");
+            }
         }
         AuditAction::Tail { limit } => {
             let log_path = home.join("audit.jsonl");
