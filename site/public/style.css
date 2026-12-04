@@ -106,6 +106,10 @@ h1 {
 }
 .install button:hover { color: var(--ink); }
 
+.pq { margin: 18px 0 0; font-size: 14px; color: var(--muted); max-width: 46em; }
+.pq strong { color: var(--accent); font-weight: 650; margin-right: 6px; }
+.pq strong::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-right: 7px; vertical-align: 1px; }
+
 /* Live log */
 .log {
   margin: 44px 0 0;

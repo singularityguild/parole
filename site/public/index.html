@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Parole: your coding agent never sees your API keys</title>
+  <title>Parole: let your agent run all night, sleep anyway</title>
   <meta name="description" content="Parole keeps real API keys away from AI coding agents. Fake keys in .env, a local proxy that adds the real ones only where they belong, a macOS sandbox, and Touch ID for risky calls." />
   <meta name="color-scheme" content="light dark" />
-  <meta property="og:title" content="Parole: your coding agent never sees your API keys" />
-  <meta property="og:description" content="Fake keys in .env, real keys added only on the right requests, Touch ID before anything risky." />
+  <meta property="og:title" content="Parole: let your agent run all night. Sleep anyway." />
+  <meta property="og:description" content="Claude Code and Codex use your API keys without ever seeing them. Post-quantum encrypted vault, real keys only on the right requests, Touch ID before anything risky." />
   <meta property="og:url" content="https://parole.sh" />
   <link rel="canonical" href="https://parole.sh/" />
   <link rel="alternate" type="text/markdown" href="https://parole.sh/index.md" title="This page as Markdown" />
@@ -29,6 +29,7 @@
     "author": { "@type": "Person", "name": "Singularity Guild" }
   }
   </script>
+  <link rel="icon" href="./favicon.ico" sizes="any" />
   <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
   <link rel="icon" href="./favicon-32.png" sizes="32x32" type="image/png" />
   <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
@@ -52,11 +53,11 @@
     <main>
       <section class="hero">
         <p class="kicker">For Claude Code, Codex and any agent you run on a Mac</p>
-        <h1>Your agent never sees your API keys.</h1>
+        <h1>Let your agent run all night. Sleep anyway.</h1>
         <p class="lede">
-          Parole swaps the keys in your <code>.env</code> for look-alike fakes. A local proxy puts the real key back
-          <strong>only on requests to the API it belongs to</strong>, blocks requests that look like theft,
-          and asks for Touch ID before anything you'd regret.
+          Claude Code and Codex work with your API keys <strong>without ever seeing them</strong>.
+          Real keys live in a post-quantum encrypted vault, get added only on requests to the API they belong to,
+          and anything risky waits for your fingerprint.
         </p>
         <div class="cta">
           <button class="btn btn-primary" data-buy>Get the Mac app · $19.99</button>
@@ -66,6 +67,8 @@
           <code><span class="prompt">$ </span><span id="cmd">cargo install parole &amp;&amp; parole init</span></code>
           <button type="button" id="copy">Copy</button>
         </div>
+
+        <p class="pq"><strong>Post-quantum by default</strong> ML-KEM vault · ML-DSA-signed audit log · quantum-safe key exchange offered on every request · <a href="#stops">see which keys are still exposed</a></p>
 
         <div class="log" role="figure" aria-label="Example of Parole's live request log">
           <div class="log-head"><span>parole watch</span><span>a prompt-injected agent, live</span></div>
