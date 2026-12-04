@@ -13,18 +13,6 @@ use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// `.env` variants frameworks load; each is checked for real (unvaulted) keys.
-pub const DOTENV_FILES: &[&str] = &[
-    ".env",
-    ".env.local",
-    ".env.development",
-    ".env.development.local",
-    ".env.production",
-    ".env.production.local",
-    ".env.test",
-    ".env.test.local",
-];
-
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CheckStatus {
@@ -70,6 +58,61 @@ pub struct DoctorReport {
     pub grade_reason: String,
     pub inside_parole_run: bool,
     pub checks: Vec<DoctorCheck>,
+    /// Agent-friendly summary: the single most important next step ("none" when nothing needs
+    /// doing), the exact command for the user to run, and one sentence for the agent to say.
+    pub next: String,
+    pub run: Option<String>,
+    pub say: String,
+}
+
+/// `next` / `run` / `say` from the first failing check with a fix, else the first warning.
+fn agent_summary(grade: Grade, checks: &[DoctorCheck]) -> (String, Option<String>, String) {
+    let pick = checks
+        .iter()
+        .find(|c| c.status == CheckStatus::Fail && c.fix.is_some())
+        .or_else(|| {
+            checks
+                .iter()
+                .find(|c| c.status == CheckStatus::Warn && c.fix.is_some())
+        });
+    match pick {
+        Some(c) => {
+            let cmd = c
+                .fix
+                .as_deref()
+                .unwrap_or("")
+                .split("  #")
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let run = (!cmd.is_empty() && !cmd.contains(' ') || cmd.starts_with("parole "))
+                .then(|| cmd.clone());
+            (
+                format!("{}: {}", c.id, c.summary),
+                run.clone(),
+                match run {
+                    Some(r) => format!(
+                        "Parole rates this setup {}. Most important fix: {}. Run `{}` in your own terminal.",
+                        grade.as_str(),
+                        c.summary,
+                        r
+                    ),
+                    None => format!(
+                        "Parole rates this setup {}. Most important fix: {} ({}).",
+                        grade.as_str(),
+                        c.summary,
+                        cmd
+                    ),
+                },
+            )
+        }
+        None => (
+            "none".into(),
+            None,
+            format!("Parole rates this setup {}; nothing needs fixing.", grade.as_str()),
+        ),
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -130,7 +173,8 @@ pub fn claude_mask_check(st: &crate::claude_mask::MaskStatus) -> DoctorCheck {
     )
 }
 
-/// Names (never values) of real-looking keys in a `.env` file.
+/// Names (never values) of real-looking keys in a `.env` file, including connection strings
+/// with a password to a non-local host (`DATABASE_URL (password in URL)`).
 pub fn unvaulted_keys_in(path: &Path) -> Vec<String> {
     let Ok(content) = fs::read_to_string(path) else {
         return Vec::new();
@@ -139,8 +183,18 @@ pub fn unvaulted_keys_in(path: &Path) -> Vec<String> {
     content
         .lines()
         .filter_map(parse_dotenv_assignment)
-        .filter(|(k, v)| is_likely_secret_var(k, v) && !v.to_ascii_lowercase().contains("parole"))
-        .map(|(k, _)| k)
+        .filter_map(|(k, v)| {
+            if is_likely_secret_var(&k, &v) && !v.to_ascii_lowercase().contains("parole") {
+                Some(k)
+            } else if parole_core::vault::find_connection_password(&v)
+                .map(|c| !c.is_loopback())
+                .unwrap_or(false)
+            {
+                Some(format!("{k} (password in URL)"))
+            } else {
+                None
+            }
+        })
         .collect()
 }
 
@@ -193,6 +247,25 @@ pub async fn run_doctor(home: &Path, opts: &DoctorOptions) -> DoctorReport {
 
     // 1. Vault
     let (access, secrets) = try_load_vault(home);
+    let now = chrono::Utc::now();
+    let rot = crate::rotation::RotationPolicy::load(home);
+    let stale = crate::rotation::stale_keys(
+        &secrets,
+        &rot,
+        &crate::rotation::classical_kx_keys(home),
+        now,
+    );
+    let db_secrets: Vec<String> = secrets
+        .iter()
+        .filter_map(|s| s.connection.as_ref().map(|c| format!("{} ({})", s.name, c)))
+        .collect();
+    let has_anthropic_login = secrets.iter().any(|s| {
+        matches!(
+            s.name.as_str(),
+            "CLAUDE_CODE_OAUTH_TOKEN" | "ANTHROPIC_API_KEY" | "ANTHROPIC_AUTH_TOKEN"
+        )
+    });
+    let n_secrets = secrets.len();
     drop(secrets);
     let vault_ok = match &access {
         VaultAccess::Loaded(0) => {
@@ -234,15 +307,67 @@ pub async fn run_doctor(home: &Path, opts: &DoctorOptions) -> DoctorReport {
         }
     };
 
+    // 1b. Key age and database passwords (only when the vault could be read)
+    if n_secrets > 0 {
+        if stale.is_empty() {
+            checks.push(check(
+                "stale_keys",
+                Pass,
+                format!(
+                    "no key older than {} days ({} for keys sent over a classical key exchange)",
+                    rot.max_age_days, rot.classical_kx_max_age_days
+                ),
+                None,
+            ));
+        } else {
+            checks.push(check(
+                "stale_keys",
+                Warn,
+                format!(
+                    "{} key(s) due for rotation: {}. {}",
+                    stale.len(),
+                    stale
+                        .iter()
+                        .map(|k| format!(
+                            "{} ({}d > {}d{})",
+                            k.name,
+                            k.age_days,
+                            k.limit_days,
+                            if k.classical_kx { ", classical kx" } else { "" }
+                        ))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    crate::rotation::ROTATION_RULE
+                ),
+                Some("parole list --stale    # rotation links; then `parole set <NAME>`"),
+            ));
+        }
+    }
+    if !db_secrets.is_empty() {
+        checks.push(check(
+            "db_passwords",
+            Warn,
+            format!(
+                "{} database password(s) vaulted out of connection strings: {}. Database \
+                 connections do not go through Parole's HTTP proxy, so apps cannot log in to these \
+                 databases from inside `parole run` (nor can the agent)",
+                db_secrets.len(),
+                db_secrets.join(", ")
+            ),
+            Some("run migrations and the app outside `parole run`  # a local database proxy is planned"),
+        ));
+    }
+
     // 2. .env files with real keys
     let mut dirty = Vec::new();
-    for f in DOTENV_FILES {
-        let p = opts.cwd.join(f);
-        if p.is_file() {
-            let names = unvaulted_keys_in(&p);
-            if !names.is_empty() {
-                dirty.push((f.to_string(), names));
-            }
+    for p in parole_core::vault::discover_dotenv_files(&opts.cwd) {
+        let names = unvaulted_keys_in(&p);
+        if !names.is_empty() {
+            let f = p
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            dirty.push((f, names));
         }
     }
     let env_clean = dirty.is_empty();
@@ -407,6 +532,41 @@ pub async fn run_doctor(home: &Path, opts: &DoctorOptions) -> DoctorReport {
         ));
     }
 
+    // 5b. Keychain (macOS)
+    if cfg!(target_os = "macos") {
+        let pol = {
+            let proj = opts.cwd.join("parole.toml");
+            ParolePolicyConfig::load_merged(home, proj.exists().then_some(proj.as_path()))
+        };
+        if pol.sandbox.allow_keychain {
+            checks.push(check(
+                "keychain",
+                Warn,
+                "the sandbox lets agents read your keychains ([sandbox] allow_keychain = true): \
+                 any password stored there can be read and sent out"
+                    .into(),
+                Some("remove allow_keychain from ~/.parole/parole.toml  # vault agent logins instead"),
+            ));
+        } else {
+            checks.push(check(
+                "keychain",
+                Pass,
+                "the sandbox hides your keychains (generic and internet passwords)".into(),
+                None,
+            ));
+            if which("claude").is_some() && !has_anthropic_login && !in_run {
+                checks.push(check(
+                    "claude_login",
+                    Info,
+                    "Claude Code keeps its login in the keychain, which `parole claude` hides; \
+                     vault a long-lived token so it can authenticate (it sees only a phantom)"
+                        .into(),
+                    Some("claude setup-token && parole set CLAUDE_CODE_OAUTH_TOKEN --host api.anthropic.com"),
+                ));
+            }
+        }
+    }
+
     // 6b. Claude Code's native credential mask mode (informational: an extra layer, not required)
     if let Some(user_home) = opts.user_home.clone().or_else(dirs::home_dir) {
         checks.push(claude_mask_check(&crate::claude_mask::mask_status(&user_home, &opts.cwd)));
@@ -493,6 +653,43 @@ pub async fn run_doctor(home: &Path, opts: &DoctorOptions) -> DoctorReport {
         }
     }
 
+    // 10. Shell history and the git hook
+    if !opts.fast {
+        let h = check_cmd::run_history_scan(home, opts.user_home.as_deref());
+        if h.findings.is_empty() {
+            checks.push(check(
+                "history",
+                Pass,
+                format!("no keys in {} shell/REPL history file(s)", h.files_scanned),
+                None,
+            ));
+        } else {
+            checks.push(check(
+                "history",
+                Warn,
+                format!(
+                    "{} key(s) in shell history ({}). `parole run` hides history files, but any \
+                     program you run outside it can read them",
+                    h.findings.len(),
+                    h.files_with_findings()
+                ),
+                Some("parole check --history    # rotate each key, then delete those lines"),
+            ));
+        }
+    }
+    if let Some(installed) = crate::hook_cmd::pre_commit_installed(&opts.cwd) {
+        checks.push(check(
+            "git_hook",
+            Info,
+            if installed {
+                "Parole's pre-commit hook blocks commits that add keys".into()
+            } else {
+                "no Parole pre-commit hook in this repository".into()
+            },
+            (!installed).then_some("parole hook install"),
+        ));
+    }
+
     let any_fail = checks.iter().any(|c| c.status == Fail);
     let (grade, reason) = if any_fail {
         (Grade::Unsafe, "a failing check means real keys are exposed or exposable to agents".to_string())
@@ -504,11 +701,15 @@ pub async fn run_doctor(home: &Path, opts: &DoctorOptions) -> DoctorReport {
         (Grade::Protected, "keys are vaulted and agents can run sandboxed; restrict egress and trust a project policy to reach hardened".to_string())
     };
 
+    let (next, run, say) = agent_summary(grade, &checks);
     DoctorReport {
         grade,
         grade_reason: reason,
         inside_parole_run: in_run,
         checks,
+        next,
+        run,
+        say,
     }
 }
 
@@ -593,7 +794,14 @@ mod tests {
         assert!(d.summary.contains("STRIPE_SECRET_KEY"));
         assert!(!d.summary.contains("ANTHROPIC_API_KEY"), "phantom counted as real");
         assert_eq!(d.fix.as_deref(), Some("parole init --env .env.local"));
+        // Agent-friendly summary points at the first failure and its exact command.
+        assert!(r.next.starts_with("dotenv:"), "{}", r.next);
+        assert_eq!(r.run.as_deref(), Some("parole init --env .env.local"));
+        assert!(r.say.contains("unsafe") && r.say.contains("parole init --env .env.local"));
         let json = serde_json::to_string(&r).unwrap();
+        for k in ["\"next\"", "\"run\"", "\"say\""] {
+            assert!(json.contains(k), "{k} missing");
+        }
         assert!(!json.contains(real_stripe) && !json.contains(REAL));
         assert!(!json.contains(&real_stripe[..12]));
     }
@@ -642,5 +850,33 @@ mod tests {
         let m = r.checks.iter().find(|c| c.id == "claude_mask").unwrap();
         assert!(m.summary.contains("mask mode is on") && m.summary.contains("OPENAI_API_KEY"), "{}", m.summary);
         assert!(m.fix.is_none());
+    }
+
+    #[tokio::test]
+    async fn doctor_warns_about_db_passwords_and_unvaulted_connection_strings() {
+        let home = home_with_secret();
+        let v = parole_core::vault::VaultStore::open(&home).unwrap();
+        v.upsert_secret("DATABASE_URL_PASSWORD", "pgRemotePw1", None, None).unwrap();
+        v.mark_connection("DATABASE_URL_PASSWORD", "postgres").unwrap();
+        let cwd = temp_dir("docdb");
+        fs::write(
+            cwd.join(".env.staging"),
+            "REPLICA_URL=mysql://ro:replicaPw9@replica.example.com/app\nLOCAL=redis://:x1234567@localhost:6379\n",
+        )
+        .unwrap();
+        let r = run_doctor(
+            &home,
+            &DoctorOptions { cwd: cwd.clone(), fast: true, user_home: Some(temp_dir("docdbu")) },
+        )
+        .await;
+        let db = r.checks.iter().find(|c| c.id == "db_passwords").expect("db_passwords check");
+        assert_eq!(db.status, CheckStatus::Warn);
+        assert!(db.summary.contains("DATABASE_URL_PASSWORD (postgres)"), "{}", db.summary);
+        let d = r.checks.iter().find(|c| c.id == "dotenv" && c.status == CheckStatus::Fail).unwrap();
+        assert!(d.summary.contains("REPLICA_URL (password in URL)") && !d.summary.contains("LOCAL"), "{}", d.summary);
+        let st = r.checks.iter().find(|c| c.id == "stale_keys").unwrap();
+        assert_eq!(st.status, CheckStatus::Pass);
+        let json = serde_json::to_string(&r).unwrap();
+        assert!(!json.contains("pgRemotePw1") && !json.contains("replicaPw9"));
     }
 }

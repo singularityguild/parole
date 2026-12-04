@@ -56,6 +56,7 @@ pub async fn run_mcp_stdio_firewall(
             dirs::home_dir().as_deref(),
             &policy.sandbox,
         )),
+        &policy.sandbox,
         argv,
     )?;
     // Keeps the Linux proxy bridge open for as long as the server runs.

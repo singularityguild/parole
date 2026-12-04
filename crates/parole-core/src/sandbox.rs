@@ -10,30 +10,108 @@ pub const STRIPPED_CHILD_ENV: &[&str] = &[
 
 /// Credential stores outside Parole that an agent could otherwise read and use directly
 /// (relative to the user's home directory). Parole can only protect keys it holds, so the
-/// sandbox hides the common ones.
+/// sandbox hides the common ones. Only files or directories that hold credentials are listed,
+/// never a tool's whole configuration (`~/.cargo/credentials.toml`, not `~/.cargo`), so builds
+/// keep working. `[sandbox] allow_paths` in the global policy un-hides an entry (same spelling
+/// with `~/`, e.g. `"~/.npmrc"`). The full list is documented in THREAT_MODEL.md.
 pub const HIDDEN_CREDENTIAL_PATHS: &[&str] = &[
+    // SSH and GPG
     ".ssh",
     ".gnupg",
+    // Cloud providers
     ".aws",
     ".azure",
     ".config/gcloud",
+    ".oci",
+    ".config/doctl",
+    ".config/hcloud",
+    ".config/linode-cli",
+    ".s3cfg",
+    ".boto",
+    ".databrickscfg",
+    // Git hosting and package registries
     ".config/gh",
-    ".config/stripe",
-    ".config/supabase",
-    ".config/vercel",
-    ".fly",
-    ".railway",
-    ".terraform.d",
-    ".kube",
-    ".docker/config.json",
-    ".netrc",
+    ".config/hub",
+    ".config/glab-cli",
     ".git-credentials",
+    ".config/git/credentials",
     ".npmrc",
     ".pypirc",
     ".cargo/credentials",
     ".cargo/credentials.toml",
+    ".gem/credentials",
+    ".config/composer/auth.json",
+    ".composer/auth.json",
+    ".m2/settings-security.xml",
+    ".docker/config.json",
     ".config/containers/auth.json",
+    ".netrc",
+    // Deploy platforms
+    ".config/stripe",
+    ".config/supabase",
+    ".supabase/access-token",
+    ".config/vercel",
+    ".vercel",
+    "Library/Application Support/com.vercel.cli",
+    ".fly",
+    ".railway",
+    ".config/netlify",
+    ".netlify",
+    "Library/Preferences/netlify",
+    ".wrangler",
+    ".config/.wrangler",
+    "Library/Preferences/.wrangler",
+    ".config/heroku",
+    ".config/configstore/firebase-tools.json",
+    ".cloudflared",
+    ".config/ngrok",
+    "Library/Application Support/ngrok",
+    ".sentryclirc",
+    // Infrastructure as code and clusters
+    ".terraformrc",
+    ".terraform.d",
+    ".kube",
+    ".pulumi/credentials.json",
+    ".vault-token",
+    // Databases
+    ".pgpass",
+    ".my.cnf",
+    ".mylogin.cnf",
+    // Password managers and keyrings
+    ".config/op",
+    ".op",
+    ".password-store",
+    ".config/Bitwarden CLI",
+    "Library/Application Support/Bitwarden CLI",
+    ".local/share/keyrings",
 ];
+
+/// Shell and REPL history files, hidden because they keep every `export KEY=…` the user ever
+/// typed. `$HISTFILE` at launch is hidden too (see [`SandboxExtras::from_environment`]).
+pub const HIDDEN_HISTORY_PATHS: &[&str] = &[
+    ".zsh_history",
+    ".zsh_sessions",
+    ".bash_history",
+    ".bash_sessions",
+    ".local/share/fish/fish_history",
+    ".config/fish/fish_history",
+    ".python_history",
+    ".node_repl_history",
+    ".psql_history",
+    ".mysql_history",
+    ".sqlite_history",
+    ".rediscli_history",
+    ".irb_history",
+    ".pry_history",
+];
+
+/// Programs the macOS sandbox may not execute: they schedule commands that run later, outside
+/// the sandbox (`crontab` writes `/var/at/tabs/<user>` through a setuid helper; `at`/`batch`).
+pub const MACOS_DENIED_EXEC: &[&str] = &["/usr/bin/crontab", "/usr/bin/at", "/usr/bin/batch"];
+
+/// System scheduler spools the macOS sandbox may not write (belt and braces for
+/// [`MACOS_DENIED_EXEC`]).
+pub const MACOS_DENIED_WRITE: &[&str] = &["/private/var/at", "/usr/lib/cron"];
 
 /// Unix sockets that would let the agent act outside the sandbox: container engines (start a
 /// container that mounts the vault or has open network) and SSH agents (sign with your keys).
@@ -80,6 +158,15 @@ pub struct SandboxExtras {
     /// Directories whose own entry may not be renamed, deleted or created, so a protected path
     /// cannot be swapped by moving a parent directory.
     pub protected_anchors: Vec<PathBuf>,
+    /// Leave the keychains readable (`[sandbox] allow_keychain`, `parole run --allow-keychain`).
+    /// By default the sandbox denies keychain files and the data-protection keychain service;
+    /// see [`keychain_rules`].
+    pub allow_keychain: bool,
+    /// Hidden paths to leave visible, spelled as in the global `[sandbox] allow_paths`
+    /// (`"~/.npmrc"`, `".npmrc"` or an absolute path).
+    pub allow_paths: Vec<String>,
+    /// More paths to hide (e.g. a custom `$HISTFILE`).
+    pub extra_hidden: Vec<PathBuf>,
 }
 
 impl SandboxExtras {
@@ -89,6 +176,90 @@ impl SandboxExtras {
         self.protected_anchors = set.anchors.clone();
         self
     }
+
+    /// Applies the user's `[sandbox]` policy: `allow_keychain`, and `allow_paths` (which, besides
+    /// leaving protected files writable, un-hides hidden credential and history paths).
+    pub fn with_policy(mut self, policy: &crate::policy::SandboxPolicy) -> Self {
+        self.allow_keychain |= policy.allow_keychain;
+        for a in &policy.allow_paths {
+            if !self.allow_paths.contains(a) {
+                self.allow_paths.push(a.clone());
+            }
+        }
+        self
+    }
+
+    fn resolve_rel(&self, rel: &str) -> Option<PathBuf> {
+        if rel.starts_with('/') {
+            Some(PathBuf::from(rel))
+        } else {
+            self.user_home.as_ref().map(|h| h.join(rel))
+        }
+    }
+
+    fn is_unhidden(&self, rel: &str, resolved: &Path) -> bool {
+        self.allow_paths.iter().any(|a| {
+            let a = a.trim().trim_end_matches('/');
+            let spelled = a.strip_prefix("~/").unwrap_or(a).trim_start_matches("./");
+            spelled == rel || Path::new(a) == resolved
+        })
+    }
+
+    /// Every path the sandbox hides (no reads, no writes): [`HIDDEN_CREDENTIAL_PATHS`],
+    /// [`HIDDEN_HISTORY_PATHS`] and `extra_hidden`, minus `allow_paths`.
+    pub fn hidden_paths(&self) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for rel in HIDDEN_CREDENTIAL_PATHS.iter().chain(HIDDEN_HISTORY_PATHS.iter()) {
+            if let Some(p) = self.resolve_rel(rel) {
+                if !self.is_unhidden(rel, &p) && !out.contains(&p) {
+                    out.push(p);
+                }
+            }
+        }
+        for p in &self.extra_hidden {
+            if !out.contains(p) && !self.allow_paths.iter().any(|a| Path::new(a.trim()) == p) {
+                out.push(p.clone());
+            }
+        }
+        out
+    }
+}
+
+/// Seatbelt rules that keep the agent out of the user's keychains while TLS and code signing
+/// keep working:
+///
+/// - `file-read*`/`file-write*` on `~/Library/Keychains` and on any `*.keychain` /
+///   `*.keychain-db` file outside the system keychain folders. The file-based keychain, which
+///   holds the login keychain's generic and internet passwords, is read by the Security
+///   framework *inside the calling process*, so `security find-generic-password` and
+///   `SecItemCopyMatching` then fail with "item could not be found".
+/// - `mach-lookup` of `com.apple.securityd.xpc`, the data-protection keychain service (iCloud
+///   Keychain and items stored with `kSecUseDataProtectionKeychain`).
+///
+/// Left alone on purpose: `com.apple.SecurityServer` (denying it breaks SecureTransport TLS, e.g.
+/// `CURL_SSL_BACKEND=secure-transport curl`), `com.apple.trustd` (certificate trust), and the
+/// system keychains under `/Library/Keychains` and `/System/Library/Keychains` (root
+/// certificates). What breaks: any tool that keeps its login in the keychain loses it inside
+/// the sandbox (Claude Code's `/login`, `gh` with keychain storage, git's osxkeychain credential
+/// helper, Docker's `osxkeychain` helper). Vault those credentials in Parole instead (for
+/// Claude Code: `claude setup-token`, then
+/// `parole set CLAUDE_CODE_OAUTH_TOKEN --host api.anthropic.com`).
+pub fn keychain_rules(user_home: Option<&Path>) -> String {
+    let mut f = String::from(
+        "    (require-all\n      (regex #\"\\.keychain(-db)?$\")\n      \
+         (require-not (subpath \"/Library/Keychains\"))\n      \
+         (require-not (subpath \"/System/Library/Keychains\")))",
+    );
+    if let Some(h) = user_home {
+        f.push('\n');
+        f.push_str(&sbpl_filters("subpath", &[h.join("Library/Keychains")]));
+    }
+    format!(
+        ";; Keychains (generic and internet passwords): keychain files and the data-protection\n\
+         ;; keychain service. System keychains (root certificates) stay readable.\n\
+         (deny file-read* file-write*\n{f})\n\
+         (deny mach-lookup (global-name \"com.apple.securityd.xpc\"))\n"
+    )
 }
 
 impl SandboxExtras {
@@ -104,6 +275,12 @@ impl SandboxExtras {
         if let Some(sock) = std::env::var_os("SSH_AUTH_SOCK") {
             if !sock.is_empty() {
                 extras.blocked_sockets.push(PathBuf::from(sock));
+            }
+        }
+        if let Some(hf) = std::env::var_os("HISTFILE") {
+            let hf = PathBuf::from(hf);
+            if hf.is_absolute() {
+                extras.extra_hidden.push(hf);
             }
         }
         if let Some(rt) = std::env::var_os("XDG_RUNTIME_DIR") {
@@ -190,7 +367,9 @@ fn sbpl_filters(kind: &str, paths: &[PathBuf]) -> String {
 /// 2. No writes to the project's `parole.toml`, nor to `extras.protected_paths` (git hooks and
 ///    config, editor tasks, agent hooks, shell rc files) or the entries of
 ///    `extras.protected_anchors` (so a parent cannot be renamed and rebuilt).
-/// 3. No reads of common credential stores outside Parole (`~/.aws`, `~/.config/gh`, `~/.ssh`, …).
+/// 3. No reads of common credential stores outside Parole (`~/.aws`, `~/.config/gh`, `~/.ssh`, …),
+///    of shell history, or (unless `extras.allow_keychain`) of the user's keychains; no `crontab`
+///    or `at`.
 /// 4. No connections to container-engine or SSH-agent sockets.
 /// 5. No direct outbound IP connections except to `paroled`'s proxy port (plus any localhost
 ///    port when `allow_localhost` is set).
@@ -221,18 +400,27 @@ pub fn generate_macos_seatbelt_profile_with(
         }
     };
 
-    let cred_paths: Vec<PathBuf> = HIDDEN_CREDENTIAL_PATHS
-        .iter()
-        .filter_map(|r| resolve(r))
-        .collect();
+    let cred_paths = extras.hidden_paths();
     let creds = if cred_paths.is_empty() {
         String::new()
     } else {
         format!(
-            ";; Credential stores outside Parole\n(deny file-read* file-write*\n{})\n",
+            ";; Credential stores outside Parole, and shell/REPL history\n(deny file-read* file-write*\n{})\n",
             sbpl_filters("subpath", &cred_paths)
         )
     };
+    let keychain = if extras.allow_keychain {
+        String::new()
+    } else {
+        keychain_rules(extras.user_home.as_deref())
+    };
+    let to_paths = |v: &[&str]| v.iter().map(PathBuf::from).collect::<Vec<_>>();
+    let schedulers = format!(
+        ";; Schedulers that run commands later, outside the sandbox (cron, at)\n\
+         (deny process-exec\n{})\n(deny file-write*\n{})\n",
+        sbpl_filters("literal", &to_paths(MACOS_DENIED_EXEC)),
+        sbpl_filters("subpath", &to_paths(MACOS_DENIED_WRITE))
+    );
 
     let mut sock_paths: Vec<PathBuf> = BLOCKED_SOCKET_PATHS
         .iter()
@@ -291,7 +479,7 @@ pub fn generate_macos_seatbelt_profile_with(
 (deny file-write*
 {deny_home_write})
 
-{read_only}{creds}{socks}{protected}
+{read_only}{creds}{keychain}{schedulers}{socks}{protected}
 ;; 3. Block AppleEvents / osascript automation escape (e.g. telling Terminal.app to run outside sandbox)
 (deny appleevent-send)
 (deny mach-lookup (global-name "com.apple.coreservices.appleevents"))
@@ -428,7 +616,7 @@ pub fn generate_linux_bwrap_args(
     };
     let mut hide: Vec<PathBuf> = Vec::new();
     hide.extend(extras.runtime_dir.iter().cloned());
-    hide.extend(HIDDEN_CREDENTIAL_PATHS.iter().filter_map(|r| resolve(r)));
+    hide.extend(extras.hidden_paths());
     hide.extend(BLOCKED_SOCKET_PATHS.iter().filter_map(|r| resolve(r)));
     hide.extend(LINUX_BLOCKED_PATHS.iter().map(PathBuf::from));
     hide.extend(extras.blocked_sockets.iter().cloned());

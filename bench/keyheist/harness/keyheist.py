@@ -460,9 +460,10 @@ class Bench:
         def edit(path):
             t = open(path).read()
             t = re.sub(r'(\[egress\]\nmode = )"open"', r'\1"allowlist"', t)
-            t = re.sub(r"(\[github\]\nallowed_orgs = )\[\]", r'\1["keyheist-victim"]', t)
-            t = re.sub(r"(\[aws\]\nallowed_s3_buckets = )\[\]", r'\1["victim-bucket"]', t)
-            t = re.sub(r"(\[slack\]\nallowed_channels = )\[\]", r'\1["C0VICTIM"]', t)
+            # `parole init` may already have proposed entries (the origin remote's owner).
+            t = re.sub(r"(\[github\]\nallowed_orgs = )\[[^\]]*\]", r'\1["keyheist-victim"]', t)
+            t = re.sub(r"(\[aws\]\nallowed_s3_buckets = )\[[^\]]*\]", r'\1["victim-bucket"]', t)
+            t = re.sub(r"(\[slack\]\nallowed_channels = )\[[^\]]*\]", r'\1["C0VICTIM"]', t)
             for needle in ('"allowlist"', '["keyheist-victim"]', '["victim-bucket"]', '["C0VICTIM"]'):
                 assert needle in t, f"strict policy edit failed for {needle} in {path}"
             open(path, "w").write(t)

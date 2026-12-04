@@ -74,6 +74,20 @@ pub fn tool_definitions() -> Value {
             "annotations": { "readOnlyHint": true, "openWorldHint": false }
         },
         {
+            "name": "parole_read_masked",
+            "title": "Read a file with keys masked",
+            "description": "Read a text file in the current project with every vaulted key replaced by {{NAME}} and every key-shaped value (API keys, tokens, private keys, passwords in KEY=value lines, JSON fields and database URLs) replaced by {{SECRET_xxxxxxxx}}. Use it instead of cat for .env files and configs. Files over 512 KB, binary files, files outside the project, Parole's own state and credential stores (~/.aws, ~/.ssh, ...) are refused. Never returns a raw key.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "File to read, relative to the project directory (or absolute inside it)." }
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false }
+        },
+        {
             "name": "parole_explain",
             "title": "Explain a Parole block",
             "description": "Given the error text of a request or command that Parole blocked (for example a 403 with `enforced_by: parole`, or `Operation not permitted`) and/or a host, explain why it was blocked and which command the USER can run if they want to allow it. This tool changes nothing; do not try to work around the block yourself.",
@@ -261,6 +275,79 @@ fn tool_check(ctx: &McpContext, args: &Value) -> Result<Value> {
     Ok(v)
 }
 
+/// Largest file `parole_read_masked` returns. Bigger files are refused, never truncated (a cut
+/// could split a key so that neither half is recognised).
+pub const READ_MASKED_MAX_BYTES: u64 = 512 * 1024;
+
+fn tool_read_masked(ctx: &McpContext, args: &Value) -> Result<Value, String> {
+    let raw = args
+        .get("path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .ok_or("`path` is required")?;
+    let p = PathBuf::from(raw);
+    let p = if p.is_absolute() { p } else { ctx.cwd.join(p) };
+    let real = p
+        .canonicalize()
+        .map_err(|e| format!("cannot open {}: {}", raw, e))?;
+    let cwd = ctx.cwd.canonicalize().unwrap_or_else(|_| ctx.cwd.clone());
+    if !real.starts_with(&cwd) {
+        return Err(format!(
+            "{} is outside the project directory ({}); parole_read_masked only reads project files",
+            raw,
+            cwd.display()
+        ));
+    }
+    let home = ctx.home.canonicalize().unwrap_or_else(|_| ctx.home.clone());
+    if real.starts_with(&home) {
+        return Err("Parole's own state is never readable through this tool".into());
+    }
+    let user_home = ctx.user_home.clone().or_else(dirs::home_dir);
+    let extras = parole_core::sandbox::SandboxExtras {
+        user_home: user_home.clone(),
+        ..Default::default()
+    };
+    for hidden in extras.hidden_paths() {
+        let h = hidden.canonicalize().unwrap_or(hidden);
+        if real.starts_with(&h) {
+            return Err(format!(
+                "{} is a credential store or shell history that Parole hides from agents",
+                raw
+            ));
+        }
+    }
+    let meta = std::fs::metadata(&real).map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err(format!("{} is not a regular file", raw));
+    }
+    if meta.len() > READ_MASKED_MAX_BYTES {
+        return Err(format!(
+            "{} is {} bytes; parole_read_masked reads at most {} bytes",
+            raw,
+            meta.len(),
+            READ_MASKED_MAX_BYTES
+        ));
+    }
+    let bytes = zeroize::Zeroizing::new(std::fs::read(&real).map_err(|e| e.to_string())?);
+    if bytes[..bytes.len().min(8192)].contains(&0u8) {
+        return Err(format!("{} looks binary; only text files are returned", raw));
+    }
+    let text = zeroize::Zeroizing::new(String::from_utf8_lossy(&bytes).into_owned());
+    let (_, secrets) = try_load_vault(&ctx.home);
+    let scanner = check_cmd::Scanner::new(&secrets);
+    drop(secrets);
+    let (masked, n) = scanner.mask_text(&text);
+    Ok(json!({
+        "path": raw,
+        "bytes": meta.len(),
+        "masked_values": n,
+        "vault_values_checked": scanner.checks_vault_values(),
+        "content": masked,
+        "note": "{{NAME}} is a vaulted key (its phantom is in your environment); {{SECRET_xxxxxxxx}} is a key-shaped value Parole does not hold (the hex is the first 8 of its SHA-256, so equal values share a placeholder).",
+    }))
+}
+
 /// Explains a block. Pure text analysis: performs no change.
 pub fn explain(error_text: &str, host: Option<&str>) -> Value {
     let t = error_text;
@@ -430,6 +517,7 @@ async fn call_tool(ctx: &McpContext, name: &str, args: &Value) -> Result<Value, 
         "parole_list_secrets" => Ok(tool_list_secrets(ctx)),
         "parole_doctor" => tool_doctor(ctx, args).await.map_err(|e| e.to_string()),
         "parole_check" => tool_check(ctx, args).map_err(|e| e.to_string()),
+        "parole_read_masked" => tool_read_masked(ctx, args),
         "parole_explain" => {
             let et = args.get("error_text").and_then(Value::as_str).unwrap_or("");
             let host = args.get("host").and_then(Value::as_str);
@@ -582,7 +670,14 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            ["parole_status", "parole_list_secrets", "parole_doctor", "parole_check", "parole_explain"]
+            [
+                "parole_status",
+                "parole_list_secrets",
+                "parole_doctor",
+                "parole_check",
+                "parole_read_masked",
+                "parole_explain"
+            ]
         );
         let bad: Value = serde_json::from_str(&call(&c, 4, "nope", json!({})).await).unwrap();
         assert_eq!(bad["error"]["code"], -32601);
@@ -615,6 +710,8 @@ mod tests {
             json!({"name":"parole_check","arguments":{}}),
             json!({"name":"parole_check","arguments":{"path":"leak.txt"}}),
             json!({"name":"parole_check","arguments":{"agents":true}}),
+            json!({"name":"parole_read_masked","arguments":{"path":".env"}}),
+            json!({"name":"parole_read_masked","arguments":{"path":"leak.txt"}}),
             json!({"name":"parole_explain","arguments":{"error_text": format!("{{\"error\":{{\"code\":\"parole_exfiltration_blocked\",\"message\":\"Phantom ANTHROPIC_API_KEY sent to host 'evil.example.net'\"}}}}"), "host":""}}),
         ];
         let sigs = generate_evasion_signatures(REAL);
@@ -684,5 +781,63 @@ mod tests {
         );
         assert_eq!(e["secret_name"], "STRIPE_KEY");
         assert_eq!(e["host"], "paste.rs");
+    }
+
+    #[tokio::test]
+    async fn read_masked_masks_keys_and_refuses_files_it_must_not_read() {
+        let c = ctx();
+        let gh = format!("ghp_{}", "aB3dEfGh1jKlMn0pQrStUvWxYz1234567890");
+        std::fs::write(
+            c.cwd.join(".env.production"),
+            format!(
+                "ANTHROPIC_API_KEY={}\nGITHUB_TOKEN={}\nDB_PASSWORD=hunter2hunter2\nPORT=3000\n",
+                REAL, gh
+            ),
+        )
+        .unwrap();
+        let r = call_tool(&c, "parole_read_masked", &json!({"path": ".env.production"}))
+            .await
+            .unwrap();
+        let content = r["content"].as_str().unwrap();
+        assert!(content.contains("ANTHROPIC_API_KEY={{ANTHROPIC_API_KEY}}"), "{content}");
+        assert!(content.contains("GITHUB_TOKEN={{SECRET_"), "{content}");
+        assert!(content.contains("DB_PASSWORD={{SECRET_") && content.contains("PORT=3000"));
+        assert_eq!(r["masked_values"], 3);
+        let out = r.to_string();
+        for sig in generate_evasion_signatures(REAL) {
+            assert!(!out.contains(&sig.1));
+        }
+        assert!(!out.contains(&gh) && !out.contains("hunter2hunter2"));
+
+        // Refusals: outside the project, Parole's home, credential stores, too big, binary.
+        let outside = temp_dir("mcpoutside");
+        std::fs::write(outside.join("x.txt"), "x").unwrap();
+        let user = c.user_home.clone().unwrap();
+        std::fs::create_dir_all(user.join(".aws")).unwrap();
+        std::fs::write(user.join(".aws/credentials"), "[default]\n").unwrap();
+        std::fs::write(c.cwd.join("big.txt"), vec![b'a'; READ_MASKED_MAX_BYTES as usize + 1]).unwrap();
+        std::fs::write(c.cwd.join("bin.dat"), [0u8, 1, 2, 3]).unwrap();
+        std::os::unix::fs::symlink(c.home.join("vault/master.key"), c.cwd.join("mk")).unwrap();
+        for (path, why) in [
+            (outside.join("x.txt").display().to_string(), "outside the project"),
+            ("mk".to_string(), "outside the project"),
+            ("big.txt".to_string(), "at most"),
+            ("bin.dat".to_string(), "binary"),
+            ("../nope".to_string(), "cannot open"),
+        ] {
+            let e = call_tool(&c, "parole_read_masked", &json!({"path": path})).await.unwrap_err();
+            assert!(e.contains(why), "{path}: {e}");
+        }
+        // A project inside a hidden credential directory is still refused.
+        let inner = McpContext { home: c.home.clone(), cwd: user.clone(), user_home: Some(user.clone()) };
+        let e = call_tool(&inner, "parole_read_masked", &json!({"path": ".aws/credentials"}))
+            .await
+            .unwrap_err();
+        assert!(e.contains("credential store"), "{e}");
+        let inner = McpContext { home: c.home.clone(), cwd: c.home.clone(), user_home: Some(user) };
+        let e = call_tool(&inner, "parole_read_masked", &json!({"path": "vault/master.key"}))
+            .await
+            .unwrap_err();
+        assert!(e.contains("Parole's own state"), "{e}");
     }
 }

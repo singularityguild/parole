@@ -56,6 +56,22 @@ pub const DEFAULT_PROTECTED_HOME_PATHS: &[&str] = &[
     ".claude/settings.json",
     ".codex/config.toml",
     ".gemini/settings.json",
+    // Autostart and persistence: programs started at the next login, by a timer or by a file
+    // association, outside the sandbox.
+    "Library/LaunchAgents",
+    "Library/LaunchDaemons",
+    "Library/Application Support/com.apple.backgroundtaskmanagementagent",
+    "Library/Preferences/com.apple.loginitems.plist",
+    "Library/Scripts/Folder Action Scripts",
+    "Library/Workflows/Applications/Folder Actions",
+    ".config/autostart",
+    ".config/systemd/user",
+    ".local/share/systemd/user",
+    ".config/environment.d",
+    ".local/share/applications",
+    ".xprofile",
+    ".xsessionrc",
+    ".pam_environment",
 ];
 
 const VENV_ENTRIES: &[&str] = &[".venv/bin", "venv/bin"];

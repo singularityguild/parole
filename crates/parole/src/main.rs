@@ -4,6 +4,7 @@ mod claude_mask;
 mod daemon_server;
 mod demo;
 mod doctor_cmd;
+mod hook_cmd;
 mod launch;
 mod mcp_runner;
 mod mcp_serve;
@@ -12,6 +13,7 @@ mod pq_cmd;
 mod sources;
 mod setup_cmd;
 mod remote_cmd;
+mod rotation;
 
 use anyhow::{anyhow, Context, Result};
 use clap::{Parser, Subcommand};
@@ -27,12 +29,12 @@ use parole_core::policy::{EgressMode, ParolePolicyConfig};
 use parole_core::sandbox::generate_launchd_plist;
 use parole_core::tls::MitmCertificateAuthority;
 use parole_core::touchid::TouchIdMode;
-use parole_core::vault::{migrate_dotenv_file_with_resolver, VaultStore};
+use parole_core::vault::VaultStore;
 use sources::{CommandRunner, SourceRef, SystemRunner};
 use zeroize::Zeroizing;
 use parole_core::{resolve_parole_home, DEFAULT_PROXY_PORT};
 use std::fs;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
@@ -55,10 +57,25 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Commands {
-    /// Scan a .env file, move real secrets into the CNSA 2.0 encrypted vault, and write phantom tokens
+    /// Scan .env (and .env.local, .env.production, … but not .env.example), move real secrets
+    /// into the CNSA 2.0 encrypted vault, write phantom tokens, and write a trusted parole.toml
     Init {
-        #[arg(long, default_value = ".env")]
-        env: PathBuf,
+        /// Migrate only this file (default: .env and its variants in the current directory)
+        #[arg(long)]
+        env: Option<PathBuf>,
+
+        /// Leave passwords inside database URLs (postgres://user:PASS@host) in place. By default
+        /// they are vaulted and replaced by a phantom, which the database never accepts.
+        #[arg(long)]
+        keep_db_passwords: bool,
+
+        /// Do not propose allowed GitHub orgs (from `git remote`), S3 buckets or Slack channels
+        #[arg(long)]
+        no_detect: bool,
+
+        /// Accept the proposed allowlist without asking
+        #[arg(long, short = 'y')]
+        yes: bool,
 
         #[arg(long = "github-org")]
         github_orgs: Vec<String>,
@@ -141,6 +158,10 @@ enum Commands {
     List {
         #[arg(long)]
         json: bool,
+        /// Only keys older than `[rotation] max_age_days` (default 90; 30 for keys that crossed
+        /// a classical key exchange, per `parole pq report`)
+        #[arg(long)]
+        stale: bool,
     },
 
     /// Remove a secret from the vault
@@ -166,6 +187,12 @@ enum Commands {
         /// still reported when the session ends.
         #[arg(long)]
         allow_config_writes: bool,
+
+        /// macOS: let the agent read your keychains (generic and internet passwords) for this
+        /// session. Denied by default; `[sandbox] allow_keychain = true` in the global policy
+        /// turns the block off permanently.
+        #[arg(long)]
+        allow_keychain: bool,
 
         #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
         argv: Vec<String>,
@@ -313,8 +340,29 @@ enum Commands {
         /// Scan coding agents' transcripts and logs (~/.claude/projects, ~/.codex/sessions, ...)
         #[arg(long)]
         agents: bool,
+        /// Scan shell and REPL history (~/.zsh_history, ~/.bash_history, fish, psql, ...)
+        #[arg(long)]
+        history: bool,
+        /// Scan the added lines of every commit in this repository (streams `git log -p --all`)
+        #[arg(long = "git-history")]
+        git_history: bool,
+        /// With --git-history: only commits after REF (`REF..HEAD`)
+        #[arg(long, value_name = "REF")]
+        since: Option<String>,
+        /// `git log` revision arguments to scan, e.g. "<old>..<new>" (used by the pre-push hook)
+        #[arg(long, value_name = "REVS", hide = true)]
+        range: Option<String>,
+        /// Scan the added lines of the staged changes (git index), for a pre-commit hook
+        #[arg(long)]
+        staged: bool,
         #[arg(long)]
         json: bool,
+    },
+
+    /// Install or remove a git hook that runs `parole check` before each commit or push
+    Hook {
+        #[command(subcommand)]
+        action: HookAction,
     },
 
     /// Rate this machine and project (unsafe / basic / protected / hardened), with a fix command
@@ -328,7 +376,8 @@ enum Commands {
     },
 
     /// Set up an AI client (claude, codex, gemini, opencode, cursor, windsurf) to run under
-    /// Parole. Without flags, prints what to do.
+    /// Parole. Without flags, prints what to do. `parole setup ci --print` prints a GitHub
+    /// Actions job that scans new commits for keys.
     Setup {
         client: String,
         /// Add a shell function so typing the client's name runs it under `parole run`
@@ -381,6 +430,29 @@ enum Commands {
     /// Shorthand: `parole claude` -> `parole run -- claude`
     #[command(external_subcommand)]
     External(Vec<String>),
+}
+
+#[derive(Subcommand, Debug)]
+enum HookAction {
+    /// Install the hook (default --pre-commit). Idempotent; an existing hook is kept and run
+    /// first.
+    Install {
+        /// Run `parole check --staged` before each commit
+        #[arg(long)]
+        pre_commit: bool,
+        /// Run `parole check` on the commits being pushed
+        #[arg(long)]
+        pre_push: bool,
+    },
+    /// Remove Parole's hook and restore the hook it wrapped (default: both kinds)
+    Uninstall {
+        #[arg(long)]
+        pre_commit: bool,
+        #[arg(long)]
+        pre_push: bool,
+    },
+    /// Show which Parole hooks are installed
+    Status,
 }
 
 #[derive(Subcommand, Debug)]
@@ -550,10 +622,25 @@ async fn main() -> Result<()> {
     match cli.command {
         Commands::Init {
             env,
+            keep_db_passwords,
+            no_detect,
+            yes,
             github_orgs,
             s3_buckets,
             from,
-        } => cmd_init(&home, &env, github_orgs, s3_buckets, from).await,
+        } => {
+            cmd_init(
+                &home,
+                env.as_deref(),
+                github_orgs,
+                s3_buckets,
+                from,
+                keep_db_passwords,
+                no_detect,
+                yes,
+            )
+            .await
+        }
         Commands::Set {
             name,
             value,
@@ -581,7 +668,7 @@ async fn main() -> Result<()> {
             cmd_import(&home, &from, &opts, prefix.as_deref(), &host_map, dry_run, yes).await
         }
         Commands::Refresh { names } => cmd_refresh(&home, &names).await,
-        Commands::List { json } => cmd_list(&home, json),
+        Commands::List { json, stale } => cmd_list(&home, json, stale),
         Commands::Rm { name } => cmd_rm(&home, &name).await,
         Commands::Trust { file } => {
             let h = parole_core::policy::trust_policy_file(&home, &file)?;
@@ -597,15 +684,26 @@ async fn main() -> Result<()> {
             no_sandbox,
             allow_localhost,
             allow_config_writes,
+            allow_keychain,
             argv,
-        } => cmd_run(&home, no_sandbox, allow_localhost, allow_config_writes, &argv).await,
+        } => {
+            cmd_run(
+                &home,
+                no_sandbox,
+                allow_localhost,
+                allow_config_writes,
+                allow_keychain,
+                &argv,
+            )
+            .await
+        }
         Commands::Tripwire { action } => cmd_tripwire(&home, action).await,
         Commands::Taint { action } => cmd_taint(&home, action).await,
         Commands::Mcp { no_sandbox, argv } => {
             mcp_runner::run_mcp_stdio_firewall(&home, no_sandbox, &argv).await
         }
         Commands::SandboxInit { .. } => unreachable!("handled before home resolution"),
-        Commands::External(argv) => cmd_run(&home, false, true, false, &argv).await,
+        Commands::External(argv) => cmd_run(&home, false, true, false, false, &argv).await,
         Commands::Watch => cmd_watch(&home).await,
         Commands::Audit { action } => cmd_audit(&home, action),
         Commands::License { action } => cmd_license(&home, action),
@@ -668,9 +766,38 @@ async fn main() -> Result<()> {
         Commands::Check {
             paths,
             agents,
+            history,
+            git_history,
+            since,
+            range,
+            staged,
             json,
-        } => exit_with(check_cmd::cmd_check(&home, &paths, agents, json)?),
+        } => exit_with(check_cmd::cmd_check(
+            &home,
+            &check_cmd::CheckArgs {
+                paths,
+                agents,
+                history,
+                git_history,
+                since,
+                range,
+                staged,
+                json,
+            },
+        )?),
+        Commands::Hook { action } => match action {
+            HookAction::Install { pre_commit, pre_push } => {
+                hook_cmd::cmd_hook_install(&hook_cmd::kinds(pre_commit, pre_push))
+            }
+            HookAction::Uninstall { pre_commit, pre_push } => {
+                hook_cmd::cmd_hook_uninstall(&hook_cmd::kinds(pre_commit, pre_push))
+            }
+            HookAction::Status => hook_cmd::cmd_hook_status(),
+        },
         Commands::Doctor { json, fast } => exit_with(doctor_cmd::cmd_doctor(&home, json, fast).await?),
+        Commands::Setup { client, .. } if client.eq_ignore_ascii_case("ci") => {
+            hook_cmd::cmd_setup_ci()
+        }
         Commands::Setup {
             client,
             shell,
@@ -701,12 +828,16 @@ fn exit_with(code: i32) -> Result<()> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn cmd_init(
     home: &Path,
-    dotenv_path: &Path,
+    dotenv_path: Option<&Path>,
     github_orgs: Vec<String>,
     s3_buckets: Vec<String>,
     from: Option<String>,
+    keep_db_passwords: bool,
+    no_detect: bool,
+    yes: bool,
 ) -> Result<()> {
     match from.as_deref() {
         None | Some("op") | Some("1password") => {}
@@ -719,27 +850,57 @@ async fn cmd_init(
         }
     }
     let resolve_op = from.is_some();
-    if !resolve_op && dotenv_path.exists() {
+    let cwd = std::env::current_dir().context("cannot read the current directory")?;
+    // `--env FILE` migrates that file only; otherwise `.env` and its variants (.env.local,
+    // .env.production, …), never templates such as .env.example.
+    let files: Vec<PathBuf> = match dotenv_path {
+        Some(p) => {
+            if p.exists() {
+                vec![p.to_path_buf()]
+            } else {
+                Vec::new()
+            }
+        }
+        None => parole_core::vault::discover_dotenv_files(&cwd),
+    };
+    // Read before migrating: the allowlist detection looks at bucket and channel names.
+    let originals: Vec<(PathBuf, String)> = files
+        .iter()
+        .filter_map(|f| fs::read_to_string(f).ok().map(|c| (f.clone(), c)))
+        .collect();
+    if !resolve_op {
         // A 1Password reference is not the secret: vaulting it would inject the literal text.
-        let refs: Vec<String> = fs::read_to_string(dotenv_path)?
-            .lines()
-            .filter_map(parole_core::vault::parse_dotenv_assignment)
-            .filter(|(_, v)| v.starts_with("op://"))
-            .map(|(k, _)| k)
-            .collect();
-        if !refs.is_empty() {
-            return Err(anyhow!(
-                "{} holds 1Password references ({}). Run `parole init --from op` to read the real values with `op read`.",
-                dotenv_path.display(),
-                refs.join(", ")
-            ));
+        for (f, content) in &originals {
+            let refs: Vec<String> = content
+                .lines()
+                .filter_map(parole_core::vault::parse_dotenv_assignment)
+                .filter(|(_, v)| v.starts_with("op://"))
+                .map(|(k, _)| k)
+                .collect();
+            if !refs.is_empty() {
+                return Err(anyhow!(
+                    "{} holds 1Password references ({}). Run `parole init --from op` to read the real values with `op read`.",
+                    f.display(),
+                    refs.join(", ")
+                ));
+            }
         }
     }
 
     let vault = VaultStore::open(home)?;
     let _ca = MitmCertificateAuthority::load_or_init(home)?;
 
-    if dotenv_path.exists() {
+    let mut db_passwords: Vec<(String, String, String)> = Vec::new();
+    if files.is_empty() {
+        println!(
+            "\x1b[33m!\x1b[0m No {} found in current directory; initialized CNSA 2.0 vault at {}.",
+            dotenv_path
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| ".env file".into()),
+            home.display()
+        );
+    }
+    for (i, f) in files.iter().enumerate() {
         let runner = SystemRunner::from_env();
         let mut resolver = |_key: &str, val: &str| -> Result<Option<(Zeroizing<String>, String)>> {
             if !val.starts_with("op://") {
@@ -749,46 +910,127 @@ async fn cmd_init(
             let real = src.resolve(&runner)?;
             Ok(Some((real, src.to_ref_string())))
         };
-        let migrated = migrate_dotenv_file_with_resolver(
-            dotenv_path,
+        let migrated = parole_core::vault::migrate_dotenv_file_opts(
+            f,
             &vault,
-            if resolve_op { Some(&mut resolver) } else { None },
+            parole_core::vault::MigrateOptions {
+                resolver: if resolve_op { Some(&mut resolver) } else { None },
+                connection_passwords: !keep_db_passwords,
+                // The first file (normally `.env`) owns the plain names; a variant whose value
+                // differs from what is already vaulted gets NAME__<VARIANT>.
+                variant_suffix: if i == 0 && dotenv_path.is_none() && f.ends_with(".env") {
+                    None
+                } else {
+                    parole_core::vault::dotenv_variant_suffix(f)
+                },
+            },
         )?;
+        let shown = f.strip_prefix(&cwd).unwrap_or(f).display().to_string();
         if migrated.is_empty() {
             println!(
                 "\x1b[33m!\x1b[0m No unmigrated secrets found in {} (already phantomized or empty).",
-                dotenv_path.display()
+                shown
             );
-        } else {
-            println!(
-                "\x1b[1;32m✓ Vaulted {} secret(s) from {}\x1b[0m [{}]:",
-                migrated.len(),
-                dotenv_path.display(),
-                vault.crypto_suite()
-            );
-            for m in &migrated {
+            continue;
+        }
+        println!(
+            "\x1b[1;32m✓ Vaulted {} secret(s) from {}\x1b[0m [{}]:",
+            migrated.len(),
+            shown,
+            vault.crypto_suite()
+        );
+        for m in &migrated {
+            let label = if m.name == m.env_var {
+                m.name.clone()
+            } else {
+                format!("{} (as {})", m.env_var, m.name)
+            };
+            if let Some(scheme) = &m.connection {
+                println!(
+                    "  • \x1b[1m{:<24}\x1b[0m -> password in {}:// URL replaced by \x1b[36m{}\x1b[0m",
+                    label, scheme, m.phantom_token
+                );
+                db_passwords.push((shown.clone(), m.env_var.clone(), scheme.clone()));
+            } else {
                 println!(
                     "  • \x1b[1m{:<24}\x1b[0m -> \x1b[36m{}\x1b[0m  \x1b[90m(pinned: {:?})\x1b[0m",
-                    m.name, m.phantom_token, m.allowed_hosts
+                    label, m.phantom_token, m.allowed_hosts
                 );
             }
         }
-    } else {
+    }
+    if !db_passwords.is_empty() {
         println!(
-            "\x1b[33m!\x1b[0m No {} found in current directory; initialized CNSA 2.0 vault at {}.",
-            dotenv_path.display(),
-            home.display()
+            "\n\x1b[1;33m! Database passwords moved to the vault: {}.\x1b[0m\n  \
+             Database connections do not go through Parole's HTTP proxy, so the phantom in the URL \
+             is never swapped back:\n  your app cannot log in to that database from inside \
+             `parole run` (the agent cannot either, which is the point).\n  Run migrations and \
+             the app outside `parole run`, with the real URL from your secret manager, or use \
+             `parole init --keep-db-passwords`\n  to leave them in place (the agent can then read \
+             them). A local database proxy for `parole run` is planned.",
+            db_passwords
+                .iter()
+                .map(|(f, v, s)| format!("{v} ({s}, {f})"))
+                .collect::<Vec<_>>()
+                .join(", ")
         );
     }
 
     let policy_path = PathBuf::from("parole.toml");
-    if !policy_path.exists() || !github_orgs.is_empty() || !s3_buckets.is_empty() {
+    let new_policy = !policy_path.exists();
+    let detected = if no_detect || !new_policy {
+        DetectedAllowlist::default()
+    } else {
+        detect_allowlist(&cwd, &originals)
+    };
+    if new_policy || !github_orgs.is_empty() || !s3_buckets.is_empty() {
         let mut cfg = ParolePolicyConfig::load_merged(home, Some(&policy_path));
-        if !github_orgs.is_empty() {
-            cfg.github.allowed_orgs = github_orgs;
+        let mut orgs = github_orgs;
+        let mut buckets = s3_buckets;
+        let mut channels = Vec::new();
+        if !detected.is_empty() {
+            println!("\n\x1b[1mProposed allowlist for this project\x1b[0m (writes elsewhere are refused):");
+            for (label, items, src) in [
+                ("GitHub orgs", &detected.github_orgs, &detected.github_source),
+                ("S3 buckets", &detected.s3_buckets, &detected.s3_source),
+                ("Slack channels", &detected.slack_channels, &detected.slack_source),
+            ] {
+                if !items.is_empty() {
+                    println!("  • {:<15} {:?}  \x1b[90m(from {})\x1b[0m", label, items, src);
+                }
+            }
+            println!(
+                "  \x1b[90mWith a list set, a hijacked agent cannot open issues, push or post to other orgs,\n  \
+                 buckets or channels with your keys. Add more with --github-org / --s3-bucket, or edit\n  \
+                 parole.toml and run `parole trust`. Skip detection with --no-detect.\x1b[0m"
+            );
+            let accept = if yes || !io::stdin().is_terminal() {
+                true
+            } else {
+                confirm("Write this allowlist into parole.toml?")?
+            };
+            if accept {
+                for o in &detected.github_orgs {
+                    if !orgs.iter().any(|x| x.eq_ignore_ascii_case(o)) {
+                        orgs.push(o.clone());
+                    }
+                }
+                for b in &detected.s3_buckets {
+                    if !buckets.contains(b) {
+                        buckets.push(b.clone());
+                    }
+                }
+                channels = detected.slack_channels.clone();
+            }
         }
-        if !s3_buckets.is_empty() {
-            cfg.aws.allowed_s3_buckets = s3_buckets;
+        if !orgs.is_empty() {
+            cfg.github.allowed_orgs = orgs;
+        }
+        if !buckets.is_empty() {
+            cfg.aws.allowed_s3_buckets = buckets;
+        }
+        if !channels.is_empty() {
+            cfg.slack.allowed_channels = channels;
         }
         // The remote listener is a global-only setting; never copy it into a project file.
         cfg.remote = Default::default();
@@ -796,16 +1038,141 @@ async fn cmd_init(
         fs::write(&policy_path, toml_str)?;
         let global_cfg = home.join("parole.toml");
         if !global_cfg.exists() {
-            let _ = fs::copy(&policy_path, &global_cfg);
+            // The global policy is shared by every project: keep the per-project allowlists out.
+            let mut g = cfg.clone();
+            g.github.allowed_orgs.clear();
+            g.aws.allowed_s3_buckets.clear();
+            g.slack.allowed_channels.clear();
+            let _ = fs::write(&global_cfg, toml::to_string_pretty(&g)?);
         }
         parole_core::policy::trust_policy_file(home, &policy_path)?;
-        println!("\x1b[1;32m✓ Wrote L7 capability policy to parole.toml\x1b[0m");
+        println!("\x1b[1;32m✓ Wrote L7 capability policy to parole.toml\x1b[0m (trusted)");
     }
 
     let _ = send_control_request(home, &ControlRequest::ReloadVault).await;
 
     println!("\nNext: run your agent on parole:\n  \x1b[1;97mparole claude\x1b[0m   or   \x1b[1;97mparole run -- <cmd>\x1b[0m");
     Ok(())
+}
+
+/// Allowlist entries `parole init` can infer from the project.
+#[derive(Debug, Default, Clone, PartialEq)]
+struct DetectedAllowlist {
+    github_orgs: Vec<String>,
+    github_source: String,
+    s3_buckets: Vec<String>,
+    s3_source: String,
+    slack_channels: Vec<String>,
+    slack_source: String,
+}
+
+impl DetectedAllowlist {
+    fn is_empty(&self) -> bool {
+        self.github_orgs.is_empty() && self.s3_buckets.is_empty() && self.slack_channels.is_empty()
+    }
+}
+
+/// The owner in a GitHub remote URL (`https://github.com/OWNER/repo.git`,
+/// `git@github.com:OWNER/repo.git`, `ssh://git@github.com/OWNER/repo`).
+fn github_owner_from_remote(url: &str) -> Option<String> {
+    let u = url.trim();
+    let rest = if let Some(r) = u.strip_prefix("git@github.com:") {
+        r
+    } else {
+        let (host, path) = if let Some((_, after_scheme)) = u.split_once("://") {
+            let (authority, path) = after_scheme.split_once('/')?;
+            let host = authority.rsplit_once('@').map(|(_, h)| h).unwrap_or(authority);
+            (host.split(':').next().unwrap_or(host), path)
+        } else {
+            // scp-like: user@host:owner/repo
+            let (userhost, path) = u.split_once(':')?;
+            (userhost.rsplit_once('@').map(|(_, h)| h).unwrap_or(userhost), path)
+        };
+        if !host.eq_ignore_ascii_case("github.com") && !host.eq_ignore_ascii_case("www.github.com") {
+            return None;
+        }
+        path
+    };
+    let owner = rest.trim_start_matches('/').split('/').next()?;
+    if owner.is_empty()
+        || !owner
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+    {
+        return None;
+    }
+    Some(owner.to_string())
+}
+
+/// S3 bucket names and Slack channels named in `.env*` contents: `*BUCKET*=name`,
+/// `s3://name/...` anywhere in a value, and `*SLACK*CHANNEL*=C0123…`.
+fn detect_from_dotenv(contents: &[(PathBuf, String)]) -> (Vec<String>, Vec<String>) {
+    let valid_bucket = |b: &str| {
+        (3..=63).contains(&b.len())
+            && b.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.')
+    };
+    let (mut buckets, mut channels) = (Vec::new(), Vec::new());
+    for (_, content) in contents {
+        for (k, v) in content
+            .lines()
+            .filter_map(parole_core::vault::parse_dotenv_assignment)
+        {
+            let ku = k.to_ascii_uppercase();
+            for part in v.split("s3://").skip(1) {
+                let b = part.split(['/', ' ', '"', '\'']).next().unwrap_or("");
+                if valid_bucket(b) && !buckets.iter().any(|x| x == b) {
+                    buckets.push(b.to_string());
+                }
+            }
+            let names_bucket = ku.ends_with("BUCKET")
+                || ku.ends_with("BUCKET_NAME")
+                || ku.ends_with("BUCKET_ID")
+                || ku.ends_with("BUCKETS");
+            if names_bucket && valid_bucket(&v) && !buckets.contains(&v) {
+                buckets.push(v.clone());
+            }
+            if ku.contains("SLACK") && ku.contains("CHANNEL") {
+                for ch in v.split(',').map(str::trim).filter(|c| !c.is_empty()) {
+                    let ok = ch.len() <= 80
+                        && !ch.contains("parole")
+                        && ch.chars().all(|c| c.is_ascii_alphanumeric() || "#-_.".contains(c));
+                    if ok && !channels.iter().any(|x| x == ch) {
+                        channels.push(ch.to_string());
+                    }
+                }
+            }
+        }
+    }
+    (buckets, channels)
+}
+
+fn detect_allowlist(cwd: &Path, dotenv_contents: &[(PathBuf, String)]) -> DetectedAllowlist {
+    let mut d = DetectedAllowlist::default();
+    let origin = std::process::Command::new("git")
+        .args(["remote", "get-url", "origin"])
+        .current_dir(cwd)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output();
+    if let Ok(o) = origin {
+        if o.status.success() {
+            if let Some(owner) = github_owner_from_remote(&String::from_utf8_lossy(&o.stdout)) {
+                d.github_orgs.push(owner);
+                d.github_source = "git remote origin".into();
+            }
+        }
+    }
+    let (buckets, channels) = detect_from_dotenv(dotenv_contents);
+    if !buckets.is_empty() {
+        d.s3_buckets = buckets;
+        d.s3_source = ".env files".into();
+    }
+    if !channels.is_empty() {
+        d.slack_channels = channels;
+        d.slack_source = ".env files".into();
+    }
+    d
 }
 
 async fn cmd_set(
@@ -1028,19 +1395,34 @@ async fn cmd_refresh(home: &Path, names: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn cmd_list(home: &Path, json_out: bool) -> Result<()> {
+fn cmd_list(home: &Path, json_out: bool, stale_only: bool) -> Result<()> {
     let vault = VaultStore::open(home)?;
-    let secrets = vault.list_secrets()?;
+    let mut secrets = vault.list_secrets()?;
+    let now = chrono::Utc::now();
+    let rot = rotation::RotationPolicy::load(home);
+    let classical = rotation::classical_kx_keys(home);
+    let stale = rotation::stale_keys(&secrets, &rot, &classical, now);
+    if stale_only {
+        secrets.retain(|s| stale.iter().any(|k| k.name == s.name));
+    }
     if json_out {
         let safe_items: Vec<serde_json::Value> = secrets
             .iter()
             .map(|s| {
+                let st = stale.iter().find(|k| k.name == s.name);
                 serde_json::json!({
                     "name": s.name,
                     "provider": s.provider.as_str(),
                     "phantom_token": s.phantom_token,
                     "allowed_hosts": s.allowed_hosts,
                     "created_at": s.created_at,
+                    "rotated_at": s.rotated_at,
+                    "age_days": s.age_days(now),
+                    "stale": st.is_some(),
+                    "stale_limit_days": st.map(|k| k.limit_days),
+                    "classical_kx": classical.contains(&s.name),
+                    "rotate_url": rotation::rotation_url(s.provider.as_str()),
+                    "connection": s.connection,
                     "source_kind": s.source.as_deref().and_then(|src| SourceRef::parse(src).ok()).map(|r| r.kind()),
                 })
             })
@@ -1049,24 +1431,65 @@ fn cmd_list(home: &Path, json_out: bool) -> Result<()> {
         return Ok(());
     }
     if secrets.is_empty() {
-        println!(
-            "No secrets stored in {}. Run `parole init` or `parole set <NAME>`.",
-            home.display()
-        );
+        if stale_only {
+            println!(
+                "No stale keys (limit {} days; {} days for keys that crossed a classical key exchange).",
+                rot.max_age_days, rot.classical_kx_max_age_days
+            );
+        } else {
+            println!(
+                "No secrets stored in {}. Run `parole init` or `parole set <NAME>`.",
+                home.display()
+            );
+        }
         return Ok(());
     }
     println!(
-        "\x1b[1m{:<26} {:<15} {:<38} PINNED HOSTS\x1b[0m",
-        "NAME", "PROVIDER", "PHANTOM TOKEN"
+        "\x1b[1m{:<26} {:<15} {:<38} {:>5}  PINNED HOSTS\x1b[0m",
+        "NAME", "PROVIDER", "PHANTOM TOKEN", "AGE"
     );
-    for s in secrets {
+    for s in &secrets {
+        let age = format!("{}d", s.age_days(now));
+        let flag = if stale.iter().any(|k| k.name == s.name) {
+            " \x1b[1;33m(stale)\x1b[0m"
+        } else {
+            ""
+        };
+        let hosts = if s.connection.is_some() {
+            format!("{} password (no proxy: DB connections bypass Parole)", s.connection.as_deref().unwrap_or(""))
+        } else {
+            format!("{:?}", s.allowed_hosts)
+        };
         println!(
-            "{:<26} {:<15} \x1b[36m{:<38}\x1b[0m {:?}",
+            "{:<26} {:<15} \x1b[36m{:<38}\x1b[0m {:>5}{}  {}",
             s.name,
             s.provider.as_str(),
             s.phantom_token,
-            s.allowed_hosts
+            age,
+            flag,
+            hosts
         );
+    }
+    if !stale.is_empty() {
+        println!(
+            "\n\x1b[1;33m{} stale key(s)\x1b[0m (older than {} days, or {} days for keys sent over a \
+             classical key exchange, which a future quantum computer could decrypt from recorded traffic).\n  \
+             {}\n  Then: parole set <NAME>   (or `parole refresh` for keys with a source)",
+            stale.len(),
+            rot.max_age_days,
+            rot.classical_kx_max_age_days,
+            rotation::ROTATION_RULE
+        );
+        for k in &stale {
+            println!(
+                "    {:<26} {}d > {}d{}  {}",
+                k.name,
+                k.age_days,
+                k.limit_days,
+                if k.classical_kx { " (classical kx)" } else { "" },
+                k.rotate_url.unwrap_or("")
+            );
+        }
     }
     Ok(())
 }
@@ -1087,6 +1510,7 @@ async fn cmd_run(
     no_sandbox: bool,
     allow_localhost: bool,
     allow_config_writes: bool,
+    allow_keychain: bool,
     argv: &[String],
 ) -> Result<()> {
     if argv.is_empty() {
@@ -1125,6 +1549,13 @@ async fn cmd_run(
 
     let vault = VaultStore::open(home)?;
     let secrets = vault.list_secrets()?;
+    let mut sandbox_policy = policy.sandbox.clone();
+    sandbox_policy.allow_keychain |= allow_keychain;
+    if cfg!(target_os = "macos") && !no_sandbox && !sandbox_policy.allow_keychain {
+        if let Some(hint) = keychain_login_hint(argv, &secrets) {
+            eprintln!("{hint}");
+        }
+    }
     let mut prepared = launch::prepare_child(
         home,
         daemon_info.proxy_port,
@@ -1138,6 +1569,7 @@ async fn cmd_run(
         } else {
             Some(&protected)
         },
+        &sandbox_policy,
         argv,
     )?;
     let pid = std::process::id();
@@ -1163,6 +1595,32 @@ async fn cmd_run(
     report_config_changes(home, &before, &protected, allow_config_writes).await;
     let status = status?;
     std::process::exit(status.code().unwrap_or(1));
+}
+
+/// Agents known to keep their own login in the macOS keychain, which the sandbox hides by
+/// default, and the Parole secret that replaces it.
+const KEYCHAIN_LOGIN_AGENTS: &[(&str, &[&str], &str)] = &[(
+    "claude",
+    &["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
+    "claude setup-token   # outside the sandbox; prints a long-lived token\n    \
+     parole set CLAUDE_CODE_OAUTH_TOKEN --host api.anthropic.com",
+)];
+
+/// A warning for agents that will not find their keychain login inside the sandbox, unless a
+/// replacement credential is already vaulted.
+fn keychain_login_hint(argv: &[String], secrets: &[parole_core::vault::SecretRecord]) -> Option<String> {
+    let exe = Path::new(argv.first()?).file_name()?.to_string_lossy().to_string();
+    let (_, names, fix) = KEYCHAIN_LOGIN_AGENTS.iter().find(|(n, _, _)| *n == exe)?;
+    if secrets.iter().any(|s| names.contains(&s.name.as_str())) {
+        return None;
+    }
+    Some(format!(
+        "\x1b[1;33mparole: the sandbox hides your keychains, where {exe} keeps its login.\x1b[0m \
+         If it asks you to log in, vault a token instead (the agent then only sees a phantom):\n    \
+         {fix}\n  or allow keychain reads: `parole run --allow-keychain -- {exe}` \
+         (or `[sandbox] allow_keychain = true` in ~/.parole/parole.toml), which also lets the \
+         agent read every other keychain password."
+    ))
 }
 
 /// Compares the sandbox-escape files with their state before the session, prints a warning for
@@ -1581,4 +2039,51 @@ fn cmd_service(home: &Path, port: u16) -> Result<()> {
     );
     println!("{}", plist);
     Ok(())
+}
+
+#[cfg(test)]
+mod init_tests {
+    use super::*;
+
+    #[test]
+    fn github_owner_is_read_from_https_ssh_and_scp_remotes() {
+        for (url, owner) in [
+            ("https://github.com/keyheist-victim/app.git\n", Some("keyheist-victim")),
+            ("https://x-access-token:abc@github.com/Org-1/repo", Some("Org-1")),
+            ("git@github.com:jane.doe/parole.git", Some("jane.doe")),
+            ("ssh://git@github.com/acme/tools.git", Some("acme")),
+            ("ssh://git@github.com:22/acme/tools.git", Some("acme")),
+            ("https://gitlab.com/acme/tools.git", None),
+            ("https://github.com.evil.example/acme/x", None),
+            ("/srv/repos/x.git", None),
+        ] {
+            assert_eq!(github_owner_from_remote(url).as_deref(), owner, "{url}");
+        }
+    }
+
+    #[test]
+    fn buckets_and_slack_channels_are_read_from_dotenv_values() {
+        let files = vec![(
+            PathBuf::from(".env"),
+            "S3_BUCKET=victim-bucket\nUPLOADS=s3://media.example-assets/path/x\n\
+             AWS_SECRET_ACCESS_KEY=abc\nBUCKET_REGION=us-east-1\nNOT_A_BUCKET=Upper_Case\n\
+             SLACK_CHANNEL_ID=C0VICTIM\nSLACK_ALERT_CHANNELS=C0AAA,#alerts\nSLACK_BOT_TOKEN=xoxb-1\n"
+                .to_string(),
+        )];
+        let (b, c) = detect_from_dotenv(&files);
+        assert_eq!(b, vec!["victim-bucket", "media.example-assets"]);
+        assert_eq!(c, vec!["C0VICTIM", "C0AAA", "#alerts"]);
+    }
+
+    #[test]
+    fn keychain_hint_only_for_claude_without_a_vaulted_login() {
+        let argv = |s: &str| vec![s.to_string(), "-p".to_string()];
+        assert!(keychain_login_hint(&argv("/usr/local/bin/claude"), &[]).is_some());
+        assert!(keychain_login_hint(&argv("bash"), &[]).is_none());
+        let home = check_cmd::tests::temp_dir("kchint");
+        let v = VaultStore::open(&home).unwrap();
+        v.upsert_secret("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-aaaaaaaaaaaaaaaaaaaa", None, None)
+            .unwrap();
+        assert!(keychain_login_hint(&argv("claude"), &v.list_secrets().unwrap()).is_none());
+    }
 }
