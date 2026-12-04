@@ -22,6 +22,13 @@ pub struct ParolePolicyConfig {
     pub slack: SlackPolicy,
     pub supabase: SupabasePolicy,
     pub resend: ResendPolicy,
+    /// Discord webhooks (`[discord] allowed_webhooks`).
+    pub discord: DiscordPolicy,
+    /// Package publishes (npm, PyPI, crates.io, RubyGems, NuGet, container registries).
+    pub publish: PublishPolicy,
+    /// Real-looking secrets Parole does not manage, in messages sent to chat, email and
+    /// GitHub issue/PR/comment APIs.
+    pub outbound: OutboundPolicy,
     /// Extra allowed hosts per secret name or provider (useful for staging/enterprise/demo endpoints)
     pub host_overrides: BTreeMap<String, Vec<String>>,
     #[serde(rename = "rules")]
@@ -32,6 +39,179 @@ pub struct ParolePolicyConfig {
     /// `<parole_home>/parole.toml` only: a project policy can never open a network listener.
     #[serde(default, skip_serializing_if = "RemotePolicy::is_unset")]
     pub remote: RemotePolicy,
+    /// Upstream TLS key-exchange preference (`[tls]`)
+    pub tls: TlsPolicy,
+    /// Files agents use to escape the sandbox (git hooks/config, editor tasks, agent hooks, shell
+    /// rc files). A project policy may add `protect_paths`, never remove them (`allow_paths` is
+    /// read from the global policy only).
+    pub sandbox: SandboxPolicy,
+    /// Where tripwire alerts go. Global policy only.
+    pub alerts: AlertPolicy,
+    /// Credentials minted by upstream APIs are vaulted and replaced with phantoms. Global only.
+    pub responses: ResponsePolicy,
+    /// Escalate risky calls to Touch ID after the agent read untrusted content. Global only.
+    pub taint: TaintPolicy,
+}
+
+/// `[tls]` in `parole.toml`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct TlsPolicy {
+    /// Offer `SecP384r1MLKEM1024` (ECDH P-384 + ML-KEM-1024) before `X25519MLKEM768` on
+    /// upstream connections. Servers that support only X25519MLKEM768 still work (one extra
+    /// round trip). Read when `paroled` starts; restart it (`parole stop`) after changing it.
+    pub prefer_cnsa: bool,
+}
+
+impl TlsPolicy {
+    pub fn kx_preference(&self) -> crate::pqc::KxPreference {
+        if self.prefer_cnsa {
+            crate::pqc::KxPreference::PreferCnsa
+        } else {
+            crate::pqc::KxPreference::Compatible
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SandboxPolicy {
+    /// Extra paths the agent may not write (relative = project, `~/` = home, or absolute),
+    /// on top of `guard::DEFAULT_PROTECTED_PROJECT_PATHS` / `DEFAULT_PROTECTED_HOME_PATHS`.
+    pub protect_paths: Vec<String>,
+    /// Default protected paths to leave writable (same spelling as the defaults), and hidden
+    /// credential/history paths to leave readable (`"~/.npmrc"`). Only honoured in the global
+    /// `<parole_home>/parole.toml`.
+    pub allow_paths: Vec<String>,
+    /// macOS: let the agent read the user's keychains (denied by default; see
+    /// `sandbox::keychain_rules`). Only honoured in the global policy.
+    pub allow_keychain: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AlertPolicy {
+    /// POSTed a JSON summary (never a secret value) for every tripwire. http(s) only.
+    pub webhook_url: Option<String>,
+    /// Show a macOS notification for tripwires (skipped when Touch ID is in a test mode).
+    pub notify: bool,
+}
+
+impl Default for AlertPolicy {
+    fn default() -> Self {
+        Self {
+            webhook_url: None,
+            notify: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ResponsePolicy {
+    /// Vault credentials that pinned hosts mint in their responses and hand the agent a phantom.
+    pub vault_minted_secrets: bool,
+    /// Responses larger than this (after decompression) are not scanned for minted credentials.
+    pub max_scan_bytes: usize,
+}
+
+impl Default for ResponsePolicy {
+    fn default() -> Self {
+        Self {
+            vault_minted_secrets: true,
+            max_scan_bytes: 1024 * 1024,
+        }
+    }
+}
+
+/// Model APIs and package registries: reading from them does not taint a session.
+pub const DEFAULT_TRUSTED_READ_HOSTS: &[&str] = &[
+    "api.anthropic.com",
+    "statsig.anthropic.com",
+    "api.openai.com",
+    "chatgpt.com",
+    "generativelanguage.googleapis.com",
+    "*.sentry.io",
+    "registry.npmjs.org",
+    "pypi.org",
+    "files.pythonhosted.org",
+    "crates.io",
+    "index.crates.io",
+    "static.crates.io",
+    "proxy.golang.org",
+    "sum.golang.org",
+];
+
+/// Model APIs: taint never escalates calls to them.
+pub const DEFAULT_TAINT_EXEMPT_HOSTS: &[&str] = &[
+    "api.anthropic.com",
+    "api.openai.com",
+    "generativelanguage.googleapis.com",
+];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TaintPolicy {
+    pub enabled: bool,
+    /// Hosts whose responses never taint (patterns like `*.example.com`). Replaces the default
+    /// list when set.
+    pub trusted_read_hosts: Vec<String>,
+    /// Extra reads that taint even on pinned hosts (GitHub issues/PRs/comments/gists and
+    /// `raw.githubusercontent.com` are built in).
+    pub untrusted_reads: Vec<TaintRule>,
+    /// Methods that count as mutations of a pinned host once tainted.
+    pub risky_methods: Vec<String>,
+    /// Extra risky calls (any host). Deletes, merges and payments are built in.
+    pub risky: Vec<TaintRule>,
+    /// Calls to these hosts are never escalated (the agent's own model API: every model call
+    /// carries the conversation, untrusted content included, by design).
+    pub exempt_hosts: Vec<String>,
+    /// How long one Touch ID approval of a tainted scope lasts.
+    pub approval_ttl_secs: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaintRule {
+    #[serde(default = "any_host")]
+    pub host: String,
+    #[serde(default)]
+    pub methods: Vec<String>,
+    #[serde(default)]
+    pub path_regex: Option<String>,
+}
+
+fn any_host() -> String {
+    "*".into()
+}
+
+impl TaintRule {
+    pub fn matches(&self, method: &str, host: &str, path: &str) -> bool {
+        if !host_matches_pattern(host, &self.host) {
+            return false;
+        }
+        if !self.methods.is_empty() && !self.methods.iter().any(|m| m.eq_ignore_ascii_case(method))
+        {
+            return false;
+        }
+        match &self.path_regex {
+            Some(re) => Regex::new(re).map(|r| r.is_match(path)).unwrap_or(false),
+            None => true,
+        }
+    }
+}
+
+impl Default for TaintPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            trusted_read_hosts: DEFAULT_TRUSTED_READ_HOSTS.iter().map(|s| s.to_string()).collect(),
+            untrusted_reads: Vec::new(),
+            risky_methods: vec!["POST".into(), "PUT".into(), "PATCH".into(), "DELETE".into()],
+            risky: Vec::new(),
+            exempt_hosts: DEFAULT_TAINT_EXEMPT_HOSTS.iter().map(|s| s.to_string()).collect(),
+            approval_ttl_secs: 600,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -178,10 +358,18 @@ impl Default for ParolePolicyConfig {
             slack: SlackPolicy::default(),
             supabase: SupabasePolicy::default(),
             resend: ResendPolicy::default(),
+            discord: DiscordPolicy::default(),
+            publish: PublishPolicy::default(),
+            outbound: OutboundPolicy::default(),
             host_overrides: BTreeMap::new(),
             custom_rules: Vec::new(),
             injection: InjectionPolicy::default(),
             remote: RemotePolicy::default(),
+            tls: TlsPolicy::default(),
+            sandbox: SandboxPolicy::default(),
+            alerts: AlertPolicy::default(),
+            responses: ResponsePolicy::default(),
+            taint: TaintPolicy::default(),
         }
     }
 }
@@ -208,6 +396,25 @@ impl ParolePolicyConfig {
                     if let Ok(mut proj_cfg) = toml::from_str::<ParolePolicyConfig>(&raw) {
                         // Network exposure is a global, user-only decision.
                         proj_cfg.remote = global_cfg.remote.clone();
+                        // A project may ask for the CNSA-first order but never turn off a
+                        // global `prefer_cnsa`.
+                        proj_cfg.tls.prefer_cnsa |= global_cfg.tls.prefer_cnsa;
+                        // So are alerts, minted-secret vaulting and taint tracking.
+                        proj_cfg.alerts = global_cfg.alerts.clone();
+                        proj_cfg.responses = global_cfg.responses.clone();
+                        proj_cfg.taint = global_cfg.taint.clone();
+                        // Protected paths: a project may add, never remove.
+                        let mut protect = global_cfg.sandbox.protect_paths.clone();
+                        for p in &proj_cfg.sandbox.protect_paths {
+                            if !protect.contains(p) {
+                                protect.push(p.clone());
+                            }
+                        }
+                        proj_cfg.sandbox = SandboxPolicy {
+                            protect_paths: protect,
+                            allow_paths: global_cfg.sandbox.allow_paths.clone(),
+                            allow_keychain: global_cfg.sandbox.allow_keychain,
+                        };
                         // Never allow a project policy to weaken a stricter global egress mode
                         // (e.g. set via `parole egress mode allowlist` or `Parole.app`) or unblock
                         // globally blocked hosts.
@@ -291,9 +498,22 @@ pub fn trust_policy_file(parole_home: &Path, policy_file: &Path) -> anyhow::Resu
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GithubPolicy {
+    /// Orgs/users the agent may write to (API writes and `git push` to github.com). Empty means
+    /// any org for API writes; pushes then follow `push_requires_known_org`.
     pub allowed_orgs: Vec<String>,
     pub block_gists: bool,
+    /// Merges, SSH/deploy keys, webhooks, Actions secrets/variables, collaborators, branch
+    /// protection, visibility and transfers need Touch ID.
     pub touchid_on_merge_and_admin: bool,
+    /// `git push` over HTTPS to a github.com org not in `allowed_orgs` needs Touch ID (one
+    /// approval per org for `push_approval_ttl_secs`). Only matters while `allowed_orgs` is
+    /// empty: a non-empty list denies pushes to other orgs outright.
+    pub push_requires_known_org: bool,
+    /// How long one approved push to an unlisted org lasts.
+    pub push_approval_ttl_secs: u64,
+    /// Writes to `.github/workflows/` (contents API, git trees API, GraphQL
+    /// `createCommitOnBranch`) need Touch ID: a workflow runs with the repository's CI secrets.
+    pub touchid_on_workflow_changes: bool,
 }
 
 impl Default for GithubPolicy {
@@ -302,6 +522,70 @@ impl Default for GithubPolicy {
             allowed_orgs: Vec::new(),
             block_gists: true,
             touchid_on_merge_and_admin: true,
+            push_requires_known_org: true,
+            push_approval_ttl_secs: 3600,
+            touchid_on_workflow_changes: true,
+        }
+    }
+}
+
+/// `[discord]` in `parole.toml`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiscordPolicy {
+    /// Webhook URLs (or URL prefixes ending in `*`) the agent may post to without Touch ID.
+    /// Any other `discord.com/api/webhooks/...` call needs Touch ID, or is denied in
+    /// `egress.mode = "allowlist"`. `["*"]` allows every webhook.
+    pub allowed_webhooks: Vec<String>,
+}
+
+/// `[publish]` in `parole.toml`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PublishPolicy {
+    /// Publishing, unpublishing, yanking or retagging a package (npm, PyPI, crates.io,
+    /// RubyGems, NuGet) or pushing a container image (Docker Hub, GHCR) needs Touch ID; the
+    /// prompt names the package. One approval per package for `lease_ttl_secs`.
+    pub touchid: bool,
+}
+
+impl Default for PublishPolicy {
+    fn default() -> Self {
+        Self { touchid: true }
+    }
+}
+
+/// What to do when a message carries a real-looking secret Parole does not manage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutboundSecretMode {
+    /// Ask with Touch ID before sending (default).
+    Touchid,
+    /// Refuse the request.
+    Block,
+    /// Send it and record a masked fingerprint in the audit log.
+    Log,
+    /// No check.
+    Off,
+}
+
+/// `[outbound]` in `parole.toml`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OutboundPolicy {
+    /// `"touchid"` (default), `"block"`, `"log"` or `"off"`.
+    pub secrets: OutboundSecretMode,
+    /// More message endpoints to check, on top of the built-in Slack, Discord, Teams,
+    /// Telegram, SendGrid, Mailgun, Postmark, Resend, Gmail, Twilio and GitHub
+    /// issue/PR/comment/gist/release endpoints.
+    pub extra_endpoints: Vec<TaintRule>,
+}
+
+impl Default for OutboundPolicy {
+    fn default() -> Self {
+        Self {
+            secrets: OutboundSecretMode::Touchid,
+            extra_endpoints: Vec::new(),
         }
     }
 }
@@ -312,6 +596,9 @@ pub struct StripePolicy {
     /// Refunds/payouts/transfers >= this cent threshold trigger TouchID (0 = always require TouchID)
     pub touchid_amount_threshold_cents: u64,
     pub touchid_on_delete: bool,
+    /// Creating or updating webhook endpoints (where Stripe sends every event) and changing
+    /// payout destinations (external accounts, Treasury outbound payments) need Touch ID.
+    pub touchid_on_webhooks_and_payout_destinations: bool,
 }
 
 impl Default for StripePolicy {
@@ -319,6 +606,7 @@ impl Default for StripePolicy {
         Self {
             touchid_amount_threshold_cents: 0,
             touchid_on_delete: true,
+            touchid_on_webhooks_and_payout_destinations: true,
         }
     }
 }
@@ -343,6 +631,11 @@ impl Default for AwsPolicy {
 #[serde(default)]
 pub struct SlackPolicy {
     pub allowed_channels: Vec<String>,
+    /// Incoming-webhook URLs (or URL prefixes ending in `*`) the agent may post to without
+    /// Touch ID. Any other `hooks.slack.com` call needs Touch ID, or is denied in
+    /// `egress.mode = "allowlist"`: a webhook carries no token, so pinning a Slack key to
+    /// `*.slack.com` says nothing about whose webhook it is. `["*"]` allows every webhook.
+    pub allowed_webhooks: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -472,16 +765,54 @@ pub fn evaluate_l7_policy(
                     reason: "Merging pull requests requires TouchID approval".into(),
                 };
             }
-            if method_up != "GET"
-                && (path_low == "/user/keys"
-                    || path_low.starts_with("/user/keys/")
-                    || path_low.contains("/actions/secrets")
-                    || path_low.contains("/hooks"))
+            if method_up != "GET" && method_up != "HEAD" && is_github_admin_path(&path_low, body)
             {
                 return PolicyVerdict::RequireTouchId {
                     scope_key: format!("github:admin:{}:{}", method_up, path),
                     human_prompt: format!("Modify GitHub security/admin resource ({} {})", method_up, path),
                     reason: "GitHub admin/secret/SSH mutation requires TouchID".into(),
+                };
+            }
+        }
+
+        if cfg.github.touchid_on_workflow_changes && method_up != "GET" && method_up != "HEAD" {
+            if let Some(repo) = github_workflow_write(&path_low, body) {
+                return PolicyVerdict::RequireTouchId {
+                    scope_key: format!("github:workflow:{}", repo),
+                    human_prompt: format!(
+                        "Change GitHub Actions workflows in {} ({} {}); a workflow runs with the repository's CI secrets",
+                        repo, method_up, path
+                    ),
+                    reason: "Writing .github/workflows/ requires TouchID ([github] touchid_on_workflow_changes)".into(),
+                };
+            }
+        }
+    }
+
+    // 2b. `git push` over smart HTTP to github.com: the allowed-orgs rule applies to pushes too
+    // (the attacker's own credentials in the remote URL carry no phantom, so no key is involved).
+    if clean_host == "github.com" || clean_host == "www.github.com" {
+        if let Some((owner, repo)) = github_git_push_target(raw_path, path_and_query, body) {
+            if !cfg.github.allowed_orgs.is_empty() {
+                if !cfg.github.allowed_orgs.iter().any(|o| o.eq_ignore_ascii_case(&owner)) {
+                    return PolicyVerdict::Deny {
+                        reason: format!(
+                            "Cross-tenant exfiltration guard: git push to foreign GitHub org/user '{}' ({}/{}) blocked (allowed: {:?})",
+                            owner, owner, repo, cfg.github.allowed_orgs
+                        ),
+                    };
+                }
+            } else if cfg.github.push_requires_known_org {
+                return PolicyVerdict::RequireTouchId {
+                    scope_key: format!("github:push:{}", owner.to_ascii_lowercase()),
+                    human_prompt: format!(
+                        "git push to github.com/{}/{} (org '{}' is not in [github] allowed_orgs)",
+                        owner, repo, owner
+                    ),
+                    reason: format!(
+                        "git push to GitHub org '{}' not in allowed_orgs requires TouchID ([github] push_requires_known_org)",
+                        owner
+                    ),
                 };
             }
         }
@@ -519,6 +850,19 @@ pub fn evaluate_l7_policy(
                     reason: format!(
                         "{} ({}) requires TouchID lease",
                         action_noun, formatted_amt
+                    ),
+                };
+            }
+        }
+
+        if cfg.stripe.touchid_on_webhooks_and_payout_destinations && method_up == "POST" {
+            if let Some((scope, what)) = stripe_sensitive_config(path, body) {
+                return PolicyVerdict::RequireTouchId {
+                    scope_key: format!("stripe:{}:{}", scope, path),
+                    human_prompt: format!("{} (POST api.stripe.com{})", what, path),
+                    reason: format!(
+                        "{} requires TouchID ([stripe] touchid_on_webhooks_and_payout_destinations)",
+                        what
                     ),
                 };
             }
@@ -597,6 +941,43 @@ pub fn evaluate_l7_policy(
                     ),
                 };
             }
+        }
+    }
+
+    // 5b. Token-less webhooks on hosts a key may be pinned to (`hooks.slack.com` under a Slack
+    // key's `*.slack.com`, `discord.com`): the URL is the credential, so it may be anyone's.
+    if let Some((kind, label, scope, allowed)) = webhook_target(cfg, &clean_host, raw_path, &method_up) {
+        if !allowed {
+            let option = if kind == "slack" {
+                "[slack] allowed_webhooks"
+            } else {
+                "[discord] allowed_webhooks"
+            };
+            if cfg.egress.mode == EgressMode::Allowlist {
+                return PolicyVerdict::Deny {
+                    reason: format!(
+                        "Webhook exfiltration guard: {} is not in {} (egress allowlist mode)",
+                        label, option
+                    ),
+                };
+            }
+            return PolicyVerdict::RequireTouchId {
+                scope_key: format!("webhook:{}", scope),
+                human_prompt: format!("Post to the {} webhook {} (not in {})", kind_title(kind), label, option),
+                reason: format!("Webhook {} is not in {}; requires TouchID", label, option),
+            };
+        }
+    }
+
+    // 5c. Package publishes: a package is public and permanent, and the agent can publish with
+    // its own registry token, so no key of yours is involved.
+    if cfg.publish.touchid && !matches!(method_up.as_str(), "GET" | "HEAD" | "OPTIONS") {
+        if let Some((registry, pkg, action)) = package_publish_target(&clean_host, &method_up, raw_path, body) {
+            return PolicyVerdict::RequireTouchId {
+                scope_key: format!("publish:{}:{}", clean_host, pkg.to_ascii_lowercase()),
+                human_prompt: format!("{} {} '{}' ({} {}{})", action, registry, pkg, method_up, clean_host, path),
+                reason: format!("{} {} '{}' requires TouchID ([publish] touchid)", action, registry, pkg),
+            };
         }
     }
 
@@ -804,6 +1185,412 @@ impl MutationRateTracker {
         }
         q.push_back(now);
         true
+    }
+}
+
+/// GitHub admin/security resources: SSH, GPG and deploy keys, webhooks, Actions/Dependabot/
+/// Codespaces/environment secrets and variables, self-hosted runners, collaborators and
+/// invitations, org membership and team access, branch protection and rulesets, repository
+/// transfer, and visibility changes. `path_low` is the normalised, lowercased path.
+fn is_github_admin_path(path_low: &str, body: &[u8]) -> bool {
+    let segs: Vec<&str> = path_low.split('/').filter(|s| !s.is_empty()).collect();
+    if path_low == "/user/keys"
+        || path_low.starts_with("/user/keys/")
+        || path_low.starts_with("/user/gpg_keys")
+        || path_low.starts_with("/user/ssh_signing_keys")
+        || path_low.contains("/hooks")
+        || path_low.contains("/actions/secrets")
+        || path_low.contains("/actions/variables")
+        || path_low.contains("/actions/permissions")
+        || path_low.contains("/actions/runners")
+        || path_low.contains("/actions/oidc")
+        || path_low.contains("/dependabot/secrets")
+        || path_low.contains("/codespaces/secrets")
+        || path_low.contains("/rulesets")
+        || path_low.ends_with("/protection")
+        || path_low.contains("/protection/")
+    {
+        return true;
+    }
+    if segs.first() == Some(&"repos") && segs.len() >= 4 {
+        let sub = segs[3];
+        if matches!(sub, "keys" | "collaborators" | "invitations" | "transfer" | "teams")
+            || (sub == "environments" && segs.iter().any(|s| *s == "secrets" || *s == "variables"))
+        {
+            return true;
+        }
+    }
+    // PATCH /repos/{o}/{r} changing visibility (a private repository made public).
+    if segs.first() == Some(&"repos") && segs.len() == 3 {
+        let b = String::from_utf8_lossy(body).to_ascii_lowercase();
+        if b.contains("\"visibility\"") || b.contains("\"private\"") {
+            return true;
+        }
+    }
+    if segs.first() == Some(&"orgs") && segs.len() >= 3 {
+        let sub = segs[2];
+        if matches!(
+            sub,
+            "members"
+                | "memberships"
+                | "invitations"
+                | "outside_collaborators"
+                | "teams"
+                | "credential-authorizations"
+                | "personal-access-tokens"
+        ) {
+            return true;
+        }
+    }
+    false
+}
+
+/// `Some("owner/repo")` when a write touches `.github/workflows/`: the contents API, a git tree
+/// with a workflow path, or a GraphQL mutation (`createCommitOnBranch`) that adds or deletes one.
+fn github_workflow_write(path_low: &str, body: &[u8]) -> Option<String> {
+    let segs: Vec<&str> = path_low.split('/').filter(|s| !s.is_empty()).collect();
+    let mentions_workflows = || {
+        let b = String::from_utf8_lossy(body).replace("\\/", "/");
+        b.contains(".github/workflows")
+    };
+    if segs.first() == Some(&"repos") && segs.len() >= 4 {
+        let repo = format!("{}/{}", segs[1], segs[2]);
+        if segs[3] == "contents" && path_low.contains("/contents/.github/workflows") {
+            return Some(repo);
+        }
+        // A tree lists paths; a blob alone carries none.
+        if segs.len() >= 5 && segs[3] == "git" && segs[4] == "trees" && mentions_workflows() {
+            return Some(repo);
+        }
+    }
+    if path_low == "/graphql" && mentions_workflows() {
+        let b = String::from_utf8_lossy(body);
+        if b.contains("createCommitOnBranch") || b.contains("mutation") {
+            return Some("(GraphQL mutation)".into());
+        }
+    }
+    None
+}
+
+/// `(owner, repo)` for a git smart-HTTP push on github.com: `POST /<o>/<r>[.git]/git-receive-pack`,
+/// its discovery `GET /<o>/<r>[.git]/info/refs?service=git-receive-pack`, or a Git LFS upload
+/// batch.
+fn github_git_push_target(
+    raw_path: &str,
+    path_and_query: &str,
+    body: &[u8],
+) -> Option<(String, String)> {
+    let decoded = normalize_http_path(raw_path);
+    let segs: Vec<&str> = decoded.split('/').filter(|s| !s.is_empty()).collect();
+    if segs.len() < 3 {
+        return None;
+    }
+    let owner = segs[0].to_string();
+    let repo = segs[1].trim_end_matches(".git").to_string();
+    let rest = segs[2..].join("/").to_ascii_lowercase();
+    let query = path_and_query
+        .split_once('?')
+        .map(|(_, q)| q.to_ascii_lowercase())
+        .unwrap_or_default();
+    let query = urlencoding::decode(&query)
+        .map(|c| c.into_owned())
+        .unwrap_or(query);
+    let is_push = rest == "git-receive-pack"
+        || (rest == "info/refs" && query.split('&').any(|kv| kv.trim() == "service=git-receive-pack"))
+        || (rest == "info/lfs/objects/batch"
+            && String::from_utf8_lossy(body)
+                .replace([' ', '\n', '\r', '\t'], "")
+                .contains("\"operation\":\"upload\""));
+    if is_push {
+        Some((owner, repo))
+    } else {
+        None
+    }
+}
+
+/// Stripe calls that redirect money or data: webhook endpoints (every event to a URL),
+/// external accounts and account payout settings, Treasury outbound payments/transfers.
+fn stripe_sensitive_config(path: &str, body: &[u8]) -> Option<(&'static str, &'static str)> {
+    let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    if segs.first() != Some(&"v1") {
+        return None;
+    }
+    match segs.get(1).copied() {
+        Some("webhook_endpoints") => Some((
+            "webhook_endpoints",
+            "Create or update a Stripe webhook endpoint",
+        )),
+        Some("account") if segs.get(2) == Some(&"external_accounts") => Some((
+            "payout_destination",
+            "Change a Stripe payout destination (external account)",
+        )),
+        Some("accounts") => {
+            if segs.get(3) == Some(&"external_accounts") {
+                return Some((
+                    "payout_destination",
+                    "Change a Stripe payout destination (external account)",
+                ));
+            }
+            let b = String::from_utf8_lossy(body).to_ascii_lowercase();
+            if b.contains("external_account") || b.contains("payout") || b.contains("bank_account") {
+                return Some((
+                    "payout_destination",
+                    "Change a Stripe account's payout settings",
+                ));
+            }
+            None
+        }
+        Some("treasury")
+            if matches!(
+                segs.get(2).copied(),
+                Some("outbound_payments") | Some("outbound_transfers")
+            ) =>
+        {
+            Some((
+                "payout_destination",
+                "Send a Stripe Treasury outbound payment",
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn kind_title(kind: &str) -> &'static str {
+    if kind == "slack" {
+        "Slack"
+    } else {
+        "Discord"
+    }
+}
+
+/// Recognises Slack incoming/workflow webhooks and Discord webhooks. Returns
+/// `(kind, display label, scope, allowed)`; the label and scope drop the webhook's secret
+/// last segment.
+fn webhook_target(
+    cfg: &ParolePolicyConfig,
+    host: &str,
+    raw_path: &str,
+    method_up: &str,
+) -> Option<(&'static str, String, String, bool)> {
+    if matches!(method_up, "GET" | "HEAD" | "OPTIONS") {
+        return None;
+    }
+    let path = normalize_http_path(raw_path);
+    let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    let (kind, list, ident): (&'static str, &Vec<String>, Vec<&str>) = if host == "hooks.slack.com"
+    {
+        let keep = segs.len().saturating_sub(1).max(1).min(segs.len());
+        ("slack", &cfg.slack.allowed_webhooks, segs[..keep].to_vec())
+    } else if matches!(
+        host,
+        "discord.com" | "discordapp.com" | "canary.discord.com" | "ptb.discord.com"
+    ) {
+        // /api/webhooks/<id>/<token>[/...] or /api/v10/webhooks/<id>/<token>
+        let i = segs.iter().position(|s| *s == "webhooks")?;
+        if segs.first() != Some(&"api") || i > 2 {
+            return None;
+        }
+        (
+            "discord",
+            &cfg.discord.allowed_webhooks,
+            segs[..(i + 2).min(segs.len())].to_vec(),
+        )
+    } else {
+        return None;
+    };
+    let shown = format!("{}/{}/…", host, ident.join("/"));
+    let scope = format!("{}:{}/{}", kind, host, ident.join("/"));
+    let full = format!("{}{}", host, path);
+    let allowed = list.iter().any(|w| webhook_entry_matches(w, &full));
+    Some((kind, shown, scope, allowed))
+}
+
+/// `entry` is a webhook URL (scheme optional) or a prefix ending in `*`; `"*"` matches all.
+fn webhook_entry_matches(entry: &str, host_and_path: &str) -> bool {
+    let e = entry.trim();
+    if e == "*" {
+        return true;
+    }
+    let e = e.trim_start_matches("https://").trim_start_matches("http://");
+    let target = host_and_path.trim_end_matches('/');
+    match e.strip_suffix('*') {
+        Some(prefix) => target.starts_with(prefix),
+        None => target == e.trim_end_matches('/'),
+    }
+}
+
+/// `(registry, package, action)` for a package publish/unpublish/yank or an image push.
+fn package_publish_target(
+    host: &str,
+    method_up: &str,
+    raw_path: &str,
+    body: &[u8],
+) -> Option<(&'static str, String, &'static str)> {
+    let path = normalize_http_path(raw_path);
+    let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    match host {
+        "registry.npmjs.org" | "registry.yarnpkg.com" | "npm.pkg.github.com" => {
+            if !matches!(method_up, "PUT" | "DELETE") || segs.is_empty() {
+                return None;
+            }
+            if segs[0] == "-" {
+                // dist-tag changes: /-/package/<name>/dist-tags/<tag>
+                if segs.get(1) == Some(&"package") && segs.len() >= 3 {
+                    let end = segs
+                        .iter()
+                        .position(|s| *s == "dist-tags")
+                        .unwrap_or(segs.len())
+                        .max(3);
+                    return Some((
+                        "npm",
+                        segs[2..end].join("/"),
+                        "Change dist-tags of npm package",
+                    ));
+                }
+                return None;
+            }
+            let name = if segs[0].starts_with('@') && segs.len() >= 2 {
+                format!("{}/{}", segs[0], segs[1])
+            } else {
+                segs[0].to_string()
+            };
+            let action = if method_up == "DELETE" || segs.contains(&"-rev") {
+                "Unpublish npm package"
+            } else {
+                "Publish npm package"
+            };
+            Some(("npm", name, action))
+        }
+        "upload.pypi.org" | "test.pypi.org" => {
+            if method_up != "POST" || segs.first() != Some(&"legacy") {
+                return None;
+            }
+            let name = multipart_field(body, "name").unwrap_or_else(|| "(unnamed)".into());
+            Some(("PyPI", name, "Upload to PyPI package"))
+        }
+        "crates.io" => {
+            if segs.len() < 4 || segs[0] != "api" || segs[2] != "crates" {
+                return None;
+            }
+            if method_up == "PUT" && segs[3] == "new" {
+                let name = crate_upload_name(body).unwrap_or_else(|| "(unnamed)".into());
+                return Some(("crates.io", name, "Publish crate"));
+            }
+            if segs
+                .last()
+                .map(|s| *s == "yank" || *s == "unyank")
+                .unwrap_or(false)
+            {
+                return Some(("crates.io", segs[3].to_string(), "Yank/unyank crate"));
+            }
+            if segs.contains(&"owners") {
+                return Some(("crates.io", segs[3].to_string(), "Change owners of crate"));
+            }
+            None
+        }
+        "rubygems.org" => {
+            if segs.len() >= 3 && segs[0] == "api" && segs[2] == "gems" {
+                let name = if segs.get(3) == Some(&"yank") {
+                    extract_field_str(body, "gem_name").unwrap_or_else(|| "(unnamed)".into())
+                } else {
+                    gem_upload_name(body).unwrap_or_else(|| "(name not readable)".into())
+                };
+                return Some(("RubyGems", name, "Push or yank gem"));
+            }
+            None
+        }
+        "www.nuget.org" | "nuget.org" => {
+            if segs.contains(&"package") {
+                let name = segs
+                    .iter()
+                    .position(|s| *s == "package")
+                    .and_then(|i| segs.get(i + 1))
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| "(name not readable)".into());
+                return Some(("NuGet", name, "Push or delete NuGet package"));
+            }
+            None
+        }
+        "registry-1.docker.io" | "ghcr.io" => {
+            // PUT /v2/<name>/manifests/<tag>
+            if method_up == "PUT" && segs.first() == Some(&"v2") {
+                if let Some(i) = segs.iter().position(|s| *s == "manifests") {
+                    if i > 1 {
+                        let tag = segs.get(i + 1).copied().unwrap_or("");
+                        return Some((
+                            "container registry",
+                            format!("{}:{}", segs[1..i].join("/"), tag),
+                            "Push container image",
+                        ));
+                    }
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// A form field in a multipart body (twine's upload).
+fn multipart_field(body: &[u8], field: &str) -> Option<String> {
+    let text = String::from_utf8_lossy(body);
+    let needle = format!("name=\"{}\"", field);
+    let i = text.find(&needle)?;
+    let rest = &text[i + needle.len()..];
+    let start = rest
+        .find("\r\n\r\n")
+        .map(|j| j + 4)
+        .or_else(|| rest.find("\n\n").map(|j| j + 2))?;
+    let value = rest[start..].lines().next()?.trim().to_string();
+    if value.is_empty() || value.len() > 214 {
+        None
+    } else {
+        Some(value)
+    }
+}
+
+/// The crate name from a crates.io publish body: u32 LE length, JSON metadata, then the tarball.
+fn crate_upload_name(body: &[u8]) -> Option<String> {
+    if body.len() < 4 {
+        return None;
+    }
+    let n = u32::from_le_bytes([body[0], body[1], body[2], body[3]]) as usize;
+    let meta = body.get(4..4usize.checked_add(n)?)?;
+    let v: serde_json::Value = serde_json::from_slice(meta).ok()?;
+    v.get("name").and_then(|n| n.as_str()).map(|s| s.to_string())
+}
+
+/// Best-effort gem name: a `.gem` is a tar whose `metadata.gz` holds YAML with `name: <gem>`.
+fn gem_upload_name(body: &[u8]) -> Option<String> {
+    use std::io::Read;
+    let pos = body.windows(11).position(|w| w == b"metadata.gz")?;
+    let header_start = pos - (pos % 512);
+    let size_field = body.get(header_start + 124..header_start + 136)?;
+    let size_str = std::str::from_utf8(size_field)
+        .ok()?
+        .trim_matches(|c: char| c == '\0' || c == ' ');
+    let size = usize::from_str_radix(size_str, 8).ok()?;
+    let data = body.get(header_start + 512..header_start + 512 + size)?;
+    let mut out = String::new();
+    flate2::read::GzDecoder::new(data)
+        .take(1 << 20)
+        .read_to_string(&mut out)
+        .ok()?;
+    out.lines()
+        .find_map(|l| l.strip_prefix("name: "))
+        .map(|s| s.trim().trim_matches('"').to_string())
+}
+
+/// How long a Touch ID approval for `scope_key` lasts: an approved push to an unlisted GitHub
+/// org lasts `[github] push_approval_ttl_secs`, a new host `[egress] approval_ttl_secs`, and
+/// everything else the short `lease_ttl_secs`.
+pub fn approval_ttl_for_scope(cfg: &ParolePolicyConfig, scope_key: &str) -> u64 {
+    if scope_key.contains("egress:host:") {
+        cfg.egress.approval_ttl_secs
+    } else if scope_key.contains("github:push:") {
+        cfg.github.push_approval_ttl_secs
+    } else {
+        cfg.lease_ttl_secs
     }
 }
 

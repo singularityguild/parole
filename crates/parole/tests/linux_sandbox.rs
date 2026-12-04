@@ -94,6 +94,7 @@ fn linux_sandbox_blocks_secrets_credentials_sockets_and_direct_network() {
         read_only_files: vec![root.join("proj/parole.toml")],
         blocked_sockets: vec![root.join("agent.sock")],
         runtime_dir: Some(rt.clone()),
+        ..Default::default()
     };
     let spec = |nested_off: bool| LinuxSandboxSpec {
         helper_exe: PathBuf::from(HELPER),

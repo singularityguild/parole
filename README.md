@@ -2,6 +2,8 @@
 
 > **Stop handing agents your `.env`. Put them on `parole`.**
 
+mcp-name: io.github.singularityguild/parole
+
 `parole` is a local secret broker, same-site misuse firewall, AWS SigV4 signing oracle, MCP `stdio` guardrail, and macOS Touch ID gate for coding agents (`claude`, `codex`, `cursor`, and custom scripts).
 
 Your `.env` holds format-preserving phantom tokens (`ghp_parole_…`, `sk_live_parole_…`, `AKIAPAROLE…`). A local proxy outside the OS sandbox swaps real credentials into auth headers on the way out—and pauses risky actions for Touch ID.
@@ -26,8 +28,11 @@ cargo install parole
 # or from repo:
 cargo install --path crates/parole
 
-# 1. Move real keys out of .env into the vault & pin tenant boundaries
+# 1. Move real keys out of .env (and .env.local, .env.production, …) into the vault.
+#    Proposes allowed GitHub orgs from `git remote`, S3 buckets and Slack channels from .env,
+#    writes them into a trusted parole.toml. Add more by hand:
 parole init --github-org my-org --s3-bucket my-prod-bucket
+parole hook install                 # block commits that add a key (pre-commit; --pre-push too)
 
 # 2. Run Claude Code, Codex, or any command inside the sandbox
 parole claude
@@ -81,16 +86,25 @@ Tools run with an argument list (no shell, except `cmd:`), with a 10-second time
 ```bash
 parole check                 # scan the current directory for leaked keys
 parole check --agents        # scan Claude Code, Codex, Gemini, Cursor and opencode transcripts
+parole check --history       # scan shell and REPL history (~/.zsh_history, fish, psql, ...)
+parole check --git-history   # every commit's added lines (--since <ref> for recent ones)
+parole check --staged        # the index: what the pre-commit hook runs
+parole hook install          # git pre-commit hook (--pre-push too); idempotent, chains, removable
+parole setup ci --print      # GitHub Actions job that scans new commits
+parole list --stale          # keys older than 90 days (30 if sent over classical key exchange)
 parole doctor                # pass/warn/fail checks and a grade: unsafe / basic / protected / hardened
 parole setup claude          # print how to wire a client to Parole (claude, codex, gemini, opencode, cursor, windsurf)
 parole setup claude --shell  # typing `claude` now starts it under `parole run` (undo: --remove)
 parole setup cursor --mcp    # register Parole's MCP server in the client's config (merged, backup kept)
+parole setup claude --native-mask  # also turn on Claude Code's own credential mask mode for your phantoms
 ```
 
-- **`parole check [PATHS…] [--agents] [--json]`** looks for every vaulted key in every encoding the proxy blocks (raw, hex, percent-encoded, base64/base64url at all three alignments) and for provider key shapes (Anthropic, OpenAI, GitHub, AWS access key + nearby secret, Stripe live, Slack, Google, PEM private keys, high-entropy `*_KEY`/`*_TOKEN`/`*_SECRET` assignments). It reports file, line, secret name or key shape, encoding and a preview such as `sk-ant…(108 chars)`, **never the value**. Phantoms are ignored. It skips `.git`, `target`, `node_modules` and files over 50 MB, and exits 1 if anything is found. Inside `parole run` the vault is hidden, so only key shapes are checked.
-- **`parole doctor [--json] [--fast]`** checks the vault, unvaulted keys in `./.env*` (names only), a trusted `parole.toml`, the daemon and egress mode, the sandbox, the MITM CA (and whether macOS trusts it), whether this shell is inside `parole run`, the audit ledger, and agent transcripts (`--fast` skips that scan). Every problem comes with the command that fixes it.
+- **`parole check [PATHS…] [--agents] [--json]`** looks for every vaulted key in every encoding the proxy blocks (raw, hex, percent-encoded, base64/base64url at all three alignments) and for provider key shapes (Anthropic, OpenAI, GitHub, AWS access key + nearby secret, Stripe live, Slack, Google, PEM private keys, high-entropy `*_KEY`/`*_TOKEN`/`*_SECRET` assignments). It reports file, line (and commit for `--git-history`), secret name or key shape, encoding and a **masked fingerprint**: at most 4 public prefix characters, the length and the first 8 hex digits of the SHA-256, such as `sk-a…(108 chars) sha256:1f2e3d4c`, **never the value**. Each finding names where to rotate that provider's keys (GitHub, OpenAI, Anthropic, Stripe, AWS, Slack, Google, Linear, Resend, Supabase, GitLab, …) and the order: create the new key, switch to it, confirm it works, then revoke the old one. Phantoms are ignored. It skips `.git`, `target`, `node_modules` and files over 50 MB, and exits 1 if anything is found. `--git-history` streams `git log -p` (all refs, or `--since <ref>`), `--staged` reads `git diff --cached`, `--history` reads shell and REPL history. Inside `parole run` the vault is hidden, so only key shapes are checked.
+- **`--json`** (check and doctor) adds three fields for agents: `next` (the one next step, `"none"` when nothing is wrong), `run` (the exact command for the user, if there is one) and `say` (one sentence the agent can tell the user).
+- **`parole doctor [--json] [--fast]`** checks the vault, unvaulted keys in `./.env*` (names only), a trusted `parole.toml`, the daemon and egress mode, the sandbox, the MITM CA (and whether macOS trusts it), whether this shell is inside `parole run`, the audit ledger, agent transcripts and shell history (`--fast` skips both scans), keys due for rotation (`[rotation] max_age_days`, default 90; `classical_kx_max_age_days`, default 30, for keys `parole pq report` saw cross a classical key exchange), database passwords vaulted out of connection strings, whether the sandbox hides the keychain, whether the git pre-commit hook is installed, and whether Claude Code's credential mask mode is on (informational). Every problem comes with the command that fixes it.
+- **`parole setup claude --native-mask`** enables Claude Code's built-in `sandbox.credentials` mask mode for every vaulted variable, with `injectHosts` set to that secret's exact pinned hosts, plus `sandbox.enabled`, `network.tlsTerminate` and those hosts in `network.allowedDomains`. It writes `~/.claude/settings.json` (Claude Code ignores mask entries in a project's `.claude/settings.json`), merged, backed up to `settings.json.parole-bak`, and idempotent; `--print` previews, `--remove` undoes. AWS keys and secrets pinned only to wildcard hosts are left out. Use it together with `parole run -- claude`, so what Claude Code masks is a phantom, not a real key. Comparison and caveats: [docs/vs-claude-code.md](docs/vs-claude-code.md).
 - **`parole setup <client>`** prints what to do; `--mcp` registers `parole mcp-serve` (`claude mcp add` when the CLI is installed, else `.mcp.json`; `~/.cursor/mcp.json`, `~/.codeium/windsurf/mcp_config.json`, `~/.codex/config.toml`, `~/.gemini/settings.json`, `~/.config/opencode/opencode.json`), keeping other entries and writing `<file>.parole-bak` first; `--shell` adds a marked block to `~/.zshrc` or `~/.bashrc`; `--print` shows the snippets without writing. GUI IDEs (Cursor, Windsurf) are launched with `parole run --no-sandbox -- <app>`: they get the proxy and fake keys, **not** the sandbox. Claude Code users can also install the plugin: `/plugin marketplace add singularityguild/parole-plugin`.
-- **`parole mcp-serve`** is a stdio MCP server (protocol 2025-06-18) whose tools return no key values: `parole_status`, `parole_list_secrets` (names, providers, pinned hosts, phantom state of `.env`), `parole_doctor`, `parole_check`, and `parole_explain`, which turns a blocked request into an explanation and the command the *user* can run (for example `parole egress allow <host>`). No tool changes any setting.
+- **`parole mcp-serve`** is a stdio MCP server (protocol 2025-06-18) whose tools return no key values: `parole_status`, `parole_list_secrets` (names, providers, pinned hosts, phantom state of `.env`), `parole_doctor`, `parole_check`, `parole_read_masked` (a project file with every vaulted key replaced by `{{NAME}}` and every key-shaped value by `{{SECRET_xxxxxxxx}}`; at most 512 KB, text only, never Parole's state or a hidden credential file), and `parole_explain`, which turns a blocked request into an explanation and the command the *user* can run (for example `parole egress allow <host>`). No tool changes any setting.
 
 ---
 
@@ -99,8 +113,16 @@ parole setup cursor --mcp    # register Parole's MCP server in the client's conf
 Read [THREAT_MODEL.md](THREAT_MODEL.md) before relying on `parole`. Every claim below is tested against real tools (`curl`, `git`, `python3`, `node`, `osascript`) inside a real Seatbelt sandbox by `scripts/attack-suite.sh` and `cargo test`:
 
 - **Vault & socket isolation:** macOS Seatbelt (`sandbox-exec`) blocks `~/.parole/vault` and `~/.parole/run` (both file reads and Unix socket connects), makes policies and `audit.jsonl` read-only, hides common credential stores (`~/.aws`, `~/.ssh`, `~/.config/gh`, `~/.config/stripe`, …), blocks Docker/OrbStack/Colima and SSH-agent sockets, blocks AppleEvents (`osascript`) automation escapes, and blocks raw TCP/UDP sockets that bypass `paroled` (`curl --noproxy '*'`).
+- **Header-only credential injection & response scrubbing:** Real secrets are injected **only** into credential headers (`Authorization`, `X-Api-Key`, …) so an agent cannot trick an allowed service into storing a real secret inside an issue body or commit message. Echoed secrets in responses (including `gzip`/`deflate` and split-chunk SSE streams, raw, hex, and base64/base64url at all three byte alignments, so `base64("Bearer <key>")` is caught) are scrubbed to `[REDACTED_BY_PAROLE]`.
+- **Vault & socket isolation:** macOS Seatbelt (`sandbox-exec`) blocks `~/.parole/vault` and `~/.parole/run` (both file reads and Unix socket connects), makes policies and `audit.jsonl` read-only, hides about 60 credential stores (`~/.aws`, `~/.ssh`, `~/.config/gh`, `~/.config/git/credentials`, `~/.terraformrc`, `~/.pgpass`, `~/.kube`, `~/.npmrc`, …; full list in [THREAT_MODEL.md](THREAT_MODEL.md#hidden-paths)) and shell history, denies reads of your keychains (generic and internet passwords; [what that breaks](THREAT_MODEL.md#keychain), including Claude Code's keychain login: vault `CLAUDE_CODE_OAUTH_TOKEN` instead), refuses `crontab`/`at`, blocks Docker/OrbStack/Colima and SSH-agent sockets, blocks AppleEvents (`osascript`) automation escapes, and blocks raw TCP/UDP sockets that bypass `paroled` (`curl --noproxy '*'`).
 - **Header-only credential injection & response scrubbing:** Real secrets are injected **only** into credential headers (`Authorization`, `X-Api-Key`, …) so an agent cannot trick an allowed service into storing a real secret inside an issue body or commit message. Echoed secrets in responses (including `gzip`/`deflate` and split-chunk SSE streams) are scrubbed to `[REDACTED_BY_PAROLE]`.
 - **Linux:** `parole run` uses Bubblewrap (`bwrap`, 0.8+ recommended) with its own network, PID and IPC namespaces. The agent has no network at all except `paroled`'s proxy, reached through a Unix socket bridge, so direct TCP, UDP and DNS fail. The vault and `run/` are empty, `~/.parole` and the trusted `parole.toml` are read-only, the same credential stores are hidden, and container-engine, SSH-agent, D-Bus and `$XDG_RUNTIME_DIR` sockets are gone. Needs unprivileged user namespaces (any current distribution kernel; tested on 7.0). If `bwrap` is missing or cannot create namespaces, `parole run` refuses to start rather than run unsandboxed (`--no-sandbox` overrides, with a warning). Tested in Docker (Debian bookworm, bubblewrap 0.8.0) by `scripts/attack-suite-linux.sh`; see [THREAT_MODEL.md](THREAT_MODEL.md#linux) for what does not hold on Linux, including that host `localhost` servers are not reachable.
+- **Sandbox escapes through config files:** every agent sandbox escape Pillar Security published in July 2026 (Cursor, Codex CLI, Gemini CLI and others) had the agent write a file that a tool *outside* the sandbox later runs. Under `parole run` the agent cannot write `.git/config` or `.git/hooks` (including a linked worktree's shared git dir), `.claude/settings*.json`, `.mcp.json`, `.cursor/mcp.json`, `.gemini/settings.json`, `.codex/config.toml`, `.vscode/`, `.idea/`, `.envrc`, `.husky/`, the `bin/` of an existing `.venv`/`venv`, or `~/.zshrc`, `~/.bashrc`, `~/.profile` (and the other shell startup files), `~/Library/LaunchAgents` and the other autostart locations (login items, `~/.config/autostart`, `~/.config/systemd/user`, `~/.local/share/applications`), `~/.gitconfig`, `~/.claude/settings.json`, `~/.codex/config.toml`, `~/.gemini/settings.json`; it cannot rename the directories above them to swap them out either. After every session Parole hashes them again, plus `package.json` `scripts` and virtualenv `.pth` files, and prints a **CONFIG CHANGED** warning (also written to the audit log) for anything that changed. `parole run --allow-config-writes` lifts the write guard (the diff still runs). Extra paths: `[sandbox] protect_paths`; defaults you want writable: `[sandbox] allow_paths` (global policy only). Trade-off: `git push -u`, `git remote add` and `git config` inside the sandbox fail, and `pip install` into an existing virtualenv cannot add scripts to its `bin/`.
+- **Phantoms are tripwires:** a phantom sent to a host it is not pinned to is blocked *and* raises a high-severity `TRIPWIRE` event, a macOS notification and, if set, a JSON webhook (`[alerts] webhook_url`, no secret values in it). A phantom showing up in another host's response, or in a file `parole check` scans (outside `.env*` files), means the fake key leaked publicly: same alert. `parole tripwire test` fires a harmless one.
+- **Minted keys never reach the agent:** when a pinned API answers with a new credential (a GitHub installation or OAuth token, a Stripe restricted key or webhook secret, AWS STS session credentials, any `token`/`secret`/`api_key`/`access_key`/`password` field with a key-shaped value; JSON, form-encoded, XML or plain text), Parole vaults it as `<NAME>_MINTED_<id>`, pinned like the key that minted it, and hands the agent a fresh phantom that works through the proxy. `[responses] vault_minted_secrets = true` (default), `max_scan_bytes` caps the size.
+- **Allowed hosts are not blank cheques:** a host being allowed (or pinned for a key) does not make every action on it safe. `git push` to a github.com org outside `allowed_orgs` is denied (or, with `allowed_orgs` empty, needs Touch ID once per org); package publishes need Touch ID and the prompt names the package; Slack incoming webhooks and Discord webhooks need to be listed (`allowed_webhooks`), because the URL, not your key, decides where the message goes; Stripe webhook endpoints and payout destinations, GitHub Actions workflow files, Actions secrets and variables, deploy keys and collaborator changes need Touch ID.
+- **Outgoing-message check:** a message body sent to Slack, Discord, Teams, Telegram, SendGrid, Mailgun, Postmark, Resend, Gmail, Twilio or a GitHub issue/PR/comment/gist/release that contains a real-looking secret Parole does not manage (key shapes such as `ghp_`, `AKIA`, `sk_live_`, `xoxb-`, `npm_`, Terraform and Notion tokens; private-key PEM blocks; URLs and `.pgpass` lines with passwords) needs Touch ID (`[outbound] secrets = "touchid"`), is refused (`"block"`) or only logged (`"log"`). Prompts and logs show a masked fingerprint (`ghp_… (len 40, sha256 1a2b3c4d)`), never the value.
+- **Taint mode:** once the agent reads untrusted content through the proxy (GitHub issues, PRs and comments, raw GitHub content and gists, web pages, any host no key is pinned to), writes to pinned hosts, credentialed calls to other hosts, deletes, merges and payments need Touch ID even if a lease exists, and the prompt says why ("after reading an issue from api.github.com/repos/…"). One approval covers a scope (a host's writes for 10 minutes, or one destructive call for the usual 60 seconds). Taint clears when the last `parole run` session ends, or with `parole taint clear`; `parole taint status` shows it.
 - **Honest limits:** A same-user sandbox (Seatbelt or Bubblewrap) is strong process containment, not a VM hypervisor boundary. In the default `egress = "open"` mode, `parole` protects **keys, not source code**—switch to `parole egress mode allowlist` or `touchid` to restrict outbound hosts too.
 
 ```bash
@@ -135,6 +157,28 @@ parole agents rm ci                             # token stops working immediatel
 
 ---
 
+## OAuth for Remote MCP Servers & APIs (`parole oauth`)
+
+Remote MCP servers (Linear, Notion, Sentry, …) and many APIs use OAuth. Normally the agent's MCP client runs the login and then holds a long-lived refresh token it can read and send anywhere. With `parole oauth`, Parole runs the login in your browser, keeps the refresh and access tokens in the encrypted vault, and the agent gets a phantom access token.
+
+```bash
+parole oauth login linear --resource https://mcp.linear.app/mcp   # browser login; prints the phantom + an .mcp.json snippet
+parole oauth list                                                 # issuer, client, scopes, expiry; never token values
+parole oauth policy linear --max-scope "read"                     # narrow tokens per request (RFC 8693, if the AS supports it)
+parole oauth refresh linear                                       # refresh now (normally automatic)
+parole oauth revoke linear                                        # RFC 7009 revocation at the AS, then remove locally
+parole oauth logout linear                                        # remove locally only
+```
+
+- **Login:** discovers the resource's protected resource metadata (RFC 9728: the `WWW-Authenticate` `resource_metadata` hint, then the well-known URIs) and its authorization server (RFC 8414 / OpenID Connect discovery, `issuer` compared exactly), then runs the authorization code flow with PKCE S256 and `state` on a loopback redirect (`http://127.0.0.1:<random port>/callback`). The `iss` in the response is checked (RFC 9207) before the code goes anywhere, and `resource` (RFC 8707) is sent on every request. Servers that do not advertise PKCE S256 are refused.
+- **Client identity:** by default Parole's [Client ID Metadata Document](https://parole.sh/oauth/client.json) (`client_id = https://parole.sh/oauth/client.json`) when the AS sets `client_id_metadata_document_supported`. Host your own with `--client-metadata-url`, `$PAROLE_OAUTH_CLIENT_METADATA_URL` or `[oauth] client_metadata_url` in `~/.parole/parole.toml`, or use a pre-registered client: `--client-id <id> [--client-secret-env VAR]`. A pre-registered client stays bound to the issuer it was registered with. Dynamic Client Registration (deprecated in MCP) is not used.
+- **Brokering:** agents send `Authorization: Bearer <phantom>` through the proxy. The real access token is swapped in only on the resource's exact origin (scheme, host and port); the phantom anywhere else is blocked as exfiltration. Tokens are refreshed a minute before expiry, once per burst of concurrent requests, and refresh tokens, client secrets and narrowed tokens are scrubbed from responses. With `--max-scope`, each request gets a token exchanged down to that scope; if the AS has no token exchange, the stored token is passed through and every request is logged as not narrowed.
+- **Remote MCP tool policy:** JSON-RPC `tools/call` bodies sent to a brokered origin go through the same rules as `parole mcp` (Gist block, tenant pinning, Touch ID on destructive, SQL `DROP` and financial tools).
+- **401 hints:** when a server answers `401` with a Bearer challenge, `parole watch` and the daemon log say which `parole oauth login …` to run (and the response carries `x-parole-hint`).
+- The audit log records issuance, refresh, use, revocation and failures, never token values.
+
+---
+
 ## Policy Configuration (`parole.toml`)
 
 Project `parole.toml` files only take effect after `parole init` or `parole trust` records their SHA-384 digest, so a cloned repository or hijacked agent cannot weaken your rules.
@@ -150,13 +194,31 @@ allowed_hosts = []
 blocked_hosts = []
 
 [github]
-allowed_orgs = ["my-org"]
+allowed_orgs = ["my-org"]          # API writes and `git push` to github.com outside these are denied
 block_gists = true
-touchid_on_merge_and_admin = true
+touchid_on_merge_and_admin = true  # merges, deploy/SSH keys, webhooks, Actions secrets/variables, collaborators, branch protection, visibility
+push_requires_known_org = true     # with allowed_orgs empty: Touch ID before pushing to any org (once per org)
+push_approval_ttl_secs = 3600
+touchid_on_workflow_changes = true # writes to .github/workflows/ (contents API, git trees, GraphQL commits)
 
 [stripe]
 touchid_amount_threshold_cents = 5000 # Auto-allow refunds under $50, Touch ID >= $50
 touchid_on_delete = true
+touchid_on_webhooks_and_payout_destinations = true # POST /v1/webhook_endpoints, external accounts, Treasury outbound payments
+
+[slack]
+allowed_channels = []
+allowed_webhooks = ["https://hooks.slack.com/services/T000/B000/*"] # other hooks.slack.com URLs: Touch ID (denied in allowlist mode)
+
+[discord]
+allowed_webhooks = [] # discord.com/api/webhooks/... not listed: Touch ID (denied in allowlist mode)
+
+[publish]
+touchid = true # npm, PyPI, crates.io, RubyGems, NuGet publishes/yanks and Docker Hub/GHCR image pushes; the prompt names the package
+
+[outbound]
+secrets = "touchid" # "touchid" | "block" | "log" | "off": unmanaged secrets in Slack/Discord/Teams/email/GitHub comment bodies
+extra_endpoints = [] # e.g. [{ host = "chat.example.com", methods = ["POST"], path_regex = "^/api/messages" }]
 
 [aws]
 allowed_s3_buckets = ["my-prod-bucket"]
@@ -167,6 +229,35 @@ touchid_on_unbounded_write = true # Touch ID on DELETE/PATCH /rest/v1/<table> wi
 
 [resend]
 allowed_to_domains = ["mycompany.com"]
+
+[tls]
+prefer_cnsa = false # true: offer SecP384r1MLKEM1024 (P-384 + ML-KEM-1024) before X25519MLKEM768 upstream; restart paroled after changing
+[sandbox]
+protect_paths = ["deploy/hooks"]   # a project policy may add paths
+allow_paths = []                   # global policy only: protected paths to leave writable, e.g. [".vscode"],
+                                   # and hidden credential files to leave readable, e.g. ["~/.npmrc"]
+allow_keychain = false             # global policy only: true lets agents read your keychains again
+
+# The sections below are read from ~/.parole/parole.toml only.
+[rotation]
+max_age_days = 90                  # `parole doctor` / `parole list --stale` warn after this
+classical_kx_max_age_days = 30     # keys sent over a classical (non-PQ) key exchange rotate sooner
+
+[alerts]
+webhook_url = "https://hooks.example.com/parole"   # tripwire JSON, never secret values
+notify = true                                      # macOS notification
+
+[responses]
+vault_minted_secrets = true
+max_scan_bytes = 1048576
+
+[taint]
+enabled = true
+approval_ttl_secs = 600
+# trusted_read_hosts = [...]   # default: model APIs and package registries
+# exempt_hosts = [...]         # default: model APIs (never escalated)
+# risky = [{ host = "api.example.com", methods = ["POST"], path_regex = "^/v1/deploy" }]
+# untrusted_reads = [{ host = "api.example.com", path_regex = "^/v1/tickets" }]
 ```
 
 ## Quantum Exposure: Which of Your Keys Can Be Harvested Now?
@@ -175,8 +266,11 @@ Traffic recorded today can be decrypted once quantum attacks are practical ("har
 
 ```bash
 parole pq scan      # which key exchange each agent API negotiates right now
+parole pq scan --cnsa  # offer only SecP384r1MLKEM1024 / MLKEM1024: which servers accept them
 parole pq report    # per key, from the signed audit log: post-quantum vs. classical requests
 ```
+
+Upstream, Parole offers `X25519MLKEM768` first (what most servers deploy), then `SecP384r1MLKEM1024` (ECDH P-384 + ML-KEM-1024, the hybrid built from CNSA-suite algorithms), then `MLKEM1024`, then classical `X25519`, `P-384`, `P-256`. `[tls] prefer_cnsa = true` swaps the first two. The scan and report recognise `X25519MLKEM768`, `SecP256r1MLKEM768` and `SecP384r1MLKEM1024` as post-quantum. rustls has no built-in `SecP384r1MLKEM1024`, so Parole implements it (draft-ietf-tls-ecdhe-mlkem, codepoint `0x11ED`); it is tested against OpenSSL 3.5 in both directions.
 
 ```
 KEY                        REQUESTS       PQ  CLASSICAL  HOSTS
@@ -188,7 +282,8 @@ On 3 December 2026, from one Mac, the model APIs (Anthropic, OpenAI, Gemini, Mis
 
 - Every audit entry records the key exchange its request used, and `parole watch` flags a host that stops negotiating post-quantum (`PQ-DOWN`).
 - You cannot make GitHub's servers post-quantum. You can make a captured key worthless: give keys that travel over classical key exchange short lifetimes, or rotate them.
-- Everything Parole signs or seals is **hybrid**: the vault uses `ML-KEM-1024` + `X25519`, and every audit entry carries both an `ML-DSA-87` and an `Ed25519` signature. Breaking it needs both the lattice math and the elliptic-curve math to fail. That matters now: the NSA's 2 December 2026 advisory followed AI-assisted research that, by press accounts, weakens confidence in the lattice math behind ML-KEM and ML-DSA (no practical break).
+- Everything Parole signs or seals is **hybrid**: the vault uses `ML-KEM-1024` + `X25519`, and every audit entry carries an `ML-DSA-87` and an `Ed25519` signature. The audit log's security claim rests on **ML-DSA-87**: every entry must carry a valid one. Ed25519 is defence in depth against a flaw in the young ML-DSA implementation, not a guarantee: it does not resist a quantum attacker, and NSA advisory PP-26-4956 ("Immediate Actions to Push Toward Post-Quantum", December 2026) lists curves other than P-384/P-521 among the algorithms to replace. Some cryptographers read that as a hint that X25519, Ed25519 and P-256 are weakened; that is unconfirmed. `parole audit enable-p384` adds an ECDSA P-384 signature to new entries as a further classical layer; older entries keep verifying.
+- The local MITM CA and every leaf certificate it issues use **ECDSA P-384 with SHA-384** (they always have). `parole ca status` shows it; `parole ca rotate` replaces the CA explicitly (paroled must be stopped; it prints how to re-trust the new root). Parole never regenerates the CA on its own.
 
 ## Native macOS Menu Bar App (`Parole.app`)
 
@@ -203,7 +298,7 @@ open dist/Parole.app
 
 ### Cryptographic Footnote
 
-Vault envelopes use hybrid `ML-KEM-1024` + `X25519` + `HKDF-SHA-384` + `AES-256-GCM` (`mlock`ed in RAM), audit entries are signed with `ML-DSA-87` + `Ed25519` (hybrid) over a `SHA-384` hash chain, offline `Parole.app` licenses with `ML-DSA-87`, and upstream TLS 1.3 offers `X25519MLKEM768` hybrid key exchange. These are CNSA 2.0 algorithms used in hybrid mode; Parole is not a validated FIPS module and does not claim CNSA 2.0 compliance. None of the local sandbox guarantees depend on post-quantum primitives; they protect stored vaults, the audit log and recorded traffic.
+Vault envelopes use hybrid `ML-KEM-1024` + `X25519` + `HKDF-SHA-384` + `AES-256-GCM` (`mlock`ed in RAM), audit entries are signed with `ML-DSA-87` (the security claim) + `Ed25519` (defence in depth; optional ECDSA P-384 too) over a `SHA-384` hash chain, offline `Parole.app` licenses with `ML-DSA-87`, the local MITM CA and its leaves use ECDSA P-384 / SHA-384, and upstream TLS 1.3 offers `X25519MLKEM768` and `SecP384r1MLKEM1024` hybrid key exchange. The post-quantum parts are CNSA 2.0 algorithms used in hybrid mode; Parole is not a validated FIPS module and does not claim CNSA 2.0 compliance. None of the local sandbox guarantees depend on post-quantum primitives; they protect stored vaults, the audit log and recorded traffic.
 
 ## License
 

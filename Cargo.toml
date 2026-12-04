@@ -3,6 +3,12 @@ resolver = "2"
 members = [
     "crates/parole-core",
     "crates/parole",
+    "bench/keyheist/daemon",
+]
+# The KeyHeist benchmark daemon builds only when asked: cargo build --release -p keyheist-paroled
+default-members = [
+    "crates/parole-core",
+    "crates/parole",
 ]
 
 [workspace.package]

@@ -235,6 +235,10 @@ section.block { padding: 112px 0 0; }
 .qchanges .pq { color: #23875a; font-weight: 600; } .qchanges .classical { color: #c2412f; font-weight: 600; }
 .qterm { background: var(--n4); color: var(--night-ink); }
 
+.compare.vs { min-width: 640px; }
+.compare.vs td:nth-child(2) { background: none; font-weight: 400; min-width: 220px; }
+.compare.vs td:nth-child(3) { background: color-mix(in srgb, var(--accent) 7%, transparent); font-weight: 600; }
+
 /* Pricing */
 .plans { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: stretch; }
 .plan { background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 32px; display: flex; flex-direction: column; }

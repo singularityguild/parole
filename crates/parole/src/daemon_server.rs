@@ -302,6 +302,17 @@ async fn handle_control_client(
                     .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
                     .await?;
             }
+            ControlRequest::OauthRefresh { name } => {
+                let resp = match parole_core::oauth::ensure_fresh(&state, &name, true).await {
+                    Ok(_) => ControlResponse::Ok,
+                    Err(e) => ControlResponse::Error {
+                        message: e.to_string(),
+                    },
+                };
+                writer
+                    .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
+                    .await?;
+            }
             ControlRequest::SetEgressMode { mode } => {
                 {
                     let mut pol = state.policy.write();
@@ -560,6 +571,48 @@ async fn handle_control_client(
                             message: format!("{:#}", e),
                         },
                     },
+                };
+                writer
+                    .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
+                    .await?;
+            }
+            ControlRequest::TripwireTest => {
+                let (webhook, notified) = state.fire_test_tripwire();
+                let resp = ControlResponse::TripwireFired { webhook, notified };
+                writer
+                    .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
+                    .await?;
+            }
+            ControlRequest::SessionStart { pid } => {
+                state.taint.session_start(pid);
+                writer
+                    .write_all(format!("{}\n", serde_json::to_string(&ControlResponse::Ok)?).as_bytes())
+                    .await?;
+            }
+            ControlRequest::SessionEnd { pid } => {
+                if state.taint.session_end(pid) {
+                    info!("last parole run session ended; local taint cleared");
+                }
+                writer
+                    .write_all(format!("{}\n", serde_json::to_string(&ControlResponse::Ok)?).as_bytes())
+                    .await?;
+            }
+            ControlRequest::TaintClear { agent, all } => {
+                if all {
+                    state.taint.clear_all();
+                } else {
+                    state.taint.clear(&agent);
+                }
+                let resp = ControlResponse::Taint {
+                    entries: state.taint.list(),
+                };
+                writer
+                    .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
+                    .await?;
+            }
+            ControlRequest::TaintStatus => {
+                let resp = ControlResponse::Taint {
+                    entries: state.taint.list(),
                 };
                 writer
                     .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())

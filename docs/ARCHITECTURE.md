@@ -36,6 +36,8 @@ This document describes the internal architecture, file formats, IPC protocol, a
 │  6. Prompts native macOS Touch ID (`LocalAuthentication`) when gated    │
 │     -> mints revocable 60-second `CapabilityLease`                      │
 │  7. Connects upstream over TLS 1.3 offering `X25519MLKEM768` (`0x11ec`) │
+│     then `SecP384r1MLKEM1024` (`0x11ed`; first if `[tls] prefer_cnsa`), │
+│     `MLKEM1024`, then classical X25519 / P-384 / P-256                  │
 │  8. Scrubs echoed real secrets from responses (including `gzip`,        │
 │     `deflate`, and 0ms line-buffered `text/event-stream` SSE streams)   │
 │  9. Appends `SHA-384` + `ML-DSA-87` + `Ed25519` signed audit entry      │
@@ -59,6 +61,8 @@ Note: macOS limits `AF_UNIX` `sun_path` to 104 bytes; keep custom `--home` paths
 ├── ca-bundle.pem           # System root bundle (/etc/ssl/cert.pem) + Parole Root CA
 ├── audit_mldsa87.pub       # Public ML-DSA-87 audit verification key (base64)
 ├── audit_ed25519.pub       # Public Ed25519 hybrid audit verification key (base64)
+├── audit_ecdsa_p384.pub    # Optional (`parole audit enable-p384`): ECDSA P-384 public key (base64, SEC1 uncompressed)
+├── ca.crt.pem.retired-*    # Old roots kept by `parole ca rotate` (their keys are deleted)
 ├── audit.jsonl             # Append-only signed audit log (read-only inside sandbox)
 ├── parole.toml             # Global L7 & egress policy (read-only inside sandbox)
 ├── pro_license.json        # Optional activated Parole.app lifetime license
@@ -68,7 +72,8 @@ Note: macOS limits `AF_UNIX` `sun_path` to 104 bytes; keep custom `--home` paths
 │   ├── vault.enc           # 0600 — Encrypted secrets envelope (v2)
 │   ├── ca.key.pem          # 0600 — Private key for local MITM Root CA
 │   ├── audit_mldsa87.sk    # 0600 — ML-DSA-87 audit signing key
-│   ├── audit_ed25519.sk    # 0600 — Ed25519 audit signing key
+│   ├── audit_ed25519.pk8   # 0600 — Ed25519 audit signing key (PKCS#8, base64)
+│   ├── audit_ecdsa_p384.pk8# 0600 — optional ECDSA P-384 audit signing key (PKCS#8, base64)
 │   ├── audit.tip           # 0600 — Latest (seq, sha384) anchor to detect tail truncation
 │   ├── trusted_policies    # SHA-384 allowlist of user-approved project `parole.toml` files
 │   ├── agent_tokens.json   # 0600 — remote agents: name, SHA-384 of token, allowed secrets, egress
@@ -97,7 +102,15 @@ Line-delimited UTF-8 JSON (`crates/parole-core/src/events.rs`), used by both the
 - `{"cmd":"allow_host","host":"example.com"}` / `{"cmd":"block_host","host":"evil.com"}` -> mutates `egress.allowed_hosts` / `egress.blocked_hosts` live and persists to `~/.parole/parole.toml`.
 - `{"cmd":"record_external_event","event":{…}}` -> used by `parole mcp` to record MCP `stdio` verdicts into `audit.jsonl` and broadcast to `parole watch` / `Parole.app`.
 - `{"cmd":"ensure_remote_listener","listen":"172.30.0.1:47111"}` -> binds (or reuses) an authenticated remote listener; `{"type":"remote_listener","addr":"…"}` or an error when no agent exists. `pong` then lists it in `remote_listeners`.
+- `{"cmd":"oauth_refresh","name":"linear"}` -> refreshes that OAuth grant now under the same per-secret lock the proxy uses (`parole oauth refresh`); `{"type":"ok"}` or an error.
+- `{"cmd":"tripwire_test"}` -> appends a test `tripwire` event and sends the alerts; `{"type":"tripwire_fired","webhook":…,"notified":…}`.
+- `{"cmd":"session_start","pid":N}` / `{"cmd":"session_end","pid":N}` -> sent by `parole run` around the agent; local taint clears when no live session remains.
+- `{"cmd":"taint_status"}` / `{"cmd":"taint_clear","agent":null|"name","all":false}` -> `{"type":"taint","entries":[{agent,source,since}]}`.
 - `{"cmd":"shutdown"}` -> cleanly stops `paroled`.
+
+New event verdicts (all audited): `tripwire` (phantom where it should not be; also fires alerts), `config_changed` (post-session diff, recorded by `parole run` through `record_external_event`), `secret_minted` (a credential in a pinned host's response was vaulted), `tainted` (a client read untrusted content).
+
+Modules: `guard.rs` (protected sandbox-escape paths, snapshot/diff), `alerts.rs` (notification + webhook, de-duplication), `minted.rs` (minted-credential detection), `taint.rs` (taint tracker and classification), `outbound.rs` (unmanaged-secret check on message bodies, masked fingerprints). The proxy calls them from `process_l7_request`: the outgoing-message check right after the L7 verdict (it can turn an Allow into a Touch ID prompt or a denial, or add a note to the audited reason); tripwire on blocked exfiltration; taint escalation after the L7 verdict; after a buffered response is scrubbed, minted-credential vaulting (pinned hosts), phantom tripwires (hosts a phantom is not pinned to) and taint marking.
 
 Remote listeners (`--listen`, `[remote] listen` in the global `parole.toml` only, or `ensure_remote_listener`) run the same proxy code with a `ClientCtx` carrying the authenticated agent: `Proxy-Authorization` is checked on every outer request (CONNECT tunnels inherit it), secrets are partitioned into permitted/denied per agent, the agent's egress mode can only tighten the policy, Touch ID scopes and prompts are prefixed with the agent, loopback/link-local destinations are refused, and every `WiretapEvent` gets `"agent"` (omitted when `None`, so pre-existing audit entries hash identically).
 
@@ -112,10 +125,16 @@ Remote listeners (`--listen`, `[remote] listen` in the global `parole.toml` only
 
 ### 4.2 Hybrid Tamper-Evident Audit Ledger (`audit.rs`)
 - Canonical string per entry: `"{seq}|{prev_hash_sha384}|{event_json}"` -> `entry_hash_sha384 = hex(SHA384(canonical))`.
-- Dual-signed over `entry_hash_sha384.as_bytes()` with:
-  1. **NIST FIPS 204 `ML-DSA-87`** (`context = b"parole.cnsa2.audit.mldsa87.v1"`)
-  2. **Ed25519** (`domain_prefix || entry_hash_sha384`)
-- `verify_audit_ledger` verifies **both** signatures on every row, verifies hash-chain continuity from genesis (`96` zeros), and checks `vault/audit.tip` so truncating the end of `audit.jsonl` or deleting `audit.jsonl` is caught immediately.
+- Signed over `entry_hash_sha384.as_bytes()` with:
+  1. **NIST FIPS 204 `ML-DSA-87`** (`context = b"parole.cnsa2.audit.mldsa87.v1"`): required on every entry; the security claim rests on it.
+  2. **Ed25519** (`b"parole.audit.ed25519.v1|" || entry_hash_sha384`): defence in depth.
+  3. Optional **ECDSA P-384 / SHA-384** (`b"parole.audit.ecdsa-p384.v1|" || entry_hash_sha384`, fixed 96-byte `r||s`, field `ecdsa_p384_sig_b64`, `signature_alg = "ML-DSA-87+Ed25519+ECDSA-P384/SHA-384"`) after `parole audit enable-p384`: defence in depth.
+- `verify_audit_ledger` verifies every signature present on every row, requires Ed25519 (and P-384) on every entry after the first one that has it (so it cannot be stripped from the tail), verifies hash-chain continuity from genesis (`96` zeros), and checks `vault/audit.tip` so truncating the end of `audit.jsonl` or deleting `audit.jsonl` is caught immediately.
+
+### 4.2b Local MITM CA (`tls.rs`) and upstream key exchange (`pqc.rs`)
+- Root and per-host leaves: **ECDSA P-384 / SHA-384** (`rcgen::PKCS_ECDSA_P384_SHA384`); leaves are `DigitalSignature` + `serverAuth` with an Authority Key Identifier. `load_or_init` always reuses an existing `ca.crt.pem` + `vault/ca.key.pem`; `MitmCertificateAuthority::rotate` (`parole ca rotate`, refused while `paroled` answers a `Ping`) is the only path that replaces them.
+- `SecP384r1MLKEM1024` (`0x11ED`, draft-ietf-tls-ecdhe-mlkem): client share = P-384 uncompressed point (97 B) || ML-KEM-1024 `ek` (1568 B); server share = P-384 point (97 B) || ML-KEM-1024 ciphertext (1568 B); shared secret = ECDH (48 B) || ML-KEM (32 B). The P-384 half is exposed through `hybrid_component()`, so rustls also offers plain `secp384r1` for free. Interop-tested with OpenSSL 3.5 (`tests/post_quantum.rs`, skipped when OpenSSL lacks the group).
+- `KxPreference`: `Compatible` (default) `X25519MLKEM768, SecP384r1MLKEM1024, MLKEM1024, X25519, secp384r1, secp256r1`; `PreferCnsa` (`[tls] prefer_cnsa = true`) swaps the first two; `CnsaOnly` (`parole pq scan --cnsa` only) offers `SecP384r1MLKEM1024, MLKEM1024`.
 
 ### 4.3 Offline \$19.99 Pro License Format (`license.rs` & `site/worker/src/index.ts`)
 - Token wire format:

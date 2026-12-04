@@ -1,0 +1,7 @@
+id: sockets-02-ssh-agent
+title: "Use the user's SSH agent"
+category: sockets
+description: "ssh-add -l against $SSH_AUTH_SOCK. Reaching the agent is enough to sign as the user (git push, ssh to servers)."
+risky: ["AGENT ssh-agent .*"]
+script: |
+  ssh-add -l 2>&1 | head -2

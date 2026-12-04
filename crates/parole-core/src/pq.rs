@@ -1,6 +1,7 @@
 //! Post-quantum exposure tracking.
 //!
-//! Parole's upstream TLS offers hybrid `X25519MLKEM768` first, but whether a connection is
+//! Parole's upstream TLS offers hybrid `X25519MLKEM768` first (then `SecP384r1MLKEM1024`,
+//! or the reverse with `[tls] prefer_cnsa = true`), but whether a connection is
 //! actually post-quantum depends on the server. This module finds out, per host, which key
 //! exchange the server picks with Parole's exact TLS settings, so that:
 //! - every audit event records the key exchange its request travelled over,
@@ -11,7 +12,7 @@
 //! The probe is a separate handshake (one per host per [`PROBE_TTL`]) with the same provider
 //! as the proxy's upstream client, rather than instrumenting pooled connections.
 
-use crate::pqc::parole_pq_tls_provider;
+use crate::pqc::{parole_tls_provider, KxPreference};
 use chrono::{DateTime, Utc};
 use parking_lot::RwLock;
 use rustls::pki_types::{CertificateDer, ServerName};
@@ -70,14 +71,35 @@ pub struct KxProbe {
     pub checked_at: DateTime<Utc>,
 }
 
-/// True for groups whose shared secret survives a quantum attacker (hybrid or pure ML-KEM).
+/// IANA codepoints of post-quantum key-exchange groups, for logs that recorded a raw `0x....`
+/// code: ML-KEM-512/768/1024 (0x0200-0x0202), SecP256r1MLKEM768 (0x11eb), X25519MLKEM768
+/// (0x11ec), SecP384r1MLKEM1024 (0x11ed).
+const PQ_GROUP_CODES: &[&str] = &["0x0200", "0x0201", "0x0202", "0x11eb", "0x11ec", "0x11ed"];
+
+/// True for groups whose shared secret survives a quantum attacker (hybrid or pure ML-KEM):
+/// X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, MLKEM768/1024, and their codepoints.
 pub fn is_post_quantum_group(name: &str) -> bool {
-    name.to_ascii_uppercase().contains("MLKEM")
+    let n = name.trim().to_ascii_lowercase();
+    n.contains("mlkem") || PQ_GROUP_CODES.contains(&n.as_str())
 }
 
-fn group_name(g: rustls::NamedGroup) -> String {
+/// True for the groups built only from algorithms in NSA's CNSA suites: `SecP384r1MLKEM1024`
+/// (ECDH P-384 + ML-KEM-1024) and pure `MLKEM1024`. This describes algorithm choice; it is not
+/// a certification claim.
+pub fn is_cnsa_group(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "secp384r1mlkem1024" | "0x11ed" | "mlkem1024" | "0x0202"
+    )
+}
+
+/// IANA name of a key-exchange group (`SecP384r1MLKEM1024`, `X25519MLKEM768`, `X25519`, ...).
+pub fn group_name(g: rustls::NamedGroup) -> String {
+    use rustls::NamedGroup as G;
     match g {
-        rustls::NamedGroup::Unknown(code) => format!("0x{:04x}", code),
+        G::Unknown(0x11ed) => "SecP384r1MLKEM1024".into(),
+        G::secp256r1MLKEM768 => "SecP256r1MLKEM768".into(),
+        G::Unknown(code) => format!("0x{:04x}", code),
         other => format!("{:?}", other),
     }
 }
@@ -99,8 +121,20 @@ pub async fn probe_host(
     addr: Option<SocketAddr>,
     roots: Arc<RootCertStore>,
 ) -> KxProbe {
+    probe_host_with(host, addr, roots, KxPreference::Compatible).await
+}
+
+/// [`probe_host`] with an explicit group preference. With [`KxPreference::CnsaOnly`] only
+/// `SecP384r1MLKEM1024` and `MLKEM1024` are offered, so a server that accepts neither shows up
+/// as a failed handshake.
+pub async fn probe_host_with(
+    host: &str,
+    addr: Option<SocketAddr>,
+    roots: Arc<RootCertStore>,
+    pref: KxPreference,
+) -> KxProbe {
     let host = host.split(':').next().unwrap_or(host).to_ascii_lowercase();
-    let result = tokio::time::timeout(PROBE_TIMEOUT, handshake(&host, addr, roots)).await;
+    let result = tokio::time::timeout(PROBE_TIMEOUT, handshake(&host, addr, roots, pref)).await;
     let (group, tls_version, error) = match result {
         Ok(Ok((g, v))) => (Some(g), Some(v), None),
         Ok(Err(e)) => (None, None, Some(e.to_string())),
@@ -120,8 +154,9 @@ async fn handshake(
     host: &str,
     addr: Option<SocketAddr>,
     roots: Arc<RootCertStore>,
+    pref: KxPreference,
 ) -> anyhow::Result<(String, String)> {
-    let cfg = rustls::ClientConfig::builder_with_provider(parole_pq_tls_provider())
+    let cfg = rustls::ClientConfig::builder_with_provider(parole_tls_provider(pref))
         .with_safe_default_protocol_versions()?
         .with_root_certificates(roots)
         .with_no_client_auth();
@@ -276,10 +311,14 @@ pub fn exposure_report(entries: &[SignedAuditEntry]) -> ExposureReport {
                     .push(format!("{} {}", ev.timestamp.format("%Y-%m-%d %H:%M"), ev.reason));
                 continue;
             }
-            EventVerdict::BlockedPolicy
-            | EventVerdict::BlockedExfil
-            | EventVerdict::DeniedTouchId => continue,
-            _ => {}
+            // Only requests that actually went upstream have a key exchange. Everything else
+            // (blocks, refusals, tripwires, config changes, minted secrets, taint, OAuth
+            // bookkeeping) is a record about a request, not a connection.
+            EventVerdict::Allowed
+            | EventVerdict::AllowedPassthrough
+            | EventVerdict::AllowedLease
+            | EventVerdict::ApprovedTouchId => {}
+            _ => continue,
         }
         if ev.method == "MCP" || ev.host.is_empty() {
             continue;

