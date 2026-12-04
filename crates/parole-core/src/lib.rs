@@ -7,6 +7,8 @@ pub mod pq;
 pub mod pqc;
 pub mod proxy;
 pub mod sandbox;
+#[cfg(unix)]
+pub mod sandbox_linux;
 pub mod signer;
 pub mod sigv4;
 pub mod tls;

@@ -12,9 +12,9 @@
 `parole` is an open-core local secret broker, same-site misuse firewall, AWS SigV4 cryptographic signing oracle, MCP `stdio` guardrail, quantum-exposure scanner, and native macOS Touch ID gate for AI coding agents (`claude`, `codex`, `cursor`, custom scripts).
 
 - **Open-Source Core (`MIT OR Apache-2.0`):** `parole` CLI + `paroled` daemon in Rust (`crates/parole-core`, `crates/parole`).
-- **Commercial Product (\$49 one-time, zero human sales):**
+- **Commercial Product (\$19.99 one-time, zero human sales):**
   - **`Parole.app` for macOS (`macos-app/`):** Native SwiftUI Menu Bar app (`LSUIElement`) with live HTTP/MCP wiretap, 1-click Egress Mode switcher (`Keys Only` / `Ask via Touch ID` / `Strict Allowlist`), per-row Allow/Block Host controls, live 60s Touch ID lease countdowns + Panic Revoke All, Finder `.env` importer, `.zshrc`/MCP setup snippets, and offline `ML-DSA-87` license activation.
-  - **Storefront + Stateless Stripe Licensing (`site/`):** Static dark-mode site (`site/public/index.html`, `success.html`) + Cloudflare Worker (`site/worker/src/index.ts`) that creates \$49 Stripe Checkout sessions (with automatic PDF tax invoices enabled) and mints offline `PAROLE1.…` `ML-DSA-87` license keys on the spot with zero database.
+  - **Storefront + Stateless Stripe Licensing (`site/`):** Static dark-mode site (`site/public/index.html`, `success.html`) + Cloudflare Worker (`site/worker/src/index.ts`) that creates \$19.99 Stripe Checkout sessions (with automatic PDF tax invoices enabled) and mints offline `PAROLE1.…` `ML-DSA-87` license keys on the spot with zero database.
 
 ---
 
@@ -35,12 +35,12 @@ Any future agent extending `parole` should understand these boundaries:
 1. **Same-user macOS Seatbelt (`sandbox-exec`) is process containment, not a VM:** Apple marks `sandbox-exec` deprecated (though Chrome and Claude Code rely on it). Processes running *outside* `parole run` as the same macOS user can read `~/.parole/vault`. (`parole service` outputs a `launchd` plist for a dedicated `_paroled` UNIX user, which has not yet been automated/tested end-to-end.)
 2. **Default `egress.mode = "open"` protects keys, not arbitrary file exfiltration:** Users who also want to block source-code exfiltration over HTTP/HTTPS must switch to `parole egress mode allowlist` or `parole egress mode touchid` (or flip the picker in `Parole.app`). DNS lookups remain open inside the sandbox.
 3. **`parole <shorthand>` (`parole claude`) passes `allow_localhost = true`:** This lets agents hit local dev servers (`localhost:3000`, etc.), whereas `parole run -- <cmd>` locks localhost to `paroled`'s proxy port unless `--allow-localhost` is passed.
-4. **Linux support (`bwrap`) is experimental:** `generate_linux_bwrap_args` currently mounts empty `tmpfs` over `vault/` and `run/`, but does not yet configure Linux network namespaces (`unshare -n` + `slirp4netns`/vsock) or hide `~/.aws`/`~/.ssh` on Linux, and has not been tested on a Linux host yet.
+4. **Linux support (`bwrap`) is tested only in Docker:** `parole run` uses Bubblewrap with its own network namespace (proxy reached over a Unix socket bridge by the `parole __sandbox-init` helper), masks the vault, credential stores and agent/container sockets, and refuses to start without a working sandbox. See THREAT_MODEL.md "Linux" for requirements and gaps; `scripts/attack-suite-linux.sh` is the live check.
 5. **macOS App Signing:** `macos-app/build-app.sh` currently ad-hoc signs (`-`) locally. Public `.dmg` distribution requires running `macos-app/notarize-release.sh` with the maintainer's Apple Developer ID so Gatekeeper passes cleanly.
 
 ---
 
-## 4. Exact Remaining Checklist to Launch `v0.1.0` + \$49 App
+## 4. Exact Remaining Checklist to Launch `v0.1.0` + \$19.99 App
 
 ### Step A — Dogfood Locally for a Few Days (Recommended First)
 1. Install the `v0.1.0` binaries locally and build `Parole.app`:

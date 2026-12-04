@@ -2,77 +2,72 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>License Issued — Parole.app for macOS</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <meta name="color-scheme" content="light dark" />
+  <title>Your Parole licence</title>
+  <link rel="stylesheet" href="./style.css" />
   <style>
-    body {
-      background: #07090d; color: #e6edf7;
-      font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
-      display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 24px;
+    .done { max-width: 640px; padding: 40px 0 0; }
+    .done h1 { font-size: clamp(30px, 6vw, 44px); max-width: none; }
+    .key {
+      background: var(--code-bg); color: var(--code-ink); border-radius: 12px;
+      font: 12px/1.55 var(--mono); padding: 16px; margin: 0 0 16px;
+      white-space: pre-wrap; word-break: break-all; max-height: 200px; overflow-y: auto;
     }
-    .box {
-      max-width: 680px; width: 100%; background: #0e121a; border: 1px solid #1e2738;
-      border-radius: 14px; padding: 34px;
-    }
-    h1 { font-size: 26px; margin-bottom: 8px; }
-    p { color: #8b98af; font-size: 14px; line-height: 1.55; margin-bottom: 18px; }
-    pre {
-      background: #07090d; border: 1px solid #1e2738; border-radius: 8px;
-      padding: 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 11px; word-break: break-all; white-space: pre-wrap; color: #22d3ee;
-      max-height: 180px; overflow-y: auto; margin-bottom: 16px;
-    }
-    .actions { display: flex; gap: 12px; flex-wrap: wrap; }
-    .btn {
-      padding: 10px 18px; border-radius: 8px; font-weight: 600; font-size: 14px;
-      cursor: pointer; border: none; text-decoration: none; display: inline-block;
-    }
-    .btn-primary { background: #e6edf7; color: #07090d; }
-    .btn-secondary { background: #131926; color: #e6edf7; border: 1px solid #1e2738; }
+    .done ol { padding-left: 20px; color: var(--muted); margin: 28px 0 0; }
+    .done ol li { margin-bottom: 8px; }
   </style>
 </head>
 <body>
-  <div class="box">
-    <h1>✓ Parole Pro Lifetime License Ready</h1>
-    <p id="sub">Verifying payment with Stripe and minting your offline NIST FIPS 204 ML-DSA-87 license key…</p>
-    <pre id="license-box">Loading…</pre>
-    <div class="actions">
-      <button class="btn btn-primary" id="copy-btn" onclick="copyKey()">Copy License Key</button>
-      <a class="btn btn-secondary" id="dmg-link" href="https://github.com/singularityguild/parole/releases/latest/download/Parole-macOS-arm64.dmg">Download Parole.app (.dmg)</a>
-    </div>
+  <div class="wrap">
+    <header class="nav"><a class="mark" href="./">parole</a></header>
+    <main class="done">
+      <h1 id="title">Getting your licence…</h1>
+      <p class="lede" id="sub">Checking the payment with Stripe. This takes a second.</p>
+      <pre class="key" id="key" hidden></pre>
+      <div class="cta" id="actions" hidden>
+        <button class="btn btn-primary" id="copy">Copy licence key</button>
+        <a class="btn btn-ghost" id="dmg" href="./download/Parole-macOS-arm64.dmg">Download Parole for Mac</a>
+      </div>
+      <ol id="steps" hidden>
+        <li>Open Parole from the menu bar and go to the <strong>Pro</strong> tab.</li>
+        <li>Paste the key and press <strong>Verify &amp; Activate Offline</strong>. Or run <code>parole license activate '&lt;key&gt;'</code>.</li>
+        <li>Lost the key later? Email <a href="mailto:support@parole.sh">support@parole.sh</a> from the address you paid with.</li>
+      </ol>
+    </main>
   </div>
   <script>
-    async function loadLicense() {
-      const params = new URLSearchParams(window.location.search);
-      const sessionId = params.get('session_id');
-      if (!sessionId) {
-        document.getElementById('license-box').innerText = 'Missing session_id parameter.';
-        return;
-      }
+    const $ = (id) => document.getElementById(id);
+    async function load() {
+      const sessionId = new URLSearchParams(location.search).get('session_id');
+      if (!sessionId) return fail('This link is missing its checkout reference.');
       try {
-        const res = await fetch(`./api/license?session_id=${encodeURIComponent(sessionId)}`);
+        const res = await fetch('./api/license?session_id=' + encodeURIComponent(sessionId));
         const data = await res.json();
-        if (data.token) {
-          document.getElementById('sub').innerText =
-            `Licensed to ${data.claims.email} (${data.claims.license_id}) · Signed offline with ML-DSA-87. Open Parole.app → Pro tab → Paste & Activate (or run: parole license activate '<key>').`;
-          document.getElementById('license-box').innerText = data.token;
-          if (data.download_url) {
-            document.getElementById('dmg-link').href = data.download_url;
-          }
-        } else {
-          document.getElementById('license-box').innerText = data.error || 'Unable to issue license.';
-        }
-      } catch (err) {
-        document.getElementById('license-box').innerText = 'Network error retrieving license. Refresh this page in a moment.';
+        if (!data.token) return fail(data.error || 'We could not issue the licence.');
+        $('title').textContent = 'Thanks, you’re licensed.';
+        $('sub').textContent = 'Licensed to ' + data.claims.email + '. Keep this key somewhere safe.';
+        $('key').textContent = data.token;
+        if (data.download_url) $('dmg').href = data.download_url;
+        $('key').hidden = $('actions').hidden = $('steps').hidden = false;
+      } catch {
+        fail('Network error. Refresh this page in a moment.');
       }
     }
-    function copyKey() {
-      navigator.clipboard.writeText(document.getElementById('license-box').innerText);
-      const btn = document.getElementById('copy-btn');
-      btn.innerText = 'Copied!';
-      setTimeout(() => btn.innerText = 'Copy License Key', 1500);
+    function fail(msg) {
+      $('title').textContent = 'Something went wrong';
+      $('sub').innerHTML = '';
+      $('sub').append(msg + ' If you were charged, email ');
+      const a = Object.assign(document.createElement('a'), { href: 'mailto:support@parole.sh', textContent: 'support@parole.sh' });
+      $('sub').append(a, ' and we’ll sort it out.');
     }
-    loadLicense();
+    $('copy').addEventListener('click', async (e) => {
+      try { await navigator.clipboard.writeText($('key').textContent); e.target.textContent = 'Copied'; }
+      catch { e.target.textContent = 'Select and copy it'; }
+      setTimeout(() => (e.target.textContent = 'Copy licence key'), 1500);
+    });
+    load();
   </script>
 </body>
 </html>

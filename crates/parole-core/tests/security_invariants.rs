@@ -101,7 +101,7 @@ fn mldsa87_audit_ledger_and_offline_pro_licenses_reject_forgery() {
     fs::write(&log_path, mutated).unwrap();
     assert!(verify_audit_ledger(&tmp).is_err());
 
-    // 2. Offline ML-DSA-87 $49 Pro License keypair, signing & forgery rejection
+    // 2. Offline ML-DSA-87 $19.99 Pro License keypair, signing & forgery rejection
     let kp = generate_vendor_keypair().unwrap();
     let (token, claims) = issue_license_token(
         &kp.private_key_b64url,

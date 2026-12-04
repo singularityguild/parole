@@ -111,7 +111,7 @@ Line-delimited UTF-8 JSON (`crates/parole-core/src/events.rs`), used by both the
   2. **Ed25519** (`domain_prefix || entry_hash_sha384`)
 - `verify_audit_ledger` verifies **both** signatures on every row, verifies hash-chain continuity from genesis (`96` zeros), and checks `vault/audit.tip` so truncating the end of `audit.jsonl` or deleting `audit.jsonl` is caught immediately.
 
-### 4.3 Offline \$49 Pro License Format (`license.rs` & `site/worker/src/index.ts`)
+### 4.3 Offline \$19.99 Pro License Format (`license.rs` & `site/worker/src/index.ts`)
 - Token wire format:
   `PAROLE1.<base64url_nopad(claims_json)>.<base64url_nopad(mldsa87_sig)>`
 - Signature algorithm: `ML-DSA-87` (`SK_LEN = 4896`, `PK_LEN = 2592`, `SIG_LEN = 4627`) with FIPS 204 domain context `"parole.pro.license.mldsa87.v1"`.

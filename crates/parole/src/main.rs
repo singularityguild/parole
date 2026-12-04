@@ -1,5 +1,6 @@
 mod daemon_server;
 mod demo;
+mod launch;
 mod mcp_runner;
 mod pq_cmd;
 
@@ -14,10 +15,7 @@ use parole_core::license::{
     generate_vendor_keypair, issue_license_token, resolve_vendor_public_key, verify_license_token,
 };
 use parole_core::policy::{EgressMode, ParolePolicyConfig};
-use parole_core::sandbox::{
-    child_proxy_env, generate_launchd_plist, generate_linux_bwrap_args,
-    generate_macos_seatbelt_profile,
-};
+use parole_core::sandbox::generate_launchd_plist;
 use parole_core::tls::MitmCertificateAuthority;
 use parole_core::touchid::TouchIdMode;
 use parole_core::vault::{migrate_dotenv_file, VaultStore};
@@ -25,7 +23,6 @@ use parole_core::{resolve_parole_home, DEFAULT_PROXY_PORT};
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
@@ -176,6 +173,18 @@ enum Commands {
         headless: bool,
     },
 
+    /// Internal: runs inside the Linux sandbox; forwards the proxy port to the bridge socket and
+    /// starts the agent.
+    #[command(name = "__sandbox-init", hide = true)]
+    SandboxInit {
+        #[arg(long)]
+        bridge: PathBuf,
+        #[arg(long)]
+        port: u16,
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        argv: Vec<String>,
+    },
+
     /// Shorthand: `parole claude` -> `parole run -- claude`
     #[command(external_subcommand)]
     External(Vec<String>),
@@ -221,7 +230,7 @@ enum AuditAction {
 
 #[derive(Subcommand, Debug)]
 enum LicenseAction {
-    /// Generate a fresh vendor `ML-DSA-87` keypair for signing $49 Parole Pro licenses
+    /// Generate a fresh vendor `ML-DSA-87` keypair for signing $19.99 Parole Pro licenses
     Keygen,
     /// Issue a signed offline `PAROLE1....` license key (used by Stripe webhook or CLI)
     Issue {
@@ -258,6 +267,17 @@ async fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
+    if let Commands::SandboxInit { bridge, port, argv } = &cli.command {
+        #[cfg(target_os = "linux")]
+        std::process::exit(parole_core::sandbox_linux::sandbox_init_main(
+            bridge, *port, argv,
+        ));
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (bridge, port, argv);
+            return Err(anyhow!("__sandbox-init is only used inside the Linux sandbox"));
+        }
+    }
     let home = resolve_parole_home(cli.home)?;
 
     match cli.command {
@@ -292,6 +312,7 @@ async fn main() -> Result<()> {
         Commands::Mcp { no_sandbox, argv } => {
             mcp_runner::run_mcp_stdio_firewall(&home, no_sandbox, &argv).await
         }
+        Commands::SandboxInit { .. } => unreachable!("handled before home resolution"),
         Commands::External(argv) => cmd_run(&home, false, true, &argv).await,
         Commands::Watch => cmd_watch(&home).await,
         Commands::Audit { action } => cmd_audit(&home, action),
@@ -483,49 +504,35 @@ async fn cmd_run(
     let daemon_info = ensure_daemon_running_locked(home).await?;
     let _ = send_control_request(home, &ControlRequest::ReloadVault).await;
 
-    let envs = child_proxy_env(
+    let vault = VaultStore::open(home)?;
+    let secrets = vault.list_secrets()?;
+    let mut prepared = launch::prepare_child(
+        home,
         daemon_info.proxy_port,
         &ca.ca_cert_path,
         &ca.ca_bundle_path,
-    );
+        &secrets,
+        no_sandbox,
+        allow_localhost,
+        argv,
+    )?;
 
-    let mut child_cmd = if !no_sandbox && cfg!(target_os = "macos") {
-        let profile =
-            generate_macos_seatbelt_profile(home, daemon_info.proxy_port, allow_localhost);
-        let mut c = Command::new("/usr/bin/sandbox-exec");
-        c.arg("-p").arg(profile).args(argv);
-        c
-    } else if !no_sandbox && cfg!(target_os = "linux") && Path::new("/usr/bin/bwrap").exists() {
-        let bwrap_args = generate_linux_bwrap_args(home, argv);
-        let mut c = Command::new("/usr/bin/bwrap");
-        c.args(bwrap_args);
-        c
-    } else {
-        let mut c = Command::new(&argv[0]);
-        if argv.len() > 1 {
-            c.args(&argv[1..]);
+    // Linux: Ctrl-C goes to the whole foreground process group. Parole must outlive it, or the
+    // sandbox (and the agent, which may handle Ctrl-C itself) would die with it. The sandbox
+    // helper restores the default for the agent.
+    #[cfg(target_os = "linux")]
+    if !no_sandbox {
+        unsafe {
+            libc::signal(libc::SIGINT, libc::SIG_IGN);
+            libc::signal(libc::SIGQUIT, libc::SIG_IGN);
         }
-        c
-    };
-
-    for (k, v) in envs {
-        child_cmd.env(k, v);
     }
 
-    // Never let real values reach the agent through the parent environment: a vaulted name is
-    // always overwritten with its phantom (even if the user's shell already exports the real
-    // key), and Parole's own key overrides are stripped.
-    for k in parole_core::sandbox::STRIPPED_CHILD_ENV {
-        child_cmd.env_remove(k);
-    }
-    let vault = VaultStore::open(home)?;
-    for sec in vault.list_secrets()? {
-        child_cmd.env(&sec.name, &sec.phantom_token);
-    }
-
-    let status = child_cmd
+    let status = prepared
+        .cmd
         .status()
         .with_context(|| format!("failed to execute '{}'", argv[0]))?;
+    drop(prepared.bridge.take());
     std::process::exit(status.code().unwrap_or(1));
 }
 

@@ -7,9 +7,6 @@ use parole_core::mcp::{
     scrub_mcp_json_line,
 };
 use parole_core::policy::{LeaseManager, ParolePolicyConfig, PolicyVerdict};
-use parole_core::sandbox::{
-    child_proxy_env, generate_linux_bwrap_args, generate_macos_seatbelt_profile,
-};
 use parole_core::tls::MitmCertificateAuthority;
 use parole_core::touchid::{TouchIdGate, TouchIdMode, TouchIdOutcome};
 use parole_core::vault::VaultStore;
@@ -46,39 +43,19 @@ pub async fn run_mcp_stdio_firewall(
     let leases = Arc::new(LeaseManager::new());
     let touchid = Arc::new(TouchIdGate::new(TouchIdMode::from_env()));
 
-    let envs = child_proxy_env(
+    let prepared = crate::launch::prepare_child(
+        home,
         daemon_info.proxy_port,
         &ca.ca_cert_path,
         &ca.ca_bundle_path,
-    );
-
-    let mut child_cmd = if !no_sandbox && cfg!(target_os = "macos") {
-        let profile = generate_macos_seatbelt_profile(home, daemon_info.proxy_port, true);
-        let mut c = Command::new("/usr/bin/sandbox-exec");
-        c.arg("-p").arg(profile).args(argv);
-        c
-    } else if !no_sandbox && cfg!(target_os = "linux") && Path::new("/usr/bin/bwrap").exists() {
-        let bwrap_args = generate_linux_bwrap_args(home, argv);
-        let mut c = Command::new("/usr/bin/bwrap");
-        c.args(bwrap_args);
-        c
-    } else {
-        let mut c = Command::new(&argv[0]);
-        if argv.len() > 1 {
-            c.args(&argv[1..]);
-        }
-        c
-    };
-
-    for (k, v) in envs {
-        child_cmd.env(k, v);
-    }
-    for k in parole_core::sandbox::STRIPPED_CHILD_ENV {
-        child_cmd.env_remove(k);
-    }
-    for sec in secrets.iter() {
-        child_cmd.env(&sec.name, &sec.phantom_token);
-    }
+        &secrets,
+        no_sandbox,
+        true,
+        argv,
+    )?;
+    // Keeps the Linux proxy bridge open for as long as the server runs.
+    let _bridge = prepared.bridge;
+    let mut child_cmd = Command::from(prepared.cmd);
 
     child_cmd
         .stdin(Stdio::piped())

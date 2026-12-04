@@ -8,3 +8,5 @@ node_modules/
 /.probe
 *.secret.json
 *.sk
+/site/public/download/
+/.claude/

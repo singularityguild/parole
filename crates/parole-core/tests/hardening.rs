@@ -177,6 +177,92 @@ fn audit_log_truncation_and_deletion_are_detected() {
     let _ = fs::remove_dir_all(&home);
 }
 
+/// The Linux bubblewrap arguments, checked on every OS (the real sandbox is exercised by
+/// `crates/parole/tests/linux_sandbox.rs` and `scripts/attack-suite-linux.sh` on Linux).
+#[test]
+fn linux_bwrap_args_isolate_network_and_mask_secrets() {
+    use parole_core::sandbox::{generate_linux_bwrap_args, LinuxSandboxSpec, SandboxExtras};
+    let root = tmp_dir("bw");
+    let home = root.join("ph");
+    let user_home = root.join("u");
+    let rt = root.join("xdg");
+    for d in [
+        home.join("vault"),
+        home.join("run"),
+        user_home.join(".aws"),
+        user_home.join(".docker/run"),
+        rt.clone(),
+    ] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::write(user_home.join(".netrc"), "x").unwrap();
+    let project_policy = root.join("parole.toml");
+    fs::write(&project_policy, "x").unwrap();
+    let ssh_sock = root.join("agent.sock");
+    let _l = std::os::unix::net::UnixListener::bind(&ssh_sock).unwrap();
+
+    let extras = SandboxExtras {
+        user_home: Some(user_home.clone()),
+        read_only_files: vec![project_policy.clone(), root.join("missing.toml")],
+        blocked_sockets: vec![ssh_sock.clone()],
+        runtime_dir: Some(rt.clone()),
+    };
+    let spec = LinuxSandboxSpec {
+        helper_exe: PathBuf::from("/usr/bin/parole"),
+        bridge_socket: root.join("bridge/proxy.sock"),
+        proxy_port: 47110,
+        disable_nested_userns: true,
+    };
+    let argv = vec!["claude".to_string(), "--flag".to_string()];
+    let args = generate_linux_bwrap_args(&home, &extras, &spec, &argv);
+    let joined = args.join(" ");
+    let s = |p: &PathBuf| p.display().to_string();
+    let has = |a: &str, b: &str| args.windows(2).any(|w| w[0] == a && w[1] == b);
+    let has3 =
+        |a: &str, b: &str, c: &str| args.windows(3).any(|w| w[0] == a && w[1] == b && w[2] == c);
+
+    // Own network/PID/IPC namespaces, no nested user namespaces, dies with parole.
+    for flag in ["--unshare-all", "--unshare-user", "--disable-userns", "--die-with-parent"] {
+        assert!(args.contains(&flag.to_string()), "{flag} missing: {joined}");
+    }
+    assert!(!args.contains(&"--share-net".to_string()));
+    // Parole home read-only, secrets replaced by empty tmpfs.
+    assert!(has3("--ro-bind", &s(&home), &s(&home)));
+    assert!(has("--tmpfs", &s(&home.join("vault"))));
+    assert!(has("--tmpfs", &s(&home.join("run"))));
+    let ro_pos = args.iter().position(|a| a == &s(&home)).unwrap();
+    let vault_pos = args.iter().position(|a| a == &s(&home.join("vault"))).unwrap();
+    assert!(ro_pos < vault_pos, "vault mask must come after the read-only bind");
+    // Trusted policy read-only; missing files skipped.
+    assert!(has3("--ro-bind", &s(&project_policy), &s(&project_policy)));
+    assert!(!joined.contains("missing.toml"));
+    // Credential dirs -> tmpfs, credential files and sockets -> /dev/null, runtime dir -> tmpfs.
+    assert!(has("--tmpfs", &s(&user_home.join(".aws"))));
+    assert!(has("--tmpfs", &s(&user_home.join(".docker/run"))));
+    assert!(has3("--ro-bind", "/dev/null", &s(&user_home.join(".netrc"))));
+    assert!(has3("--ro-bind", "/dev/null", &s(&ssh_sock)));
+    assert!(has("--tmpfs", &s(&rt)));
+    // Paths that do not exist are not mounted over (bwrap would create them on the host).
+    assert!(!joined.contains(".config/gh"));
+    // The agent runs under the helper, which forwards the proxy port over the bridge.
+    let sep = args.iter().position(|a| a == "--").unwrap();
+    assert_eq!(
+        &args[sep + 1..],
+        &[
+            "/usr/bin/parole",
+            "__sandbox-init",
+            "--bridge",
+            &s(&spec.bridge_socket),
+            "--port",
+            "47110",
+            "--",
+            "claude",
+            "--flag"
+        ]
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
 #[cfg(target_os = "macos")]
 mod seatbelt {
     use super::*;
@@ -222,6 +308,7 @@ mod seatbelt {
             user_home: Some(user_home.clone()),
             read_only_files: vec![project.join("parole.toml")],
             blocked_sockets: vec![],
+            runtime_dir: None,
         };
         let profile = generate_macos_seatbelt_profile_with(&home, 1, false, &extras);
 
