@@ -106,6 +106,8 @@ const TWINS: Record<string, string> = {
   "/terms": "/terms.md",
   "/terms.html": "/terms.md",
   "/quantum": "/quantum.md",
+  "/vs-claude-code": "/vs-claude-code.md",
+  "/vs-claude-code.html": "/vs-claude-code.md",
   "/quantum.html": "/quantum.md",
 };
 export function markdownTwin(path: string): string | null {
