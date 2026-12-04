@@ -108,6 +108,10 @@ impl TouchIdGate {
         self.prompt_unlocked(action_summary, lease_ttl_secs).await
     }
 
+    pub fn mode(&self) -> TouchIdMode {
+        self.mode
+    }
+
     /// How many prompts (or automatic answers) this gate has produced; for tests and the audit view.
     pub fn prompts_shown(&self) -> usize {
         self.prompts_shown.load(std::sync::atomic::Ordering::SeqCst)

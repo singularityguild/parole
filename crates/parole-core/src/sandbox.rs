@@ -74,6 +74,21 @@ pub struct SandboxExtras {
     /// replaced by an empty directory in the sandbox. `systemd-run --user` over the session bus
     /// would otherwise start any command outside the sandbox.
     pub runtime_dir: Option<PathBuf>,
+    /// Files and directories the agent may not write below, existing or not (see
+    /// [`crate::guard`]): git hooks/config, editor tasks, agent hooks, shell rc files.
+    pub protected_paths: Vec<PathBuf>,
+    /// Directories whose own entry may not be renamed, deleted or created, so a protected path
+    /// cannot be swapped by moving a parent directory.
+    pub protected_anchors: Vec<PathBuf>,
+}
+
+impl SandboxExtras {
+    /// Adds a [`crate::guard::ProtectedSet`] (skip this for `--allow-config-writes`).
+    pub fn with_protected(mut self, set: &crate::guard::ProtectedSet) -> Self {
+        self.protected_paths = set.paths.clone();
+        self.protected_anchors = set.anchors.clone();
+        self
+    }
 }
 
 impl SandboxExtras {
@@ -131,13 +146,25 @@ fn path_variants(p: &Path) -> Vec<String> {
         if !out.contains(&c) {
             out.push(c);
         }
-    } else if let (Some(parent), Some(name)) = (p.parent(), p.file_name()) {
-        // File may not exist yet: canonicalise the parent instead.
-        if let Ok(cp) = parent.canonicalize() {
-            let c = cp.join(name).to_string_lossy().to_string();
-            if !out.contains(&c) {
-                out.push(c);
+    } else {
+        // The path may not exist yet: canonicalise its deepest existing ancestor and append
+        // the rest.
+        let mut rest: Vec<std::ffi::OsString> = Vec::new();
+        let mut cur = p;
+        while let (Some(parent), Some(name)) = (cur.parent(), cur.file_name()) {
+            rest.push(name.to_os_string());
+            if let Ok(cp) = parent.canonicalize() {
+                let mut full = cp;
+                for r in rest.iter().rev() {
+                    full.push(r);
+                }
+                let c = full.to_string_lossy().to_string();
+                if !out.contains(&c) {
+                    out.push(c);
+                }
+                break;
             }
+            cur = parent;
         }
     }
     out
@@ -160,7 +187,9 @@ fn sbpl_filters(kind: &str, paths: &[PathBuf]) -> String {
 /// escape the sandbox:
 /// 1. No reads or writes of `<parole_home>/vault` or `<parole_home>/run` (vault, master key, CA
 ///    key, control socket), and no writes anywhere in `<parole_home>` (policy, audit log, CA).
-/// 2. No writes to the project's `parole.toml`.
+/// 2. No writes to the project's `parole.toml`, nor to `extras.protected_paths` (git hooks and
+///    config, editor tasks, agent hooks, shell rc files) or the entries of
+///    `extras.protected_anchors` (so a parent cannot be renamed and rebuilt).
 /// 3. No reads of common credential stores outside Parole (`~/.aws`, `~/.config/gh`, `~/.ssh`, …).
 /// 4. No connections to container-engine or SSH-agent sockets.
 /// 5. No direct outbound IP connections except to `paroled`'s proxy port (plus any localhost
@@ -220,6 +249,24 @@ pub fn generate_macos_seatbelt_profile_with(
         )
     };
 
+    let protected = if extras.protected_paths.is_empty() && extras.protected_anchors.is_empty() {
+        String::new()
+    } else {
+        let mut f = sbpl_filters("subpath", &extras.protected_paths);
+        let anchors = sbpl_filters("literal", &extras.protected_anchors);
+        if !anchors.is_empty() {
+            if !f.is_empty() {
+                f.push('\n');
+            }
+            f.push_str(&anchors);
+        }
+        format!(
+            ";; Files tools outside the sandbox execute (git hooks/config, editor tasks, agent hooks,\n\
+             ;; shell rc files), and the directory entries above them (no rename-and-replace)\n\
+             (deny file-write*\n{f})\n"
+        )
+    };
+
     let localhost_rule = if allow_localhost {
         "(allow network-outbound (remote ip \"localhost:*\"))".to_string()
     } else {
@@ -244,7 +291,7 @@ pub fn generate_macos_seatbelt_profile_with(
 (deny file-write*
 {deny_home_write})
 
-{read_only}{creds}{socks}
+{read_only}{creds}{socks}{protected}
 ;; 3. Block AppleEvents / osascript automation escape (e.g. telling Terminal.app to run outside sandbox)
 (deny appleevent-send)
 (deny mach-lookup (global-name "com.apple.coreservices.appleevents"))
@@ -320,6 +367,21 @@ pub fn generate_linux_bwrap_args(
         "/proc".into(),
     ]);
 
+    // Pin the project root and the directories above protected paths as mount points first
+    // (renaming a mount point fails with EBUSY), so `mv .git .git2` cannot swap out a protected
+    // file. Everything else is mounted on top.
+    let mut anchors: Vec<PathBuf> = extras
+        .protected_anchors
+        .iter()
+        .filter_map(|p| existing_canonical(p))
+        .filter(|p| p.is_dir())
+        .collect();
+    anchors.sort_by_key(|p| p.components().count());
+    anchors.dedup();
+    for a in &anchors {
+        args.extend(["--bind".into(), s(a), s(a)]);
+    }
+
     // Parole's own state: read-only, with the secret directories replaced by empty ones.
     let home = parole_home
         .canonicalize()
@@ -339,6 +401,21 @@ pub fn generate_linux_bwrap_args(
             if c.is_file() {
                 args.extend(["--ro-bind".into(), s(&c), s(&c)]);
             }
+        }
+    }
+
+    // Sandbox-escape files (git hooks/config, editor tasks, agent hooks, shell rc files):
+    // read-only. Like the credential masks, only paths that exist at launch can be mounted.
+    let mut protected: Vec<PathBuf> = extras
+        .protected_paths
+        .iter()
+        .filter_map(|p| existing_canonical(p))
+        .collect();
+    protected.sort_by_key(|p| p.components().count());
+    protected.dedup();
+    for p in &protected {
+        if p.is_dir() || p.is_file() {
+            args.extend(["--ro-bind".into(), s(p), s(p)]);
         }
     }
 

@@ -103,7 +103,14 @@ Line-delimited UTF-8 JSON (`crates/parole-core/src/events.rs`), used by both the
 - `{"cmd":"record_external_event","event":{…}}` -> used by `parole mcp` to record MCP `stdio` verdicts into `audit.jsonl` and broadcast to `parole watch` / `Parole.app`.
 - `{"cmd":"ensure_remote_listener","listen":"172.30.0.1:47111"}` -> binds (or reuses) an authenticated remote listener; `{"type":"remote_listener","addr":"…"}` or an error when no agent exists. `pong` then lists it in `remote_listeners`.
 - `{"cmd":"oauth_refresh","name":"linear"}` -> refreshes that OAuth grant now under the same per-secret lock the proxy uses (`parole oauth refresh`); `{"type":"ok"}` or an error.
+- `{"cmd":"tripwire_test"}` -> appends a test `tripwire` event and sends the alerts; `{"type":"tripwire_fired","webhook":…,"notified":…}`.
+- `{"cmd":"session_start","pid":N}` / `{"cmd":"session_end","pid":N}` -> sent by `parole run` around the agent; local taint clears when no live session remains.
+- `{"cmd":"taint_status"}` / `{"cmd":"taint_clear","agent":null|"name","all":false}` -> `{"type":"taint","entries":[{agent,source,since}]}`.
 - `{"cmd":"shutdown"}` -> cleanly stops `paroled`.
+
+New event verdicts (all audited): `tripwire` (phantom where it should not be; also fires alerts), `config_changed` (post-session diff, recorded by `parole run` through `record_external_event`), `secret_minted` (a credential in a pinned host's response was vaulted), `tainted` (a client read untrusted content).
+
+Modules: `guard.rs` (protected sandbox-escape paths, snapshot/diff), `alerts.rs` (notification + webhook, de-duplication), `minted.rs` (minted-credential detection), `taint.rs` (taint tracker and classification). The proxy calls them from `process_l7_request`: tripwire on blocked exfiltration; taint escalation after the L7 verdict; after a buffered response is scrubbed, minted-credential vaulting (pinned hosts), phantom tripwires (hosts a phantom is not pinned to) and taint marking.
 
 Remote listeners (`--listen`, `[remote] listen` in the global `parole.toml` only, or `ensure_remote_listener`) run the same proxy code with a `ClientCtx` carrying the authenticated agent: `Proxy-Authorization` is checked on every outer request (CONNECT tunnels inherit it), secrets are partitioned into permitted/denied per agent, the agent's egress mode can only tighten the policy, Touch ID scopes and prompts are prefixed with the agent, loopback/link-local destinations are refused, and every `WiretapEvent` gets `"agent"` (omitted when `None`, so pre-existing audit entries hash identically).
 

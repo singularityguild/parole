@@ -22,6 +22,18 @@ pub enum EventVerdict {
     OauthRevoked,
     /// Refresh, token exchange or revocation failed, or a resource asked for a new login
     OauthError,
+    /// High severity: a phantom showed up where it never should (sent to an unpinned host, in a
+    /// response from another host, or in a file `parole check` scanned). The fake key has
+    /// probably leaked; alerts fire (`[alerts]`).
+    Tripwire,
+    /// A file agents use to escape the sandbox (git hooks/config, editor tasks, agent hooks,
+    /// `package.json` scripts, shell rc files) changed during a `parole run` session.
+    ConfigChanged,
+    /// An upstream response carried a newly minted credential; it was vaulted and the agent got
+    /// a phantom instead.
+    SecretMinted,
+    /// The agent read untrusted content; risky calls now need Touch ID until the taint clears.
+    Tainted,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -71,6 +83,19 @@ pub enum ControlRequest {
     /// Refresh the OAuth secret `name` now (`parole oauth refresh`), through the same lock the
     /// proxy uses so a concurrent request never refreshes twice.
     OauthRefresh { name: String },
+    /// Fire a harmless test tripwire (`parole tripwire test`).
+    TripwireTest,
+    /// `parole run` started / ended (taint clears when the last local session ends).
+    SessionStart { pid: u32 },
+    SessionEnd { pid: u32 },
+    /// Clear taint for the local client (`agent = None`), one remote agent, or all (`all`).
+    TaintClear {
+        #[serde(default)]
+        agent: Option<String>,
+        #[serde(default)]
+        all: bool,
+    },
+    TaintStatus,
     Shutdown,
 }
 
@@ -108,8 +133,24 @@ pub enum ControlResponse {
         code_tag: String,
         reason: String,
     },
+    TripwireFired {
+        webhook: Option<String>,
+        notified: bool,
+    },
+    Taint {
+        entries: Vec<TaintEntry>,
+    },
     Ok,
     Error {
         message: String,
     },
+}
+
+/// One tainted client, as reported by `parole taint status`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaintEntry {
+    /// `None` = local agents on the loopback listener.
+    pub agent: Option<String>,
+    pub source: String,
+    pub since: DateTime<Utc>,
 }

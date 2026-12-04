@@ -23,6 +23,7 @@ pub fn prepare_child(
     secrets: &[SecretRecord],
     no_sandbox: bool,
     allow_localhost: bool,
+    protected: Option<&parole_core::guard::ProtectedSet>,
     argv: &[String],
 ) -> Result<PreparedChild> {
     if argv.is_empty() {
@@ -41,10 +42,15 @@ pub fn prepare_child(
         );
         plain(argv)
     } else if cfg!(target_os = "macos") {
-        let profile = parole_core::sandbox::generate_macos_seatbelt_profile(
+        let mut extras = parole_core::sandbox::SandboxExtras::from_environment();
+        if let Some(p) = protected {
+            extras = extras.with_protected(p);
+        }
+        let profile = parole_core::sandbox::generate_macos_seatbelt_profile_with(
             home,
             proxy_port,
             allow_localhost,
+            &extras,
         );
         let mut c = Command::new("/usr/bin/sandbox-exec");
         c.arg("-p").arg(profile).args(argv);
@@ -53,7 +59,7 @@ pub fn prepare_child(
         #[cfg(target_os = "linux")]
         {
             let _ = allow_localhost; // see linux::bwrap_command
-            let (c, b) = linux::bwrap_command(home, proxy_port, argv)?;
+            let (c, b) = linux::bwrap_command(home, proxy_port, protected, argv)?;
             bridge = Some(b);
             c
         }
@@ -149,6 +155,7 @@ mod linux {
     pub fn bwrap_command(
         home: &Path,
         proxy_port: u16,
+        protected: Option<&parole_core::guard::ProtectedSet>,
         argv: &[String],
     ) -> Result<(Command, ProxyBridge)> {
         const HELP: &str =
@@ -193,7 +200,11 @@ mod linux {
             proxy_port,
             disable_nested_userns: nested_off,
         };
-        let args = generate_linux_bwrap_args(home, &SandboxExtras::from_environment(), &spec, argv);
+        let mut extras = SandboxExtras::from_environment();
+        if let Some(p) = protected {
+            extras = extras.with_protected(p);
+        }
+        let args = generate_linux_bwrap_args(home, &extras, &spec, argv);
         let mut c = Command::new(bwrap);
         c.args(args);
         Ok((c, bridge))

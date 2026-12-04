@@ -44,6 +44,10 @@ pub enum FindingKind {
     VaultedSecret,
     /// Something shaped like a provider key appeared in the file.
     KeyShape,
+    /// Tripwire: the phantom of a vaulted secret appeared outside a `.env` file (explicit path
+    /// scans only, never agent transcripts). Phantoms are worthless, but one turning up in a
+    /// commit, a paste or a download means the file that held it leaked.
+    Phantom,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -82,7 +86,16 @@ impl ScanReport {
             .count()
     }
     pub fn shape_count(&self) -> usize {
-        self.findings.len() - self.vaulted_count()
+        self.findings
+            .iter()
+            .filter(|f| f.kind == FindingKind::KeyShape)
+            .count()
+    }
+    pub fn phantom_count(&self) -> usize {
+        self.findings
+            .iter()
+            .filter(|f| f.kind == FindingKind::Phantom)
+            .count()
     }
     pub fn files_with_findings(&self) -> usize {
         let mut files: Vec<&str> = self.findings.iter().map(|f| f.file.as_str()).collect();
@@ -143,6 +156,8 @@ struct Shape {
 /// the compiled vault regex.
 pub struct Scanner {
     needles: Vec<VaultNeedle>,
+    /// (secret name, encoding, phantom signature): tripwire detection.
+    phantoms: Vec<(String, &'static str, String)>,
     vault_re: Option<Regex>,
     shapes: Vec<Shape>,
     akia_re: Regex,
@@ -218,6 +233,7 @@ impl Scanner {
         ];
         Scanner {
             needles,
+            phantoms: Vec::new(),
             vault_re,
             shapes,
             akia_re: Regex::new(r"(?:AKIA|ASIA)[A-Z0-9]{16}").unwrap(),
@@ -228,6 +244,21 @@ impl Scanner {
             )
             .unwrap(),
         }
+    }
+
+    /// Also report phantoms of `secrets` (in every encoding) as tripwires, except in `.env*`
+    /// files, where phantoms belong.
+    pub fn with_phantoms(mut self, secrets: &[SecretRecord]) -> Self {
+        for s in secrets {
+            if s.phantom_token.len() < MIN_VAULT_VALUE_LEN {
+                continue;
+            }
+            for (enc, sig) in generate_evasion_signatures(&s.phantom_token) {
+                self.phantoms.push((s.name.clone(), enc, sig));
+            }
+        }
+        self.phantoms.sort_by(|a, b| b.2.len().cmp(&a.2.len()));
+        self
     }
 
     pub fn checks_vault_values(&self) -> bool {
@@ -250,10 +281,35 @@ impl Scanner {
             .map(|(i, _)| i)
             .collect();
 
+        let base = Path::new(file)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let phantom_check = !self.phantoms.is_empty() && !base.starts_with(".env");
+
         let mut out = Vec::new();
         for (idx, line) in lines.iter().enumerate() {
             let mut taken: Vec<(usize, usize)> = Vec::new();
             let lineno = idx + 1;
+
+            if phantom_check {
+                let mut seen: Vec<&str> = Vec::new();
+                for (name, enc, sig) in &self.phantoms {
+                    if seen.contains(&name.as_str()) || !line.contains(sig.as_str()) {
+                        continue;
+                    }
+                    seen.push(name);
+                    out.push(Finding {
+                        file: file.to_string(),
+                        line: lineno,
+                        kind: FindingKind::Phantom,
+                        name: Some(name.clone()),
+                        shape: "phantom_tripwire".into(),
+                        encoding: enc.to_string(),
+                        preview: format!("phantom…({} chars, {})", sig.len(), enc),
+                    });
+                }
+            }
 
             if let Some(re) = &self.vault_re {
                 for m in re.find_iter(line) {
@@ -558,7 +614,11 @@ pub fn run_scan(
     user_home: Option<&Path>,
 ) -> ScanReport {
     let (access, secrets) = try_load_vault(parole_home);
-    let scanner = Scanner::new(&secrets);
+    let mut scanner = Scanner::new(&secrets);
+    // Phantoms in agent transcripts are expected (agents see them); elsewhere they are tripwires.
+    if !agents {
+        scanner = scanner.with_phantoms(&secrets);
+    }
     drop(secrets);
     let mut report = ScanReport {
         vault_values_checked: scanner.checks_vault_values(),
@@ -604,6 +664,9 @@ pub fn print_report(report: &ScanReport) {
             (FindingKind::VaultedSecret, Some(n)) => {
                 format!("\x1b[1;31mVAULTED KEY {}\x1b[0m ({})", n, f.shape)
             }
+            (FindingKind::Phantom, Some(n)) => {
+                format!("\x1b[1;41;97m TRIPWIRE \x1b[0m phantom of {}", n)
+            }
             (_, Some(n)) => format!("\x1b[33m{}\x1b[0m ({})", f.shape, n),
             (_, None) => format!("\x1b[33m{}\x1b[0m", f.shape),
         };
@@ -628,8 +691,19 @@ pub fn print_report(report: &ScanReport) {
     if report.read_errors > 0 {
         tail.push_str(&format!("; {} unreadable path(s)", report.read_errors));
     }
+    if report.phantom_count() > 0 {
+        println!(
+            "\n\x1b[1;41;97m TRIPWIRE \x1b[0m {} phantom(s) found outside a .env file. A phantom is \
+             worthless on its own, but this means the file that held it was copied somewhere it \
+             should not be (a commit, a paste, a download). Rotate the real key(s) named above and \
+             check what else that file contained.",
+            report.phantom_count()
+        );
+    }
     if report.findings.is_empty() {
         println!("\x1b[1;32m✓ No leaked keys found\x1b[0m ({})", tail);
+    } else if report.findings.len() == report.phantom_count() {
+        println!("\n({})", tail);
     } else {
         println!(
             "\n\x1b[1;31m✗ {} finding(s) in {} file(s)\x1b[0m: {} vaulted key(s), {} key-shaped string(s) ({})",
@@ -651,6 +725,7 @@ pub fn print_report(report: &ScanReport) {
 /// CLI entry. Returns the process exit code (1 if anything was found).
 pub fn cmd_check(home: &Path, paths: &[PathBuf], agents: bool, json: bool) -> Result<i32> {
     let report = run_scan(home, paths, agents, None);
+    record_phantom_tripwires(home, &report);
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
@@ -817,4 +892,94 @@ pub(crate) mod tests {
         assert_eq!(r.findings.len(), 1, "{:?}", r.findings);
         assert!(r.findings[0].file.ends_with("s.jsonl"));
     }
+
+    #[test]
+    fn phantoms_outside_dotenv_files_are_tripwires() {
+        let home = home_with_secret();
+        let phantom = VaultStore::open(&home).unwrap().list_secrets().unwrap()[0]
+            .phantom_token
+            .clone();
+        let dir = temp_dir("trip");
+        // Where a phantom belongs: never reported.
+        fs::write(dir.join(".env"), format!("ANTHROPIC_API_KEY={}\n", phantom)).unwrap();
+        fs::write(dir.join(".env.local"), format!("ANTHROPIC_API_KEY={}\n", phantom)).unwrap();
+        // A committed copy, a paste, a base64 dump: tripwires.
+        fs::write(dir.join("notes.md"), format!("debug: key={}\n", phantom)).unwrap();
+        fs::write(dir.join("dump.txt"), B64.encode(format!("ANTHROPIC_API_KEY={}\n", phantom))).unwrap();
+
+        let r = run_scan(&home, &[dir.clone()], false, None);
+        let trips: Vec<&Finding> = r.findings.iter().filter(|f| f.kind == FindingKind::Phantom).collect();
+        assert_eq!(trips.len(), 2, "{:?}", r.findings);
+        assert!(trips.iter().all(|f| f.name.as_deref() == Some("ANTHROPIC_API_KEY")));
+        assert!(trips.iter().any(|f| f.file.ends_with("notes.md") && f.encoding == "raw"));
+        assert!(trips.iter().any(|f| f.file.ends_with("dump.txt") && f.encoding.starts_with("base64")));
+        assert_eq!(r.phantom_count(), 2);
+        let json = serde_json::to_string(&r).unwrap();
+        assert!(!json.contains(&phantom), "report must not repeat the phantom");
+
+        // Agent transcripts legitimately contain phantoms: --agents never reports them.
+        let user = temp_dir("tuser");
+        let proj = user.join(".claude").join("projects").join("-x");
+        fs::create_dir_all(&proj).unwrap();
+        fs::write(proj.join("s.jsonl"), format!("{{\"t\":\"{}\"}}\n", phantom)).unwrap();
+        let r = run_scan(&home, &[], true, Some(&user));
+        assert_eq!(r.phantom_count(), 0, "{:?}", r.findings);
+    }
+}
+
+/// Sends a TRIPWIRE event per phantom finding to `paroled` (audit log, notification, webhook),
+/// if it is running. Never starts it.
+fn record_phantom_tripwires(home: &Path, report: &ScanReport) {
+    use parole_core::events::{ControlRequest, EventVerdict, WiretapEvent};
+    let hits: Vec<&Finding> = report
+        .findings
+        .iter()
+        .filter(|f| f.kind == FindingKind::Phantom)
+        .take(20)
+        .collect();
+    if hits.is_empty() || inside_parole_run() {
+        return;
+    }
+    let Ok(rt) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    let home = home.to_path_buf();
+    let events: Vec<WiretapEvent> = hits
+        .iter()
+        .map(|f| WiretapEvent {
+            timestamp: chrono::Utc::now(),
+            verdict: EventVerdict::Tripwire,
+            method: "CHECK".into(),
+            host: "localhost".into(),
+            path: format!("{}:{}", f.file, f.line),
+            status_code: 0,
+            latency_ms: 0,
+            secrets_used: f.name.iter().cloned().collect(),
+            sigv4_signed: false,
+            response_scrubbed: false,
+            reason: format!(
+                "Tripwire: `parole check` found the phantom of '{}' ({}) outside a .env file; the file that held it has leaked",
+                f.name.as_deref().unwrap_or("?"),
+                f.encoding
+            ),
+            lease_id: None,
+            upstream_kx: None,
+            agent: None,
+        })
+        .collect();
+    let _ = tokio::task::block_in_place(|| {
+        rt.block_on(async move {
+            for ev in events {
+                if crate::daemon_server::send_control_request(
+                    &home,
+                    &ControlRequest::RecordExternalEvent { event: ev },
+                )
+                .await
+                .is_err()
+                {
+                    break;
+                }
+            }
+        })
+    });
 }

@@ -34,6 +34,16 @@ pub struct ParolePolicyConfig {
     pub remote: RemotePolicy,
     /// Upstream TLS key-exchange preference (`[tls]`)
     pub tls: TlsPolicy,
+    /// Files agents use to escape the sandbox (git hooks/config, editor tasks, agent hooks, shell
+    /// rc files). A project policy may add `protect_paths`, never remove them (`allow_paths` is
+    /// read from the global policy only).
+    pub sandbox: SandboxPolicy,
+    /// Where tripwire alerts go. Global policy only.
+    pub alerts: AlertPolicy,
+    /// Credentials minted by upstream APIs are vaulted and replaced with phantoms. Global only.
+    pub responses: ResponsePolicy,
+    /// Escalate risky calls to Touch ID after the agent read untrusted content. Global only.
+    pub taint: TaintPolicy,
 }
 
 /// `[tls]` in `parole.toml`.
@@ -52,6 +62,143 @@ impl TlsPolicy {
             crate::pqc::KxPreference::PreferCnsa
         } else {
             crate::pqc::KxPreference::Compatible
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SandboxPolicy {
+    /// Extra paths the agent may not write (relative = project, `~/` = home, or absolute),
+    /// on top of `guard::DEFAULT_PROTECTED_PROJECT_PATHS` / `DEFAULT_PROTECTED_HOME_PATHS`.
+    pub protect_paths: Vec<String>,
+    /// Default protected paths to leave writable (same spelling as the defaults). Only honoured
+    /// in the global `<parole_home>/parole.toml`.
+    pub allow_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AlertPolicy {
+    /// POSTed a JSON summary (never a secret value) for every tripwire. http(s) only.
+    pub webhook_url: Option<String>,
+    /// Show a macOS notification for tripwires (skipped when Touch ID is in a test mode).
+    pub notify: bool,
+}
+
+impl Default for AlertPolicy {
+    fn default() -> Self {
+        Self {
+            webhook_url: None,
+            notify: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ResponsePolicy {
+    /// Vault credentials that pinned hosts mint in their responses and hand the agent a phantom.
+    pub vault_minted_secrets: bool,
+    /// Responses larger than this (after decompression) are not scanned for minted credentials.
+    pub max_scan_bytes: usize,
+}
+
+impl Default for ResponsePolicy {
+    fn default() -> Self {
+        Self {
+            vault_minted_secrets: true,
+            max_scan_bytes: 1024 * 1024,
+        }
+    }
+}
+
+/// Model APIs and package registries: reading from them does not taint a session.
+pub const DEFAULT_TRUSTED_READ_HOSTS: &[&str] = &[
+    "api.anthropic.com",
+    "statsig.anthropic.com",
+    "api.openai.com",
+    "chatgpt.com",
+    "generativelanguage.googleapis.com",
+    "*.sentry.io",
+    "registry.npmjs.org",
+    "pypi.org",
+    "files.pythonhosted.org",
+    "crates.io",
+    "index.crates.io",
+    "static.crates.io",
+    "proxy.golang.org",
+    "sum.golang.org",
+];
+
+/// Model APIs: taint never escalates calls to them.
+pub const DEFAULT_TAINT_EXEMPT_HOSTS: &[&str] = &[
+    "api.anthropic.com",
+    "api.openai.com",
+    "generativelanguage.googleapis.com",
+];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TaintPolicy {
+    pub enabled: bool,
+    /// Hosts whose responses never taint (patterns like `*.example.com`). Replaces the default
+    /// list when set.
+    pub trusted_read_hosts: Vec<String>,
+    /// Extra reads that taint even on pinned hosts (GitHub issues/PRs/comments/gists and
+    /// `raw.githubusercontent.com` are built in).
+    pub untrusted_reads: Vec<TaintRule>,
+    /// Methods that count as mutations of a pinned host once tainted.
+    pub risky_methods: Vec<String>,
+    /// Extra risky calls (any host). Deletes, merges and payments are built in.
+    pub risky: Vec<TaintRule>,
+    /// Calls to these hosts are never escalated (the agent's own model API: every model call
+    /// carries the conversation, untrusted content included, by design).
+    pub exempt_hosts: Vec<String>,
+    /// How long one Touch ID approval of a tainted scope lasts.
+    pub approval_ttl_secs: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaintRule {
+    #[serde(default = "any_host")]
+    pub host: String,
+    #[serde(default)]
+    pub methods: Vec<String>,
+    #[serde(default)]
+    pub path_regex: Option<String>,
+}
+
+fn any_host() -> String {
+    "*".into()
+}
+
+impl TaintRule {
+    pub fn matches(&self, method: &str, host: &str, path: &str) -> bool {
+        if !host_matches_pattern(host, &self.host) {
+            return false;
+        }
+        if !self.methods.is_empty() && !self.methods.iter().any(|m| m.eq_ignore_ascii_case(method))
+        {
+            return false;
+        }
+        match &self.path_regex {
+            Some(re) => Regex::new(re).map(|r| r.is_match(path)).unwrap_or(false),
+            None => true,
+        }
+    }
+}
+
+impl Default for TaintPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            trusted_read_hosts: DEFAULT_TRUSTED_READ_HOSTS.iter().map(|s| s.to_string()).collect(),
+            untrusted_reads: Vec::new(),
+            risky_methods: vec!["POST".into(), "PUT".into(), "PATCH".into(), "DELETE".into()],
+            risky: Vec::new(),
+            exempt_hosts: DEFAULT_TAINT_EXEMPT_HOSTS.iter().map(|s| s.to_string()).collect(),
+            approval_ttl_secs: 600,
         }
     }
 }
@@ -205,6 +352,10 @@ impl Default for ParolePolicyConfig {
             injection: InjectionPolicy::default(),
             remote: RemotePolicy::default(),
             tls: TlsPolicy::default(),
+            sandbox: SandboxPolicy::default(),
+            alerts: AlertPolicy::default(),
+            responses: ResponsePolicy::default(),
+            taint: TaintPolicy::default(),
         }
     }
 }
@@ -234,6 +385,21 @@ impl ParolePolicyConfig {
                         // A project may ask for the CNSA-first order but never turn off a
                         // global `prefer_cnsa`.
                         proj_cfg.tls.prefer_cnsa |= global_cfg.tls.prefer_cnsa;
+                        // So are alerts, minted-secret vaulting and taint tracking.
+                        proj_cfg.alerts = global_cfg.alerts.clone();
+                        proj_cfg.responses = global_cfg.responses.clone();
+                        proj_cfg.taint = global_cfg.taint.clone();
+                        // Protected paths: a project may add, never remove.
+                        let mut protect = global_cfg.sandbox.protect_paths.clone();
+                        for p in &proj_cfg.sandbox.protect_paths {
+                            if !protect.contains(p) {
+                                protect.push(p.clone());
+                            }
+                        }
+                        proj_cfg.sandbox = SandboxPolicy {
+                            protect_paths: protect,
+                            allow_paths: global_cfg.sandbox.allow_paths.clone(),
+                        };
                         // Never allow a project policy to weaken a stricter global egress mode
                         // (e.g. set via `parole egress mode allowlist` or `Parole.app`) or unblock
                         // globally blocked hosts.

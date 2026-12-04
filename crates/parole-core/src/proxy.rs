@@ -1,6 +1,7 @@
 use crate::agents::{
     is_forbidden_remote_host, is_forbidden_remote_ip, AgentIdentity, AgentRegistry, AuthOutcome,
 };
+use crate::alerts::{notify_macos, payload_for, post_webhook, AlertDeduper, WebhookClient};
 use crate::audit::AuditLedger;
 use crate::events::{EventVerdict, WiretapEvent};
 use crate::policy::{
@@ -12,8 +13,11 @@ use crate::pqc::{parole_tls_provider, KxPreference};
 use crate::signer::{
     inspect_and_inject_request_with, scrub_response, scrub_text_slice, CredentialTransform,
 };
+use crate::minted::{find_minted, replace_value, AwsRole};
+use crate::policy::ResponsePolicy;
+use crate::taint::{classify_read, classify_risky, TaintTracker};
 use crate::tls::MitmCertificateAuthority;
-use crate::touchid::{ScopedApproval, TouchIdGate};
+use crate::touchid::{ScopedApproval, TouchIdGate, TouchIdMode};
 use crate::vault::{SecretRecord, VaultStore};
 use anyhow::{Context, Result};
 use bytes::Bytes;
@@ -74,6 +78,117 @@ pub struct BrokerState {
     pub agents: AgentRegistry,
     /// OAuth refresh locks, token-exchange cache and AS client (`oauth.rs`)
     pub oauth: crate::oauth::OAuthBroker,
+    /// Rate limiting for tripwire notifications and webhooks
+    pub alerts: AlertDeduper,
+    /// Which clients have read untrusted content (`taint.rs`)
+    pub taint: TaintTracker,
+    /// Serialises vault writes for minted credentials and caps how many are vaulted per hour
+    mint_log: parking_lot::Mutex<std::collections::VecDeque<Instant>>,
+}
+
+/// At most this many minted credentials are vaulted per hour; beyond it they are redacted
+/// (the agent still never sees them).
+pub const MAX_MINTED_PER_HOUR: usize = 200;
+/// At most this many minted credentials are vaulted from one response.
+pub const MAX_MINTED_PER_RESPONSE: usize = 16;
+
+struct UpstreamWebhook(UpstreamClient);
+
+impl WebhookClient for UpstreamWebhook {
+    fn send(
+        &self,
+        req: Request<Full<Bytes>>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<u16, String>> + Send>> {
+        let c = self.0.clone();
+        Box::pin(async move {
+            c.request(req)
+                .await
+                .map(|r| r.status().as_u16())
+                .map_err(|e| e.to_string())
+        })
+    }
+}
+
+/// Hosts a secret may be sent to: its pins plus `host_overrides` for its name or provider.
+fn effective_hosts(rec: &SecretRecord, overrides: &BTreeMap<String, Vec<String>>) -> Vec<String> {
+    let mut h = rec.allowed_hosts.clone();
+    if let Some(x) = overrides.get(&rec.name) {
+        h.extend(x.iter().cloned());
+    }
+    if let Some(x) = overrides.get(rec.provider.as_str()) {
+        h.extend(x.iter().cloned());
+    }
+    h
+}
+
+/// Is `host` pinned to any vaulted secret?
+pub fn is_pinned_host(
+    host: &str,
+    secrets: &[SecretRecord],
+    overrides: &BTreeMap<String, Vec<String>>,
+) -> bool {
+    let clean = host.split(':').next().unwrap_or(host);
+    secrets.iter().any(|s| {
+        effective_hosts(s, overrides)
+            .iter()
+            .any(|p| crate::vault::host_matches_pattern(clean, p))
+    })
+}
+
+/// Decompressed UTF-8 text of a response body (gzip/deflate/identity), or `None` when it is
+/// not text, cannot be decoded, or exceeds `cap` bytes. The flag says it was compressed.
+fn decoded_text(headers: &http::HeaderMap, body: &Bytes, cap: usize) -> Option<(String, bool)> {
+    use std::io::Read;
+    let enc = headers
+        .get(http::header::CONTENT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let take = cap as u64 + 1;
+    let raw: Vec<u8> = match enc.as_str() {
+        "" | "identity" => {
+            if body.len() > cap {
+                return None;
+            }
+            return std::str::from_utf8(body).ok().map(|s| (s.to_string(), false));
+        }
+        "gzip" | "x-gzip" => {
+            let mut out = Vec::new();
+            flate2::read::GzDecoder::new(&body[..])
+                .take(take)
+                .read_to_end(&mut out)
+                .ok()?;
+            out
+        }
+        "deflate" => {
+            let mut out = Vec::new();
+            flate2::read::DeflateDecoder::new(&body[..])
+                .take(take)
+                .read_to_end(&mut out)
+                .ok()?;
+            out
+        }
+        _ => return None,
+    };
+    if raw.len() > cap {
+        return None;
+    }
+    String::from_utf8(raw).ok().map(|s| (s, true))
+}
+
+/// Replaces a response body with `text`, dropping any content encoding.
+fn set_text_body(headers: &mut http::HeaderMap, body: &mut Bytes, text: String, was_compressed: bool) {
+    *body = Bytes::from(text);
+    if was_compressed {
+        headers.remove(http::header::CONTENT_ENCODING);
+        headers.remove(http::header::TRANSFER_ENCODING);
+    }
+    if was_compressed || headers.contains_key(http::header::CONTENT_LENGTH) {
+        if let Ok(cl) = http::HeaderValue::from_str(&body.len().to_string()) {
+            headers.insert(http::header::CONTENT_LENGTH, cl);
+        }
+    }
 }
 
 impl BrokerState {
@@ -133,7 +248,303 @@ impl BrokerState {
             kx_preference,
             agents,
             oauth: crate::oauth::OAuthBroker::new()?,
+            alerts: AlertDeduper::default(),
+            taint: TaintTracker::new(),
+            mint_log: parking_lot::Mutex::new(std::collections::VecDeque::new()),
         })
+    }
+
+    /// Sends tripwire alerts (macOS notification, `[alerts] webhook_url`) for `ev`. Alerts for
+    /// the same host, secrets and path go out at most once a minute; test alerts always do.
+    /// Returns `(webhook url used, notification shown)`.
+    pub fn dispatch_tripwire(&self, ev: &WiretapEvent, test: bool) -> (Option<String>, bool) {
+        let alerts = self.policy.read().alerts.clone();
+        let key = format!("{}|{}|{}", ev.host, ev.secrets_used.join(","), ev.path);
+        if !test && !self.alerts.should_send(&key) {
+            return (None, false);
+        }
+        let secrets = self.secrets.read().clone();
+        let payload = payload_for(ev, &secrets, test);
+        let notified = alerts.notify
+            && self.touchid.mode() == TouchIdMode::Native
+            && std::env::var_os("PAROLE_DISABLE_NOTIFICATIONS").is_none()
+            && notify_macos(
+                if test { "Parole tripwire (test)" } else { "Parole tripwire" },
+                &payload.reason,
+            );
+        let webhook = alerts.webhook_url.filter(|u| {
+            post_webhook(UpstreamWebhook(self.upstream_client.clone()), u, &payload)
+        });
+        (webhook, notified)
+    }
+
+    /// `parole tripwire test`: a harmless TRIPWIRE event that goes through the real alert path.
+    pub fn fire_test_tripwire(&self) -> (Option<String>, bool) {
+        let ev = WiretapEvent {
+            timestamp: Utc::now(),
+            verdict: EventVerdict::Tripwire,
+            method: "TEST".into(),
+            host: "parole.test".into(),
+            path: "/tripwire".into(),
+            status_code: 0,
+            latency_ms: 0,
+            secrets_used: Vec::new(),
+            sigv4_signed: false,
+            response_scrubbed: false,
+            reason: "TEST: `parole tripwire test` fired a harmless test alert. No key leaked."
+                .into(),
+            lease_id: None,
+            upstream_kx: None,
+            agent: None,
+        };
+        if let Err(e) = self.audit.append(&ev) {
+            warn!("failed to append audit entry: {}", e);
+        }
+        let _ = self.event_tx.send(ev.clone());
+        self.dispatch_tripwire(&ev, true)
+    }
+
+    /// Records that `client` read a response; taints it if the content was untrusted.
+    #[allow(clippy::too_many_arguments)]
+    fn note_read(
+        &self,
+        client: &Option<String>,
+        policy: &ParolePolicyConfig,
+        method: &str,
+        host: &str,
+        path_and_query: &str,
+        status: u16,
+        content_type: &str,
+        pinned: bool,
+    ) {
+        let Some(what) = classify_read(
+            &policy.taint,
+            method,
+            host,
+            path_and_query,
+            status,
+            content_type,
+            pinned,
+        ) else {
+            return;
+        };
+        let path = path_only(path_and_query);
+        let clean = host.split(':').next().unwrap_or(host).to_string();
+        if let Some(t) = self.taint.mark(client, &clean, &path, &what) {
+            self.emit(WiretapEvent {
+                timestamp: Utc::now(),
+                verdict: EventVerdict::Tainted,
+                method: method.to_string(),
+                host: clean,
+                path,
+                status_code: status,
+                latency_ms: 0,
+                secrets_used: Vec::new(),
+                sigv4_signed: false,
+                response_scrubbed: false,
+                reason: format!(
+                    "Session tainted {}: risky calls now need Touch ID until the session ends or `parole taint clear`",
+                    t.describe()
+                ),
+                lease_id: None,
+                upstream_kx: None,
+                agent: client.clone(),
+            });
+        }
+    }
+
+    /// Phantoms of secrets not pinned to `host` showing up in its response: the fake key is
+    /// out in the world (a committed `.env`, a paste, a public issue). Emits a TRIPWIRE per
+    /// secret; the response itself is passed on (a phantom is worthless).
+    #[allow(clippy::too_many_arguments)]
+    fn check_response_tripwires(
+        &self,
+        client: &Option<String>,
+        overrides: &BTreeMap<String, Vec<String>>,
+        secrets: &[SecretRecord],
+        method: &str,
+        host: &str,
+        path_and_query: &str,
+        status: u16,
+        text: &str,
+    ) {
+        let clean = host.split(':').next().unwrap_or(host);
+        for rec in secrets {
+            if effective_hosts(rec, overrides)
+                .iter()
+                .any(|p| crate::vault::host_matches_pattern(clean, p))
+            {
+                continue;
+            }
+            let sigs = crate::signer::generate_evasion_signatures(&rec.phantom_token);
+            if let Some((enc, _)) = sigs
+                .iter()
+                .find(|(_, sig)| !sig.is_empty() && text.contains(sig.as_str()))
+            {
+                self.emit(WiretapEvent {
+                    timestamp: Utc::now(),
+                    verdict: EventVerdict::Tripwire,
+                    method: method.to_string(),
+                    host: clean.to_string(),
+                    path: path_only(path_and_query),
+                    status_code: status,
+                    latency_ms: 0,
+                    secrets_used: vec![rec.name.clone()],
+                    sigv4_signed: false,
+                    response_scrubbed: false,
+                    reason: format!(
+                        "Tripwire: the phantom of '{}' ({}) appeared in a response from '{}', which it is not pinned to. The fake key (and the file that held it) has probably leaked publicly; rotate the real key",
+                        rec.name, enc, clean
+                    ),
+                    lease_id: None,
+                    upstream_kx: None,
+                    agent: client.clone(),
+                });
+            }
+        }
+    }
+
+    /// Vaults credentials minted in a response from a pinned host and swaps phantoms in.
+    /// Returns the names vaulted. Fails closed: a credential that cannot be vaulted is redacted.
+    #[allow(clippy::too_many_arguments)]
+    fn vault_minted(
+        &self,
+        client: &Option<String>,
+        cfg: &ResponsePolicy,
+        method: &str,
+        host: &str,
+        path_and_query: &str,
+        status: u16,
+        inherit_hosts: Vec<String>,
+        headers: &mut http::HeaderMap,
+        body: &mut Bytes,
+    ) -> Vec<String> {
+        if !cfg.vault_minted_secrets || body.is_empty() {
+            return Vec::new();
+        }
+        let Some((mut text, compressed)) = decoded_text(headers, body, cfg.max_scan_bytes) else {
+            return Vec::new();
+        };
+        let ct = headers
+            .get(http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        let clean = host.split(':').next().unwrap_or(host).to_ascii_lowercase();
+        let mut cands = find_minted(&text, &ct, &clean);
+        if cands.is_empty() {
+            return Vec::new();
+        }
+        // Secret keys first so their access key ids can be paired with them.
+        cands.sort_by_key(|c| match c.aws {
+            Some(AwsRole::SecretAccessKey) => 0,
+            Some(AwsRole::AccessKeyId) => 2,
+            _ => 1,
+        });
+        let hosts = if inherit_hosts.is_empty() {
+            vec![clean.clone()]
+        } else {
+            inherit_hosts
+        };
+
+        let mut log = self.mint_log.lock();
+        while log
+            .front()
+            .map(|t| t.elapsed() > std::time::Duration::from_secs(3600))
+            .unwrap_or(false)
+        {
+            log.pop_front();
+        }
+        let mut vault: Option<Result<VaultStore>> = None;
+        let mut names: Vec<String> = Vec::new();
+        let mut aws_secret_name: Option<String> = None;
+        let short = uuid::Uuid::new_v4().simple().to_string()[..8].to_string();
+        for (i, cand) in cands.iter().enumerate() {
+            let existing = self
+                .secrets
+                .read()
+                .iter()
+                .find(|s| s.real_value == cand.value)
+                .map(|s| (s.name.clone(), s.phantom_token.clone()));
+            let (name, replacement, note) = if let Some((n, ph)) = existing {
+                (n, ph, "already vaulted")
+            } else if i >= MAX_MINTED_PER_RESPONSE || log.len() >= MAX_MINTED_PER_HOUR {
+                (
+                    String::new(),
+                    "[REDACTED_BY_PAROLE]".to_string(),
+                    "redacted (mint cap reached)",
+                )
+            } else {
+                let base = format!("{}_MINTED_{}", cand.base_name, short);
+                let name = if names.contains(&base) {
+                    format!("{}_{}", base, i)
+                } else {
+                    base
+                };
+                let paired = match cand.aws {
+                    Some(AwsRole::AccessKeyId) => aws_secret_name.clone(),
+                    _ => None,
+                };
+                if vault.is_none() {
+                    vault = Some(VaultStore::open(&self.parole_home));
+                }
+                let stored = match vault.as_ref() {
+                    Some(Ok(v)) => v.upsert_secret(&name, &cand.value, Some(hosts.clone()), paired),
+                    Some(Err(e)) => Err(anyhow::anyhow!("{}", e)),
+                    None => Err(anyhow::anyhow!("vault unavailable")),
+                };
+                match stored {
+                    Ok(rec) => {
+                        log.push_back(Instant::now());
+                        if cand.aws == Some(AwsRole::SecretAccessKey) {
+                            aws_secret_name = Some(rec.name.clone());
+                        }
+                        let ph = rec.phantom_token.clone();
+                        self.secrets.write().push(rec);
+                        (name, ph, "vaulted")
+                    }
+                    Err(e) => {
+                        warn!("could not vault minted credential: {}", e);
+                        (
+                            String::new(),
+                            "[REDACTED_BY_PAROLE]".to_string(),
+                            "redacted (vault write failed)",
+                        )
+                    }
+                }
+            };
+            text = replace_value(&text, &cand.value, &replacement);
+            let label = if name.is_empty() {
+                cand.base_name.clone()
+            } else {
+                name.clone()
+            };
+            self.emit(WiretapEvent {
+                timestamp: Utc::now(),
+                verdict: EventVerdict::SecretMinted,
+                method: method.to_string(),
+                host: clean.clone(),
+                path: path_only(path_and_query),
+                status_code: status,
+                latency_ms: 0,
+                secrets_used: if name.is_empty() { Vec::new() } else { vec![name.clone()] },
+                sigv4_signed: false,
+                response_scrubbed: true,
+                reason: format!(
+                    "Newly minted credential ({}) {} as {}, pinned to {:?}; the agent got a phantom",
+                    cand.matched, note, label, hosts
+                ),
+                lease_id: None,
+                upstream_kx: None,
+                agent: client.clone(),
+            });
+            if !name.is_empty() && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        drop(log);
+        set_text_body(headers, body, text, compressed);
+        names
     }
 
     /// Key-exchange group for `host`, probing it if unknown or stale. The first request to a
@@ -201,6 +612,10 @@ impl BrokerState {
     pub fn emit(&self, ev: WiretapEvent) {
         if let Err(e) = self.audit.append(&ev) {
             warn!("failed to append ML-DSA-87 audit entry: {}", e);
+        }
+        if ev.verdict == EventVerdict::Tripwire {
+            let test = ev.method == "TEST";
+            self.dispatch_tripwire(&ev, test);
         }
         let _ = self.event_tx.send(ev);
     }
@@ -832,15 +1247,36 @@ async fn process_l7_request(
             state.emit(WiretapEvent {
                 timestamp: Utc::now(),
                 verdict: EventVerdict::BlockedExfil,
+                method: method.clone(),
+                host: host.clone(),
+                path: path_only(&path_and_query),
+                status_code: 403,
+                latency_ms: started.elapsed().as_millis() as u64,
+                secrets_used: vec![secret_name.clone()],
+                sigv4_signed: false,
+                response_scrubbed: false,
+                reason: reason.clone(),
+                lease_id: None,
+                upstream_kx: None,
+                agent: agent_name.clone(),
+            });
+            // The phantom is a tripwire: it only reaches an unpinned host if the agent (or
+            // whatever read the file holding it) is trying to use it elsewhere.
+            state.emit(WiretapEvent {
+                timestamp: Utc::now(),
+                verdict: EventVerdict::Tripwire,
                 method,
                 host: host.clone(),
                 path: path_only(&path_and_query),
                 status_code: 403,
                 latency_ms: started.elapsed().as_millis() as u64,
-                secrets_used: vec![secret_name],
+                secrets_used: vec![secret_name.clone()],
                 sigv4_signed: false,
                 response_scrubbed: false,
-                reason: reason.clone(),
+                reason: format!(
+                    "Tripwire: the phantom of '{}' was sent ({}) to '{}', which it is not pinned to (blocked). Something is trying to use a key it should not have",
+                    secret_name, encoding_detected, attempted_host
+                ),
                 lease_id: None,
                 upstream_kx: None,
                 agent: agent_name.clone(),
@@ -969,6 +1405,59 @@ async fn process_l7_request(
         (PolicyVerdict::Allow { .. }, Some(t)) => t,
         (v, _) => v,
     };
+    // Taint: after untrusted content, risky calls need Touch ID even if a lease exists. The
+    // taint epoch in the scope keeps leases from before the taint from applying.
+    let pinned = is_pinned_host(&host, &all_secrets, &policy_snapshot.host_overrides);
+    let mut taint_ttl: Option<u64> = None;
+    let l7_verdict = match state.taint.get(&agent_name) {
+        Some(t)
+            if policy_snapshot.taint.enabled
+                && !matches!(l7_verdict, PolicyVerdict::Deny { .. }) =>
+        {
+            match classify_risky(
+                &policy_snapshot.taint,
+                &method,
+                &host,
+                &path_and_query,
+                &secrets_used,
+                pinned,
+                &t,
+            ) {
+                None => l7_verdict,
+                Some(r) => {
+                    let (scope_key, human_prompt, reason, ttl) = match l7_verdict {
+                        PolicyVerdict::RequireTouchId {
+                            scope_key,
+                            human_prompt,
+                            reason,
+                        } => (
+                            format!("taint:{}:{}", t.epoch, scope_key),
+                            format!("{} ({})", human_prompt, t.describe()),
+                            format!("{} (session tainted {})", reason, t.describe()),
+                            policy_snapshot.lease_ttl_secs,
+                        ),
+                        _ => (
+                            format!("taint:{}:{}", t.epoch, r.scope),
+                            format!("{} ({})", r.label, t.describe()),
+                            format!("Risky call while tainted: {} ({})", r.label, t.describe()),
+                            if r.per_action {
+                                policy_snapshot.lease_ttl_secs
+                            } else {
+                                policy_snapshot.taint.approval_ttl_secs
+                            },
+                        ),
+                    };
+                    taint_ttl = Some(ttl);
+                    PolicyVerdict::RequireTouchId {
+                        scope_key,
+                        human_prompt,
+                        reason,
+                    }
+                }
+            }
+        }
+        _ => l7_verdict,
+    };
 
     let mut active_verdict = if secrets_used.is_empty() {
         EventVerdict::AllowedPassthrough
@@ -1016,11 +1505,11 @@ async fn process_l7_request(
                 None => (scope_key, human_prompt),
             };
             // A new host is approved for hours; risky actions only for the short lease.
-            let ttl = if scope_key.contains("egress:host:") {
+            let ttl = taint_ttl.unwrap_or(if scope_key.contains("egress:host:") {
                 policy_snapshot.egress.approval_ttl_secs
             } else {
                 policy_snapshot.lease_ttl_secs
-            };
+            });
             {
                 match state
                     .touchid
@@ -1203,8 +1692,25 @@ async fn process_l7_request(
                 None => verdict_reason,
             };
 
+            let resp_ct = resp
+                .headers()
+                .get(http::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_string();
+
             // Handle WebSocket 101 Switching Protocols bidirectional bridge
             if status == StatusCode::SWITCHING_PROTOCOLS && is_websocket_upgrade {
+                state.note_read(
+                    &agent_name,
+                    &policy_snapshot,
+                    &method,
+                    &host,
+                    &path_and_query,
+                    status.as_u16(),
+                    &resp_ct,
+                    pinned,
+                );
                 let mut resp_headers = resp.headers().clone();
                 let mut empty = Bytes::new();
                 let scrubbed = scrub_response(&mut resp_headers, &mut empty, &all_secrets);
@@ -1256,6 +1762,16 @@ async fn process_l7_request(
 
             // Step 4A: Zero-stall line-by-line streaming scrubber for SSE (`text/event-stream`)
             if is_sse && !has_compression {
+                state.note_read(
+                    &agent_name,
+                    &policy_snapshot,
+                    &method,
+                    &host,
+                    &path_and_query,
+                    status.as_u16(),
+                    &resp_ct,
+                    pinned,
+                );
                 let mut empty = Bytes::new();
                 let hdr_scrubbed =
                     scrub_response(&mut resp_headers, &mut empty, &all_secrets);
@@ -1301,7 +1817,63 @@ async fn process_l7_request(
                 }
             };
 
-            let scrubbed = scrub_response(&mut resp_headers, &mut resp_body, &all_secrets);
+            let mut scrubbed = scrub_response(&mut resp_headers, &mut resp_body, &all_secrets);
+
+            // Credentials minted by a pinned host: vault them, give the agent phantoms.
+            if pinned {
+                let mut inherit: Vec<String> = Vec::new();
+                for s in secrets_snapshot.iter().filter(|s| secrets_used.contains(&s.name)) {
+                    for h in effective_hosts(s, &policy_snapshot.host_overrides) {
+                        if !inherit.contains(&h) {
+                            inherit.push(h);
+                        }
+                    }
+                }
+                let minted = state.vault_minted(
+                    &agent_name,
+                    &policy_snapshot.responses,
+                    &method,
+                    &host,
+                    &path_and_query,
+                    status.as_u16(),
+                    inherit,
+                    &mut resp_headers,
+                    &mut resp_body,
+                );
+                if !minted.is_empty() {
+                    scrubbed = true;
+                }
+            }
+            if !all_secrets.is_empty() && !resp_body.is_empty() {
+                // Phantoms in a response from a host they are not pinned to: the fake key is
+                // out in the world. (Each secret is checked against its own pins.)
+                if let Some((text, _)) =
+                    decoded_text(&resp_headers, &resp_body, MAX_REQUEST_BODY_BYTES)
+                {
+                    state.check_response_tripwires(
+                        &agent_name,
+                        &policy_snapshot.host_overrides,
+                        &all_secrets,
+                        &method,
+                        &host,
+                        &path_and_query,
+                        status.as_u16(),
+                        &text,
+                    );
+                }
+            }
+            if !resp_body.is_empty() {
+                state.note_read(
+                    &agent_name,
+                    &policy_snapshot,
+                    &method,
+                    &host,
+                    &path_and_query,
+                    status.as_u16(),
+                    &resp_ct,
+                    pinned,
+                );
+            }
 
             state.emit(WiretapEvent {
                 timestamp: Utc::now(),
