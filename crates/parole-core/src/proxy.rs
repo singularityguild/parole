@@ -1,3 +1,6 @@
+use crate::agents::{
+    is_forbidden_remote_host, is_forbidden_remote_ip, AgentIdentity, AgentRegistry, AuthOutcome,
+};
 use crate::audit::AuditLedger;
 use crate::events::{EventVerdict, WiretapEvent};
 use crate::policy::{
@@ -10,7 +13,7 @@ use crate::signer::{
     inspect_and_inject_request_with, scrub_response, scrub_text_slice, CredentialTransform,
 };
 use crate::tls::MitmCertificateAuthority;
-use crate::touchid::{TouchIdGate, TouchIdOutcome};
+use crate::touchid::{ScopedApproval, TouchIdGate};
 use crate::vault::{SecretRecord, VaultStore};
 use anyhow::{Context, Result};
 use bytes::Bytes;
@@ -29,7 +32,7 @@ use rustls::pki_types::CertificateDer;
 use rustls::RootCertStore;
 use std::collections::BTreeMap;
 use std::convert::Infallible;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -65,6 +68,8 @@ pub struct BrokerState {
     /// Key exchange each upstream host negotiates (see `pq.rs`)
     pub pq_hosts: PqHostCache,
     pq_probe_roots: Arc<RootCertStore>,
+    /// Remote agents allowed on authenticated remote listeners (`agents.rs`)
+    pub agents: AgentRegistry,
 }
 
 impl BrokerState {
@@ -102,6 +107,7 @@ impl BrokerState {
 
         let upstream_client = Client::builder(TokioExecutor::new()).build(https);
         let audit = AuditLedger::open(&parole_home)?;
+        let agents = AgentRegistry::load(&parole_home);
         let (event_tx, _) = broadcast::channel(1024);
 
         Ok(Self {
@@ -118,6 +124,7 @@ impl BrokerState {
             dns_overrides: RwLock::new(BTreeMap::new()),
             pq_hosts: PqHostCache::new(),
             pq_probe_roots,
+            agents,
         })
     }
 
@@ -154,6 +161,7 @@ impl BrokerState {
                         ),
                         lease_id: None,
                         upstream_kx: Some(to),
+                        agent: None,
                     });
                 }
             };
@@ -175,6 +183,7 @@ impl BrokerState {
         let count = loaded.len();
         *self.secrets.write() = loaded;
         *self.policy.write() = ParolePolicyConfig::load_merged(&self.parole_home, project_config);
+        self.agents.reload();
         Ok(count)
     }
 
@@ -188,19 +197,78 @@ impl BrokerState {
     }
 }
 
+/// Who is on the other end of a proxy connection.
+#[derive(Clone)]
+struct ClientCtx {
+    /// Port of the listener the request arrived on (self-loop protection)
+    local_port: u16,
+    /// Address of a remote listener (self-loop protection for non-loopback binds)
+    local_ip: Option<IpAddr>,
+    /// Authenticated remote agent; `None` on the loopback listener
+    agent: Option<Arc<AgentIdentity>>,
+}
+
+impl ClientCtx {
+    fn agent_name(&self) -> Option<String> {
+        self.agent.as_ref().map(|a| a.name.clone())
+    }
+}
+
+/// The local (loopback) listener: no client authentication, exactly as before remote agents.
 pub async fn serve_proxy_listener(
     listener: TcpListener,
     state: Arc<BrokerState>,
-    mut shutdown_rx: broadcast::Receiver<()>,
+    shutdown_rx: broadcast::Receiver<()>,
 ) -> Result<()> {
-    let local_port = listener.local_addr().ok().map(|a| a.port()).unwrap_or(0);
+    serve_listener(listener, state, shutdown_rx, false).await
+}
+
+/// An authenticated listener for remote agents (containers, VMs, other machines). Every
+/// CONNECT and plain-HTTP request must carry `Proxy-Authorization: Basic
+/// base64(<agent>:<token>)` for an agent in `vault/agent_tokens.json`; anything else gets
+/// `407`. Refuses to start when no agent exists.
+pub async fn serve_remote_proxy_listener(
+    listener: TcpListener,
+    state: Arc<BrokerState>,
+    shutdown_rx: broadcast::Receiver<()>,
+) -> Result<()> {
+    if state.agents.is_empty() {
+        anyhow::bail!(
+            "refusing to start a remote listener without agent tokens; create one with `parole agents add <name>`"
+        );
+    }
+    serve_listener(listener, state, shutdown_rx, true).await
+}
+
+fn proxy_auth_required() -> Response<ProxyBody> {
+    let mut resp = json_error_response(
+        StatusCode::PROXY_AUTHENTICATION_REQUIRED,
+        "parole_proxy_auth_required",
+        "This Parole listener requires Proxy-Authorization: Basic <agent>:<token> (see `parole agents env`)",
+    );
+    resp.headers_mut().insert(
+        http::header::PROXY_AUTHENTICATE,
+        http::HeaderValue::from_static("Basic realm=\"parole\""),
+    );
+    resp
+}
+
+async fn serve_listener(
+    listener: TcpListener,
+    state: Arc<BrokerState>,
+    mut shutdown_rx: broadcast::Receiver<()>,
+    remote: bool,
+) -> Result<()> {
+    let local = listener.local_addr().ok();
+    let local_port = local.map(|a| a.port()).unwrap_or(0);
+    let local_ip = if remote { local.map(|a| a.ip()) } else { None };
     loop {
         tokio::select! {
             _ = shutdown_rx.recv() => {
                 break;
             }
             accept_res = listener.accept() => {
-                let (stream, _peer) = match accept_res {
+                let (stream, peer) = match accept_res {
                     Ok(v) => v,
                     Err(e) => {
                         warn!("proxy accept error: {}", e);
@@ -212,7 +280,31 @@ pub async fn serve_proxy_listener(
                     let io = TokioIo::new(stream);
                     let svc = service_fn(move |req: Request<Incoming>| {
                         let st_inner = st.clone();
-                        async move { handle_outer_proxy_request(req, st_inner, local_port).await }
+                        async move {
+                            let mut ctx = ClientCtx { local_port, local_ip, agent: None };
+                            if remote {
+                                let auth = req.headers().get(http::header::PROXY_AUTHORIZATION);
+                                match st_inner.agents.authenticate(auth, peer.ip()) {
+                                    AuthOutcome::Authenticated(id) => ctx.agent = Some(id),
+                                    AuthOutcome::RateLimited => {
+                                        return Ok(json_error_response(
+                                            StatusCode::TOO_MANY_REQUESTS,
+                                            "parole_auth_rate_limited",
+                                            "Too many failed proxy authentications from this address; try again later",
+                                        ));
+                                    }
+                                    AuthOutcome::Invalid => {
+                                        warn!(
+                                            "remote proxy: rejected invalid agent credentials from {}",
+                                            peer.ip()
+                                        );
+                                        return Ok(proxy_auth_required());
+                                    }
+                                    AuthOutcome::Missing => return Ok(proxy_auth_required()),
+                                }
+                            }
+                            handle_outer_proxy_request(req, st_inner, ctx).await
+                        }
                     });
                     if let Err(err) = hyper::server::conn::http1::Builder::new()
                         .preserve_header_case(true)
@@ -230,7 +322,8 @@ pub async fn serve_proxy_listener(
     Ok(())
 }
 
-fn targets_own_listener(authority: &str, local_port: u16) -> bool {
+fn targets_own_listener(authority: &str, ctx: &ClientCtx) -> bool {
+    let local_port = ctx.local_port;
     if local_port == 0 {
         return false;
     }
@@ -238,15 +331,31 @@ fn targets_own_listener(authority: &str, local_port: u16) -> bool {
     let expected_suffix = format!(":{}", local_port);
     if let Some(host_part) = lower.strip_suffix(&expected_suffix) {
         matches!(host_part, "127.0.0.1" | "localhost" | "[::1]" | "::1" | "0.0.0.0")
+            || ctx
+                .local_ip
+                .map(|ip| host_part.trim_start_matches('[').trim_end_matches(']') == ip.to_string())
+                .unwrap_or(false)
     } else {
         false
+    }
+}
+
+/// Host part of `host[:port]` / `[v6]:port`.
+fn authority_host(authority: &str) -> &str {
+    let a = authority.trim();
+    if let Some(rest) = a.strip_prefix('[') {
+        return rest.split(']').next().unwrap_or(rest);
+    }
+    match a.rsplit_once(':') {
+        Some((h, p)) if !h.contains(':') && p.chars().all(|c| c.is_ascii_digit()) => h,
+        _ => a,
     }
 }
 
 async fn handle_outer_proxy_request(
     req: Request<Incoming>,
     state: Arc<BrokerState>,
-    local_port: u16,
+    ctx: ClientCtx,
 ) -> Result<Response<ProxyBody>, hyper::Error> {
     if req.method() == Method::CONNECT {
         let authority = req
@@ -263,7 +372,7 @@ async fn handle_outer_proxy_request(
             ));
         }
 
-        if targets_own_listener(&authority, local_port) {
+        if targets_own_listener(&authority, &ctx) {
             return Ok(json_error_response(
                 StatusCode::BAD_REQUEST,
                 "parole_self_loop_blocked",
@@ -271,10 +380,14 @@ async fn handle_outer_proxy_request(
             ));
         }
 
+        if ctx.agent.is_some() && is_forbidden_remote_host(authority_host(&authority)) {
+            return Ok(remote_destination_denied(&state, &ctx, "CONNECT", &authority));
+        }
+
         tokio::spawn(async move {
             match hyper::upgrade::on(req).await {
                 Ok(upgraded) => {
-                    if let Err(e) = serve_mitm_tunnel(upgraded, authority, state, local_port).await {
+                    if let Err(e) = serve_mitm_tunnel(upgraded, authority, state, ctx).await {
                         debug!("MITM tunnel finished: {}", e);
                     }
                 }
@@ -305,7 +418,7 @@ async fn handle_outer_proxy_request(
     // RFC 9110 §7.1: HTTP/1.1 forward-proxy requests MUST use absolute-form (`GET http://host/path`)
     // or `CONNECT`. Rejecting origin-form (`GET /path`) also blocks browser DNS-rebinding attacks
     // against `127.0.0.1:<proxy_port>` and prevents recursive self-proxying.
-    if is_origin_form || authority.is_empty() || targets_own_listener(&authority, local_port) {
+    if is_origin_form || authority.is_empty() || targets_own_listener(&authority, &ctx) {
         if req.method() == Method::GET && req.uri().path() == "/health" {
             let body = Bytes::from_static(br#"{"status":"ok","service":"paroled"}"#);
             return Ok(Response::builder()
@@ -321,14 +434,68 @@ async fn handle_outer_proxy_request(
         ));
     }
 
-    Ok(process_l7_request(req, &scheme, &authority, state, local_port).await)
+    Ok(process_l7_request(req, &scheme, &authority, state, ctx).await)
 }
+
+/// Remote agents never reach the host's loopback, link-local or unspecified addresses
+/// through the proxy (the local listener on loopback is unauthenticated).
+fn remote_destination_denied(
+    state: &Arc<BrokerState>,
+    ctx: &ClientCtx,
+    method: &str,
+    host: &str,
+) -> Response<ProxyBody> {
+    let reason = format!(
+        "Remote agent '{}' may not reach loopback, link-local or unspecified address '{}' through Parole",
+        ctx.agent_name().unwrap_or_default(),
+        host
+    );
+    state.emit(WiretapEvent {
+        timestamp: Utc::now(),
+        verdict: EventVerdict::BlockedPolicy,
+        method: method.to_string(),
+        host: host.to_string(),
+        path: String::new(),
+        status_code: 403,
+        latency_ms: 0,
+        secrets_used: Vec::new(),
+        sigv4_signed: false,
+        response_scrubbed: false,
+        reason: reason.clone(),
+        lease_id: None,
+        upstream_kx: None,
+        agent: ctx.agent_name(),
+    });
+    json_error_response(StatusCode::FORBIDDEN, "parole_remote_destination_denied", &reason)
+}
+
+/// Resolves `host` and reports whether any address is forbidden for remote agents. Hosts
+/// with a configured DNS override (tests, `parole demo`) are trusted as configured.
+async fn remote_host_resolves_forbidden(state: &Arc<BrokerState>, host: &str, port: u16) -> bool {
+    let clean = authority_host(host).to_ascii_lowercase();
+    if is_forbidden_remote_host(&clean) {
+        return true;
+    }
+    if state.dns_overrides.read().contains_key(&clean) {
+        return false;
+    }
+    if clean.parse::<IpAddr>().is_ok() {
+        return false;
+    }
+    let resolved = tokio::net::lookup_host(format!("{}:{}", clean, port)).await;
+    match resolved {
+        Ok(mut addrs) => addrs.any(|a| is_forbidden_remote_ip(a.ip())),
+        // Unresolvable: the upstream request fails on its own.
+        Err(_) => false,
+    }
+}
+
 
 async fn serve_mitm_tunnel(
     upgraded: hyper::upgrade::Upgraded,
     authority: String,
     state: Arc<BrokerState>,
-    local_port: u16,
+    ctx: ClientCtx,
 ) -> Result<()> {
     let host_only = authority.split(':').next().unwrap_or(&authority);
     let server_cfg = state.ca.server_config_for_host(host_only)?;
@@ -344,9 +511,8 @@ async fn serve_mitm_tunnel(
     let svc = service_fn(move |req: Request<Incoming>| {
         let st = state.clone();
         let auth = auth_clone.clone();
-        async move {
-            Ok::<_, hyper::Error>(process_l7_request(req, "https", &auth, st, local_port).await)
-        }
+        let c = ctx.clone();
+        async move { Ok::<_, hyper::Error>(process_l7_request(req, "https", &auth, st, c).await) }
     });
 
     hyper_util::server::conn::auto::Builder::new(TokioExecutor::new())
@@ -362,9 +528,10 @@ async fn process_l7_request(
     scheme: &str,
     tunnel_authority: &str,
     state: Arc<BrokerState>,
-    local_port: u16,
+    ctx: ClientCtx,
 ) -> Response<ProxyBody> {
     let started = Instant::now();
+    let agent_name = ctx.agent_name();
     let method = req.method().as_str().to_string();
     let host = if !tunnel_authority.is_empty() {
         tunnel_authority.to_string()
@@ -424,8 +591,86 @@ async fn process_l7_request(
         }
     };
 
-    let secrets_snapshot = state.secrets.read().clone();
-    let policy_snapshot = state.policy.read().clone();
+    // Every vaulted secret is still scrubbed from responses; a remote agent can only have
+    // its permitted subset injected.
+    let all_secrets = state.secrets.read().clone();
+    let mut policy_snapshot = state.policy.read().clone();
+    let (secrets_snapshot, denied_secrets): (Vec<SecretRecord>, Vec<SecretRecord>) =
+        match &ctx.agent {
+            Some(agent) => all_secrets
+                .iter()
+                .cloned()
+                .partition(|s| agent.permits_secret(&s.name)),
+            None => (all_secrets.clone(), Vec::new()),
+        };
+
+    if let Some(agent) = &ctx.agent {
+        // A per-agent egress mode can only tighten the global one.
+        if let Some(m) = agent.egress_mode {
+            if crate::policy::egress_rank(m) > crate::policy::egress_rank(policy_snapshot.egress.mode)
+            {
+                policy_snapshot.egress.mode = m;
+            }
+        }
+
+        let default_port = if scheme == "https" { 443 } else { 80 };
+        let port = host
+            .rsplit_once(':')
+            .and_then(|(_, p)| p.parse::<u16>().ok())
+            .unwrap_or(default_port);
+        if remote_host_resolves_forbidden(&state, &host, port).await {
+            return remote_destination_denied(&state, &ctx, &method, &host);
+        }
+
+        // Detect phantoms of secrets this agent may not use, in every encoding the
+        // exfiltration scanner knows, by scanning copies with those secrets pinned to no host.
+        if !denied_secrets.is_empty() {
+            let mut probe_pq = path_and_query.clone();
+            let mut probe_headers = headers.clone();
+            let mut probe_body = body.clone();
+            let mut unpinned = denied_secrets.clone();
+            for s in unpinned.iter_mut() {
+                s.allowed_hosts.clear();
+            }
+            let hit = inspect_and_inject_request_with(
+                &method,
+                &host,
+                &mut probe_pq,
+                &mut probe_headers,
+                &mut probe_body,
+                &unpinned,
+                &BTreeMap::new(),
+                &policy_snapshot.injection,
+            );
+            if let Ok(CredentialTransform::ExfiltrationBlocked { secret_name, .. }) = hit {
+                let reason = format!(
+                    "Remote agent '{}' is not permitted to use secret '{}'",
+                    agent.name, secret_name
+                );
+                state.emit(WiretapEvent {
+                    timestamp: Utc::now(),
+                    verdict: EventVerdict::BlockedPolicy,
+                    method,
+                    host: host.clone(),
+                    path: path_only(&path_and_query),
+                    status_code: 403,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    secrets_used: vec![secret_name],
+                    sigv4_signed: false,
+                    response_scrubbed: false,
+                    reason: reason.clone(),
+                    lease_id: None,
+                    upstream_kx: None,
+                    agent: agent_name.clone(),
+                });
+                return json_error_response(
+                    StatusCode::FORBIDDEN,
+                    "parole_secret_not_permitted",
+                    &reason,
+                );
+            }
+        }
+    }
 
     // Step 1: Credential inspection, multi-encoding exfil scan, & SigV4 / Basic / Bearer injection
     let transform = match inspect_and_inject_request_with(
@@ -475,6 +720,7 @@ async fn process_l7_request(
                 reason: reason.clone(),
                 lease_id: None,
                 upstream_kx: None,
+                agent: agent_name.clone(),
             });
             return json_error_response(
                 StatusCode::FORBIDDEN,
@@ -569,6 +815,7 @@ async fn process_l7_request(
                 reason: reason.clone(),
                 lease_id: None,
                 upstream_kx: None,
+                agent: agent_name.clone(),
             });
             return json_error_response(StatusCode::FORBIDDEN, "parole_policy_denied", &reason);
         }
@@ -577,30 +824,41 @@ async fn process_l7_request(
             human_prompt,
             reason,
         } => {
-            if let Some(existing) = state.leases.find_active(&scope_key) {
-                active_verdict = EventVerdict::AllowedLease;
-                active_lease_id = Some(existing.id.clone());
-                verdict_reason = format!("Covered by active capability lease #{}", existing.id);
+            // Leases from one client never cover another: a Touch ID approval for the local
+            // agent must not authorise a remote one, and vice versa.
+            let (scope_key, human_prompt) = match &ctx.agent {
+                Some(a) => (
+                    format!("agent:{}|{}", a.name, scope_key),
+                    format!("[remote agent '{}'] {}", a.name, human_prompt),
+                ),
+                None => (scope_key, human_prompt),
+            };
+            // A new host is approved for hours; risky actions only for the short lease.
+            let ttl = if scope_key.contains("egress:host:") {
+                policy_snapshot.egress.approval_ttl_secs
             } else {
+                policy_snapshot.lease_ttl_secs
+            };
+            {
                 match state
                     .touchid
-                    .prompt(&human_prompt, policy_snapshot.lease_ttl_secs)
+                    .prompt_for_scope(&scope_key, &human_prompt, ttl, &state.leases)
                     .await
                 {
-                    TouchIdOutcome::Approved => {
-                        let lease = state.leases.grant(
-                            scope_key,
-                            human_prompt.clone(),
-                            policy_snapshot.lease_ttl_secs,
-                        );
+                    ScopedApproval::Existing(existing) => {
+                        active_verdict = EventVerdict::AllowedLease;
+                        active_lease_id = Some(existing.id.clone());
+                        verdict_reason = format!("Covered by active capability lease #{}", existing.id);
+                    }
+                    ScopedApproval::Granted(lease) => {
                         active_verdict = EventVerdict::ApprovedTouchId;
                         active_lease_id = Some(lease.id.clone());
                         verdict_reason = format!(
                             "Approved via TouchID (minted {}s lease #{})",
-                            policy_snapshot.lease_ttl_secs, lease.id
+                            ttl, lease.id
                         );
                     }
-                    TouchIdOutcome::Denied => {
+                    ScopedApproval::Denied => {
                         let msg = format!("TouchID approval denied: {}", reason);
                         state.emit(WiretapEvent {
                             timestamp: Utc::now(),
@@ -616,6 +874,7 @@ async fn process_l7_request(
                             reason: msg.clone(),
                             lease_id: None,
                             upstream_kx: None,
+                            agent: agent_name.clone(),
                         });
                         return json_error_response(
                             StatusCode::FORBIDDEN,
@@ -623,7 +882,7 @@ async fn process_l7_request(
                             &msg,
                         );
                     }
-                    TouchIdOutcome::Unavailable => {
+                    ScopedApproval::Unavailable => {
                         let msg = format!(
                             "TouchID hardware/session unavailable — failing closed for high-risk action: {}",
                             reason
@@ -642,6 +901,7 @@ async fn process_l7_request(
                             reason: msg.clone(),
                             lease_id: None,
                             upstream_kx: None,
+                            agent: agent_name.clone(),
                         });
                         return json_error_response(
                             StatusCode::FORBIDDEN,
@@ -655,7 +915,7 @@ async fn process_l7_request(
     }
 
     // Step 3: Forward upstream
-    if targets_own_listener(&host, local_port) {
+    if targets_own_listener(&host, &ctx) {
         return json_error_response(
             StatusCode::BAD_REQUEST,
             "parole_self_loop_blocked",
@@ -740,7 +1000,7 @@ async fn process_l7_request(
             if status == StatusCode::SWITCHING_PROTOCOLS && is_websocket_upgrade {
                 let mut resp_headers = resp.headers().clone();
                 let mut empty = Bytes::new();
-                let scrubbed = scrub_response(&mut resp_headers, &mut empty, &secrets_snapshot);
+                let scrubbed = scrub_response(&mut resp_headers, &mut empty, &all_secrets);
 
                 if let Some(client_upg_fut) = client_upgrade {
                     let upstream_upg_fut = hyper::upgrade::on(&mut resp);
@@ -769,6 +1029,7 @@ async fn process_l7_request(
                     reason: format!("{} (WebSocket upgraded)", verdict_reason),
                     lease_id: active_lease_id,
                     upstream_kx: upstream_kx.clone(),
+                    agent: agent_name.clone(),
                 });
 
                 let mut out = Response::builder().status(status);
@@ -790,7 +1051,7 @@ async fn process_l7_request(
             if is_sse && !has_compression {
                 let mut empty = Bytes::new();
                 let hdr_scrubbed =
-                    scrub_response(&mut resp_headers, &mut empty, &secrets_snapshot);
+                    scrub_response(&mut resp_headers, &mut empty, &all_secrets);
 
                 state.emit(WiretapEvent {
                     timestamp: Utc::now(),
@@ -806,10 +1067,11 @@ async fn process_l7_request(
                     reason: format!("{} (SSE stream)", verdict_reason),
                     lease_id: active_lease_id,
                     upstream_kx: upstream_kx.clone(),
+                    agent: agent_name.clone(),
                 });
 
                 let stream_body =
-                    build_sse_scrubbing_stream(resp.into_body(), secrets_snapshot);
+                    build_sse_scrubbing_stream(resp.into_body(), all_secrets);
                 let mut out = Response::builder().status(status);
                 if let Some(hm) = out.headers_mut() {
                     *hm = resp_headers;
@@ -832,7 +1094,7 @@ async fn process_l7_request(
                 }
             };
 
-            let scrubbed = scrub_response(&mut resp_headers, &mut resp_body, &secrets_snapshot);
+            let scrubbed = scrub_response(&mut resp_headers, &mut resp_body, &all_secrets);
 
             state.emit(WiretapEvent {
                 timestamp: Utc::now(),
@@ -848,6 +1110,7 @@ async fn process_l7_request(
                 reason: verdict_reason,
                 lease_id: active_lease_id,
                 upstream_kx: upstream_kx.clone(),
+                agent: agent_name.clone(),
             });
 
             let mut out = Response::builder().status(status);
@@ -871,6 +1134,7 @@ async fn process_l7_request(
                 reason: format!("Upstream connection failed: {}", e),
                 lease_id: active_lease_id,
                 upstream_kx: upstream_kx.clone(),
+                agent: agent_name.clone(),
             });
             json_error_response(StatusCode::BAD_GATEWAY, "parole_upstream_error", &e.to_string())
         }

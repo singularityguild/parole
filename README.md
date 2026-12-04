@@ -47,6 +47,53 @@ parole audit verify
 
 ---
 
+## Keep Your Secrets Where They Are
+
+Already using 1Password, Infisical, Doppler, Bitwarden Secrets Manager or HashiCorp Vault? Keep it as the source of truth. Parole reads the value once with that tool's own CLI, keeps a copy in its vault, and the agent still gets only a phantom.
+
+```bash
+# One secret, from any store (the value is never printed)
+parole set OPENAI_API_KEY --from op://Private/OpenAI/credential
+parole set STRIPE_SECRET_KEY --from infisical:STRIPE_KEY@prod/backend
+parole set RESEND_API_KEY --from doppler:RESEND_API_KEY@web/prd
+parole set LINEAR_API_KEY --from bws:be8e0ad8-d545-4017-a55a-b02f014d4158
+parole set DB_PASSWORD --from 'vault:secret/myapp#db_password' --host db.internal
+parole set CI_TOKEN --from env:CI_TOKEN --host api.example.com
+parole set LEGACY_TOKEN --from 'cmd:security find-generic-password -s legacy -w' --host legacy.example.com
+
+# Everything in an item / environment / project (names shown first; --dry-run writes nothing)
+parole import --from op --item op://Dev/Stripe --prefix STRIPE_
+parole import --from infisical --env prod --path /backend
+parole import --from doppler --project web --env prd --host-map SENTRY_TOKEN=sentry.io
+parole import --from bws --project <project-id>
+parole import --from dotenv:../old-app/.env
+
+# A .env full of 1Password references (op://…) works too
+parole init --from op
+
+# After rotating a key at the source
+parole refresh            # or: parole refresh STRIPE_SECRET_KEY
+```
+
+Tools run with an argument list (no shell, except `cmd:`), with a 10-second timeout (`PAROLE_SOURCE_TIMEOUT_SECS`) and a 64 KB cap; only stdout is read. The source reference (never the value) is stored inside the encrypted vault, so `parole refresh` can re-read it and a sandboxed agent cannot rewrite it. Parole keeps its own copy: until you run `parole refresh`, a key revoked at the source still works through the proxy, and one rotated at the source fails.
+## Agent Tooling: `check`, `doctor`, `setup`, `mcp-serve`
+
+```bash
+parole check                 # scan the current directory for leaked keys
+parole check --agents        # scan Claude Code, Codex, Gemini, Cursor and opencode transcripts
+parole doctor                # pass/warn/fail checks and a grade: unsafe / basic / protected / hardened
+parole setup claude          # print how to wire a client to Parole (claude, codex, gemini, opencode, cursor, windsurf)
+parole setup claude --shell  # typing `claude` now starts it under `parole run` (undo: --remove)
+parole setup cursor --mcp    # register Parole's MCP server in the client's config (merged, backup kept)
+```
+
+- **`parole check [PATHS…] [--agents] [--json]`** looks for every vaulted key in every encoding the proxy blocks (raw, hex, percent-encoded, base64/base64url at all three alignments) and for provider key shapes (Anthropic, OpenAI, GitHub, AWS access key + nearby secret, Stripe live, Slack, Google, PEM private keys, high-entropy `*_KEY`/`*_TOKEN`/`*_SECRET` assignments). It reports file, line, secret name or key shape, encoding and a preview such as `sk-ant…(108 chars)`, **never the value**. Phantoms are ignored. It skips `.git`, `target`, `node_modules` and files over 50 MB, and exits 1 if anything is found. Inside `parole run` the vault is hidden, so only key shapes are checked.
+- **`parole doctor [--json] [--fast]`** checks the vault, unvaulted keys in `./.env*` (names only), a trusted `parole.toml`, the daemon and egress mode, the sandbox, the MITM CA (and whether macOS trusts it), whether this shell is inside `parole run`, the audit ledger, and agent transcripts (`--fast` skips that scan). Every problem comes with the command that fixes it.
+- **`parole setup <client>`** prints what to do; `--mcp` registers `parole mcp-serve` (`claude mcp add` when the CLI is installed, else `.mcp.json`; `~/.cursor/mcp.json`, `~/.codeium/windsurf/mcp_config.json`, `~/.codex/config.toml`, `~/.gemini/settings.json`, `~/.config/opencode/opencode.json`), keeping other entries and writing `<file>.parole-bak` first; `--shell` adds a marked block to `~/.zshrc` or `~/.bashrc`; `--print` shows the snippets without writing. GUI IDEs (Cursor, Windsurf) are launched with `parole run --no-sandbox -- <app>`: they get the proxy and fake keys, **not** the sandbox. Claude Code users can also install the plugin: `/plugin marketplace add singularityguild/parole-plugin`.
+- **`parole mcp-serve`** is a stdio MCP server (protocol 2025-06-18) whose tools return no key values: `parole_status`, `parole_list_secrets` (names, providers, pinned hosts, phantom state of `.env`), `parole_doctor`, `parole_check`, and `parole_explain`, which turns a blocked request into an explanation and the command the *user* can run (for example `parole egress allow <host>`). No tool changes any setting.
+
+---
+
 ## What It Stops (and What It Doesn't)
 
 Read [THREAT_MODEL.md](THREAT_MODEL.md) before relying on `parole`. Every claim below is tested against real tools (`curl`, `git`, `python3`, `node`, `osascript`) inside a real Seatbelt sandbox by `scripts/attack-suite.sh` and `cargo test`:
@@ -62,6 +109,29 @@ scripts/attack-suite.sh            # 30+ live sandbox checks on macOS (OFFLINE=1
 scripts/attack-suite-linux.sh      # 40+ live checks on Linux (CONTROL=1 reruns them unsandboxed)
 parole demo                        # 8-stage interactive attack + Touch ID showcase
 ```
+
+---
+
+## Remote & Container Agents (`parole agents`, `parole docker`)
+
+Agents that run in a container, a VM or on another machine can use the same broker over an authenticated listener. They get phantoms and a per-agent token; real keys stay on this machine.
+
+```bash
+# Run a container through Parole (temporary agent, removed when the container exits)
+parole docker --image node:22 -- npm test
+parole docker --secrets OPENAI_API_KEY -- --rm -it -v "$PWD":/work -w /work python:3.13 bash
+
+# Named agents for CI runners, VMs or other machines
+parole agents add ci --secrets OPENAI_API_KEY,GITHUB_TOKEN --egress allowlist   # prints the token once
+parole daemon --listen 10.8.0.1:47111          # or [remote] listen = "10.8.0.1:47111" in ~/.parole/parole.toml
+PAROLE_AGENT_TOKEN=pagt_… parole agents env ci --host 10.8.0.1   # HTTPS_PROXY with credentials, CA vars, phantoms
+parole agents list                              # name, created, last used, restrictions
+parole agents rm ci                             # token stops working immediately
+```
+
+- Every request on the remote listener needs `Proxy-Authorization: Basic <agent>:<token>`; anything else gets `407`. Tokens are 256-bit, shown once, stored only as SHA-384 hashes in `vault/agent_tokens.json` (`0600`), checked in constant time, with failed attempts rate-limited per IP. The daemon will not start a remote listener without at least one agent.
+- Per agent: which secrets it may use (others are refused with `403`), an egress mode that can only be stricter than the global one, Touch ID prompts and leases that name and belong to that agent, and an `agent` field on every audit/wiretap event. Remote agents cannot reach the host's loopback or cloud-metadata addresses through the proxy. The loopback listener used by `parole run` works exactly as before, with no authentication.
+- `parole docker` adds `--cap-drop ALL --security-opt no-new-privileges`, mounts the CA read-only, and passes the proxy settings and phantoms through a temporary `0600` env file. **On a Linux Docker host** the container joins an `--internal` network (`parole-net`) whose only way out is Parole's listener on the network gateway. **With `--no-lockdown` or on Docker Desktop (macOS/Windows), direct egress is not blocked** and `parole docker` says so every run; on Docker Desktop the container can also reach the Mac's loopback, including Parole's unauthenticated local listener. See [THREAT_MODEL.md](THREAT_MODEL.md#remote-and-container-agents).
 
 ---
 

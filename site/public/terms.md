@@ -10,6 +10,7 @@ Checkout is run by Onelink, part of Stripe, which resells the licence as merchan
 ## What you get
 - A licence key for Parole for Mac, for your personal or work use, on Macs you use. It doesn't expire.
 - Updates for the current major version (1.x).
+- You can use the app free for 48 hours before buying. After that, its views need a licence; Parole keeps protecting your keys either way.
 - The licence is for you. Please don't share or resell the key.
 
 The Parole CLI is open source and covered by its own licence (MIT or Apache-2.0). These terms are only about the paid app.

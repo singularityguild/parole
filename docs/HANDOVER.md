@@ -1,6 +1,6 @@
 # Parole — Project State & Agent Handover Guide
 
-**Last updated:** 3 December 2026
+**Last updated:** 4 December 2026
 **Local path:** `/Users/singularityguild/code/parole`
 **Git remote:** `https://github.com/singularityguild/parole.git` (currently **private**, `main` at `fbd3252`)
 **`crates.io` status:** **Claimed & owned by the maintainer** (`parole` `v0.0.1` and `parole-core` `v0.0.1` live as minimal 860-byte reservation crates so no source code is exposed prior to public launch).
@@ -16,13 +16,35 @@
   - **`Parole.app` for macOS (`macos-app/`):** Native SwiftUI Menu Bar app (`LSUIElement`) with live HTTP/MCP wiretap, 1-click Egress Mode switcher (`Keys Only` / `Ask via Touch ID` / `Strict Allowlist`), per-row Allow/Block Host controls, live 60s Touch ID lease countdowns + Panic Revoke All, Finder `.env` importer, `.zshrc`/MCP setup snippets, and offline `ML-DSA-87` license activation.
   - **Storefront + Stateless Stripe Licensing (`site/`):** Static dark-mode site (`site/public/index.html`, `success.html`) + Cloudflare Worker (`site/worker/src/index.ts`) that creates \$19.99 Stripe Checkout sessions (with automatic PDF tax invoices enabled) and mints offline `PAROLE1.…` `ML-DSA-87` license keys on the spot with zero database.
 
+### External secret sources (added 4 December 2026)
+
+`crates/parole/src/sources.rs` lets the source of truth stay in another secret manager:
+
+- `parole set NAME --from <source>` with `op://vault/item/field` (`op read --no-newline`), `infisical:NAME[@env][/path]` (`infisical secrets get --plain`), `doppler:NAME[@[project/]config]` (`doppler secrets get --plain`), `bws:<id>` (`bws secret get`, JSON `.value`), `vault:<path>#<field>` (`vault kv get -field=`), `env:VAR`, `cmd:<shell command>` (`/bin/sh -c`).
+- `parole import --from op|infisical|doppler|bws|dotenv:<path>` (`--item`, `--env`, `--project`, `--path`, `--prefix`, `--host-map`, `--dry-run`, `--yes`): lists names, asks, upserts, prints `NAME=phantom` lines. Values containing "parole" are skipped as phantoms. 1Password import covers one item (`--item op://vault/item`: concealed or secret-like fields); 1Password Environments are not supported yet.
+- `parole refresh [NAME...]`: re-reads every secret with a recorded source, keeps phantom/hosts/pairing, reports changed/unchanged/failed by name, then `ReloadVault`.
+- `parole init --from op`: `.env` values that are `op://` references are resolved and vaulted (whatever the variable name). Without `--from op`, `init` refuses a `.env` holding `op://` values instead of vaulting the reference text.
+- Runner rules: argv only (except `cmd:`), stdin `/dev/null`, own process group (killed as a group on timeout), stdout only, one trailing newline trimmed, 10 s timeout (`PAROLE_SOURCE_TIMEOUT_SECS`, 1–300), 64 KB cap per value (1 MB for bulk exports), values in `Zeroizing` buffers, tool stderr shown on failure with any stdout line it repeats redacted. Tools are found on `PATH`, and everything goes through the `CommandRunner` trait, so tests use fake scripts (`crates/parole/tests/sources_cli.rs`) or a fake runner (unit tests in `sources.rs`).
+- **Vault format decision:** `SecretRecord` gained `source: Option<String>` (`#[serde(default, skip_serializing_if = "Option::is_none")]`) *inside the encrypted payload* rather than a separate `sources.json`. Old vaults load (missing field → `None`, tested), older binaries ignore the extra field, and keeping it under AES-256-GCM means a `cmd:` source that `parole refresh` will execute cannot be planted or edited without the vault key. `parole set` without `--from` clears the source (a hand-typed value is the new truth). `parole list --json` shows only `source_kind`; `cmd:` sources are displayed as `cmd:<command>` because a command line can carry its own credentials.
+- Trade-off to tell users: Parole holds a copy. A key revoked at the source keeps working through the proxy until `parole refresh`; there is no scheduled refresh yet.
+### Agent tooling (added 4 December 2026)
+
+Four commands answer Phantom Secrets' `check` / `agent doctor` / `setup` / `mcp serve`:
+
+- `parole check [PATHS] [--agents] [--json]` (`crates/parole/src/check_cmd.rs`): vaulted values in every `generate_evasion_signatures` encoding plus provider key shapes; value-free output (name/shape, encoding, `sk-ant…(N chars)` preview with at most a 6-char public prefix); exit 1 on findings. Opens the vault only if `vault/vault.enc` already exists (never creates one).
+- `parole doctor [--json] [--fast]` (`doctor_cmd.rs`): pass/warn/fail/info checks and a grade (unsafe/basic/protected/hardened); exit 1 when unsafe.
+- `parole setup <client> [--shell] [--mcp] [--print] [--remove]` (`setup_cmd.rs`): all paths injectable via `SetupEnv`; JSON/TOML merges keep other entries (`toml_edit` keeps Codex comments), back up to `<file>.parole-bak`, and are idempotent; refuses to touch unparsable configs.
+- `parole mcp-serve` (`mcp_serve.rs`): stdio JSON-RPC 2.0 MCP server, tools `parole_status`, `parole_list_secrets`, `parole_doctor`, `parole_check`, `parole_explain`. Read-only; every response is also passed through `scrub_text_slice` with the vaulted values as defence in depth. Logging goes to stderr for this command.
+
+Tests: `cargo test -p parole` (unit tests in each module, including a value-leak test that plants the real value in `.env`, files and a transcript and checks no tool output contains any encoding of it).
+
 ---
 
 ## 2. Current Verification Baseline
 
 Everything builds cleanly on macOS 26 (`arm64-apple-macosx`, `rustc 1.90.0`, `swiftc 5.10`):
 
-- **`cargo test --release`:** **All test suites passing** (`hardening.rs`, `post_quantum.rs`, `security_invariants.rs`, `streaming_and_edge_cases.rs`).
+- **`cargo test --release`:** **All test suites passing** (`hardening.rs`, `post_quantum.rs`, `security_invariants.rs`, `streaming_and_edge_cases.rs`, `remote_agents.rs`).
 - **`./scripts/attack-suite.sh`:** **30 passed, 0 failed** against real tools inside `parole run` (`curl`, `git`, `python3 urllib` with `VERIFY_X509_STRICT`, `node fetch`, `osascript` AppleEvents block, Docker/OrbStack/SSH-agent socket blocks, Keychain absence, egress allowlist blocking, response scrubbing, and audit truncation detection).
 - **`./target/release/parole demo --headless`:** **8/8 stages passing** (Seatbelt vault block, `--noproxy` block, Base64 `.env` exfil block, GitHub Gist & foreign-org block, `X25519MLKEM768` PQ-TLS PR + response scrub + AWS SigV4 S3 re-signing, Touch ID Stripe refund lease + revocation, MCP `stdio` firewall, hybrid `ML-DSA-87` + `Ed25519` audit verification).
 - **Cloudflare Worker (`site/worker/`):** `npm install` + `npx tsc --noEmit` passing (`0` errors), and `@noble/post-quantum` `ML-DSA-87` signatures verified byte-compatible with `parole license verify`.
@@ -36,7 +58,8 @@ Any future agent extending `parole` should understand these boundaries:
 2. **Default `egress.mode = "open"` protects keys, not arbitrary file exfiltration:** Users who also want to block source-code exfiltration over HTTP/HTTPS must switch to `parole egress mode allowlist` or `parole egress mode touchid` (or flip the picker in `Parole.app`). DNS lookups remain open inside the sandbox.
 3. **`parole <shorthand>` (`parole claude`) passes `allow_localhost = true`:** This lets agents hit local dev servers (`localhost:3000`, etc.), whereas `parole run -- <cmd>` locks localhost to `paroled`'s proxy port unless `--allow-localhost` is passed.
 4. **Linux support (`bwrap`) is tested only in Docker:** `parole run` uses Bubblewrap with its own network namespace (proxy reached over a Unix socket bridge by the `parole __sandbox-init` helper), masks the vault, credential stores and agent/container sockets, and refuses to start without a working sandbox. See THREAT_MODEL.md "Linux" for requirements and gaps; `scripts/attack-suite-linux.sh` is the live check.
-5. **macOS App Signing:** `macos-app/build-app.sh` currently ad-hoc signs (`-`) locally. Public `.dmg` distribution requires running `macos-app/notarize-release.sh` with the maintainer's Apple Developer ID so Gatekeeper passes cleanly.
+5. **Remote/container agents (`parole agents`, `parole docker`, `parole daemon --listen`):** an authenticated second listener (`Proxy-Authorization: Basic <agent>:<token>`, hashed tokens in `vault/agent_tokens.json`, per-agent secrets and egress, `agent` field on audit events). The local sandbox guarantees do not cover these clients. Egress lockdown (`--internal` `parole-net` with the listener on its gateway) exists only on a Linux Docker host and has not yet been run against a real Linux Docker daemon (the argv and network plan are unit-tested; tests never start Docker). On Docker Desktop direct egress is not blocked and containers can reach the Mac's loopback, including the unauthenticated local listener. See THREAT_MODEL.md "Remote and container agents"; tests in `crates/parole-core/tests/remote_agents.rs` and `crates/parole/src/remote_cmd.rs`.
+6. **macOS App Signing:** `macos-app/build-app.sh` currently ad-hoc signs (`-`) locally. Public `.dmg` distribution requires running `macos-app/notarize-release.sh` with the maintainer's Apple Developer ID so Gatekeeper passes cleanly.
 
 ---
 

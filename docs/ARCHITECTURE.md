@@ -70,10 +70,13 @@ Note: macOS limits `AF_UNIX` `sun_path` to 104 bytes; keep custom `--home` paths
 │   ├── audit_mldsa87.sk    # 0600 — ML-DSA-87 audit signing key
 │   ├── audit_ed25519.sk    # 0600 — Ed25519 audit signing key
 │   ├── audit.tip           # 0600 — Latest (seq, sha384) anchor to detect tail truncation
-│   └── trusted_policies    # SHA-384 allowlist of user-approved project `parole.toml` files
+│   ├── trusted_policies    # SHA-384 allowlist of user-approved project `parole.toml` files
+│   ├── agent_tokens.json   # 0600 — remote agents: name, SHA-384 of token, allowed secrets, egress
+│   └── agent_last_used.json# 0600 — written by paroled only (last successful auth per agent)
 └── run/                    # 0700 — COMPLETELY HIDDEN FROM SANDBOX (file + net deny)
     ├── startup.lock        # Advisory `flock(LOCK_EX)` preventing daemon spawn races
-    ├── daemon.json         # `{ pid, proxy_port, control_sock }`
+    ├── daemon.json         # `{ pid, proxy_port, control_sock, remote_listeners? }`
+    ├── docker-env-*        # 0600 — transient `parole docker` env file (deleted on exit)
     └── control.sock        # 0600 — Newline-delimited JSON control & live event bus
 ```
 
@@ -93,7 +96,10 @@ Line-delimited UTF-8 JSON (`crates/parole-core/src/events.rs`), used by both the
 - `{"cmd":"set_egress_mode","mode":"open"|"touchid_unknown"|"allowlist"}` -> updates in-memory policy and writes `~/.parole/parole.toml`.
 - `{"cmd":"allow_host","host":"example.com"}` / `{"cmd":"block_host","host":"evil.com"}` -> mutates `egress.allowed_hosts` / `egress.blocked_hosts` live and persists to `~/.parole/parole.toml`.
 - `{"cmd":"record_external_event","event":{…}}` -> used by `parole mcp` to record MCP `stdio` verdicts into `audit.jsonl` and broadcast to `parole watch` / `Parole.app`.
+- `{"cmd":"ensure_remote_listener","listen":"172.30.0.1:47111"}` -> binds (or reuses) an authenticated remote listener; `{"type":"remote_listener","addr":"…"}` or an error when no agent exists. `pong` then lists it in `remote_listeners`.
 - `{"cmd":"shutdown"}` -> cleanly stops `paroled`.
+
+Remote listeners (`--listen`, `[remote] listen` in the global `parole.toml` only, or `ensure_remote_listener`) run the same proxy code with a `ClientCtx` carrying the authenticated agent: `Proxy-Authorization` is checked on every outer request (CONNECT tunnels inherit it), secrets are partitioned into permitted/denied per agent, the agent's egress mode can only tighten the policy, Touch ID scopes and prompts are prefixed with the agent, loopback/link-local destinations are refused, and every `WiretapEvent` gets `"agent"` (omitted when `None`, so pre-existing audit entries hash identically).
 
 ---
 

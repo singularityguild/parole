@@ -1,3 +1,4 @@
+pub mod agents;
 pub mod audit;
 pub mod events;
 pub mod license;

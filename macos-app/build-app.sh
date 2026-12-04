@@ -25,6 +25,7 @@ cp "$ROOT_DIR/target/release/parole" "$MACOS_DIR/parole"
 cp "$ROOT_DIR/target/release/paroled" "$MACOS_DIR/paroled"
 cp "$ROOT_DIR/macos-app/Info.plist" "$APP_DIR/Contents/Info.plist"
 cp "$ROOT_DIR/macos-app/AppIcon.icns" "$RES_DIR/AppIcon.icns"
+cp "$ROOT_DIR/macos-app/MenuBarIcon.png" "$ROOT_DIR/macos-app/MenuBarIcon@2x.png" "$RES_DIR/"
 chmod +x "$MACOS_DIR/ParoleApp" "$MACOS_DIR/parole" "$MACOS_DIR/paroled"
 
 # Ad-hoc sign locally (or sign with Developer ID if APPLE_DEVELOPER_ID is set)
