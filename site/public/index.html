@@ -46,6 +46,7 @@
         <nav class="nav-links">
           <a href="#how">How it works</a>
           <a href="#quantum">Post-quantum</a>
+          <a href="#compare">Compare</a>
           <a href="#pricing">Pricing</a>
           <button class="btn btn-primary btn-small" data-buy>Buy · $19.99</button>
         </nav>
@@ -165,10 +166,38 @@ STRIPE_SECRET_KEY          12    0         <span class="bad">12</span>  api.stri
   </section>
 
   <div class="wrap">
+    <section class="block" id="compare">
+      <div class="head">
+        <div>
+          <p class="eyebrow"><span class="n">04</span> How it compares</p>
+          <h2>Others hide the key. <em>Parole also watches what's done with it.</em></h2>
+        </div>
+        <p class="sub">Hiding the key from the agent is the start, not the finish. A hijacked agent can still post your code to a Gist with your own token, so Parole checks every request it lets through.</p>
+      </div>
+      <div class="compare-wrap">
+        <table class="compare">
+          <thead>
+            <tr><th scope="col"></th><th scope="col" class="us">Parole</th><th scope="col">Phantom Secrets</th><th scope="col">Infisical Agent Vault</th><th scope="col">Docker Sandboxes</th><th scope="col">1Password <code>op run</code></th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">Agent never holds the real key</th><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="n">No: real values go into its environment</td></tr>
+            <tr><th scope="row">Stops misuse on an allowed host</th><td class="y">Gists, foreign orgs, other buckets</td><td class="n">No</td><td class="p">Endpoint allowlists</td><td class="n">No</td><td class="n">No</td></tr>
+            <tr><th scope="row">Touch ID before risky calls</th><td class="y">With the amount shown</td><td class="n">No</td><td class="n">No</td><td class="n">No</td><td class="n">No</td></tr>
+            <tr><th scope="row">Sandbox around the agent</th><td class="y">macOS sandbox</td><td class="n">No</td><td class="n">No</td><td class="y">microVM</td><td class="n">No</td></tr>
+            <tr><th scope="row">Tamper-evident audit log</th><td class="y">Signed, hash-chained</td><td class="n">No</td><td class="p">Request log</td><td class="n">No</td><td class="n">No</td></tr>
+            <tr><th scope="row">Post-quantum vault</th><td class="y">Yes</td><td class="n">No</td><td class="n">No</td><td class="n">No</td><td class="n">No</td></tr>
+            <tr><th scope="row">Runs locally, no account</th><td class="y">Yes</td><td class="y">Yes</td><td class="p">Open-source version; hosted needs an Infisical account</td><td class="p">Needs Docker</td><td class="n">No</td></tr>
+            <tr><th scope="row">Live view on your Mac</th><td class="y">Menu-bar app</td><td class="n">No</td><td class="p">Web dashboard</td><td class="n">No</td><td class="n">No</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="also">From each project's public documentation on 4 December 2026. Something out of date? Email <a href="mailto:support@parole.sh">support@parole.sh</a> and we'll fix it.</p>
+    </section>
+
     <section class="block" id="pricing"><span id="buy"></span>
       <div class="head">
         <div>
-          <p class="eyebrow"><span class="n">04</span> Pricing</p>
+          <p class="eyebrow"><span class="n">05</span> Pricing</p>
           <h2>Free to protect. <em>$19.99</em> to watch.</h2>
         </div>
         <p class="sub">The engine is open source and stays free. The Mac app is how you live with it day to day.</p>
@@ -207,7 +236,7 @@ STRIPE_SECRET_KEY          12    0         <span class="bad">12</span>  api.stri
     <section class="block" id="faq">
       <div class="faq-grid">
         <div>
-          <p class="eyebrow"><span class="n">05</span> Questions</p>
+          <p class="eyebrow"><span class="n">06</span> Questions</p>
           <h2>The <em>fine print</em>, in plain words.</h2>
         </div>
         <div class="faq">

@@ -27,6 +27,21 @@ Pinning a key to a host isn't enough. A hijacked agent can do plenty of damage w
 
 Also: AWS SigV4 re-signing, guards for local MCP servers, and `parole pq scan` to see which of your APIs still use key exchange that isn't post-quantum.
 
+## How it compares
+
+From each project's public documentation, 4 December 2026.
+
+| | Parole | Phantom Secrets | Infisical Agent Vault | Docker Sandboxes | 1Password `op run` |
+|---|---|---|---|---|---|
+| Agent never holds the real key | Yes | Yes | Yes | Yes | No (real values go into its environment) |
+| Stops misuse on an allowed host | Yes (Gists, foreign orgs, other buckets) | No | Endpoint allowlists | No | No |
+| Touch ID before risky calls | Yes, with the amount shown | No | No | No | No |
+| Sandbox around the agent | macOS sandbox | No | No | microVM | No |
+| Tamper-evident audit log | Signed, hash-chained | No | Request log | No | No |
+| Post-quantum vault | Yes | No | No | No | No |
+| Runs locally, no account | Yes | Yes | Open-source version; hosted needs an Infisical account | Needs Docker | No |
+| Live view on your Mac | Menu-bar app | No | Web dashboard | No | No |
+
 ## Pricing
 
 **Parole CLI: free** (MIT or Apache-2.0). `cargo install parole && parole init`
