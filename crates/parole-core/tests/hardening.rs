@@ -207,6 +207,7 @@ fn linux_bwrap_args_isolate_network_and_mask_secrets() {
         read_only_files: vec![project_policy.clone(), root.join("missing.toml")],
         blocked_sockets: vec![ssh_sock.clone()],
         runtime_dir: Some(rt.clone()),
+        ..Default::default()
     };
     let spec = LinuxSandboxSpec {
         helper_exe: PathBuf::from("/usr/bin/parole"),
@@ -310,6 +311,7 @@ mod seatbelt {
             read_only_files: vec![project.join("parole.toml")],
             blocked_sockets: vec![],
             runtime_dir: None,
+            ..Default::default()
         };
         let profile = generate_macos_seatbelt_profile_with(&home, 1, false, &extras);
 

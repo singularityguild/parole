@@ -101,6 +101,10 @@ Read [THREAT_MODEL.md](THREAT_MODEL.md) before relying on `parole`. Every claim 
 - **Vault & socket isolation:** macOS Seatbelt (`sandbox-exec`) blocks `~/.parole/vault` and `~/.parole/run` (both file reads and Unix socket connects), makes policies and `audit.jsonl` read-only, hides common credential stores (`~/.aws`, `~/.ssh`, `~/.config/gh`, `~/.config/stripe`, …), blocks Docker/OrbStack/Colima and SSH-agent sockets, blocks AppleEvents (`osascript`) automation escapes, and blocks raw TCP/UDP sockets that bypass `paroled` (`curl --noproxy '*'`).
 - **Header-only credential injection & response scrubbing:** Real secrets are injected **only** into credential headers (`Authorization`, `X-Api-Key`, …) so an agent cannot trick an allowed service into storing a real secret inside an issue body or commit message. Echoed secrets in responses (including `gzip`/`deflate` and split-chunk SSE streams) are scrubbed to `[REDACTED_BY_PAROLE]`.
 - **Linux:** `parole run` uses Bubblewrap (`bwrap`, 0.8+ recommended) with its own network, PID and IPC namespaces. The agent has no network at all except `paroled`'s proxy, reached through a Unix socket bridge, so direct TCP, UDP and DNS fail. The vault and `run/` are empty, `~/.parole` and the trusted `parole.toml` are read-only, the same credential stores are hidden, and container-engine, SSH-agent, D-Bus and `$XDG_RUNTIME_DIR` sockets are gone. Needs unprivileged user namespaces (any current distribution kernel; tested on 7.0). If `bwrap` is missing or cannot create namespaces, `parole run` refuses to start rather than run unsandboxed (`--no-sandbox` overrides, with a warning). Tested in Docker (Debian bookworm, bubblewrap 0.8.0) by `scripts/attack-suite-linux.sh`; see [THREAT_MODEL.md](THREAT_MODEL.md#linux) for what does not hold on Linux, including that host `localhost` servers are not reachable.
+- **Sandbox escapes through config files:** every agent sandbox escape Pillar Security published in July 2026 (Cursor, Codex CLI, Gemini CLI and others) had the agent write a file that a tool *outside* the sandbox later runs. Under `parole run` the agent cannot write `.git/config` or `.git/hooks` (including a linked worktree's shared git dir), `.claude/settings*.json`, `.mcp.json`, `.cursor/mcp.json`, `.gemini/settings.json`, `.codex/config.toml`, `.vscode/`, `.idea/`, `.envrc`, `.husky/`, the `bin/` of an existing `.venv`/`venv`, or `~/.zshrc`, `~/.bashrc`, `~/.profile` (and the other shell startup files), `~/.gitconfig`, `~/.claude/settings.json`, `~/.codex/config.toml`, `~/.gemini/settings.json`; it cannot rename the directories above them to swap them out either. After every session Parole hashes them again, plus `package.json` `scripts` and virtualenv `.pth` files, and prints a **CONFIG CHANGED** warning (also written to the audit log) for anything that changed. `parole run --allow-config-writes` lifts the write guard (the diff still runs). Extra paths: `[sandbox] protect_paths`; defaults you want writable: `[sandbox] allow_paths` (global policy only). Trade-off: `git push -u`, `git remote add` and `git config` inside the sandbox fail, and `pip install` into an existing virtualenv cannot add scripts to its `bin/`.
+- **Phantoms are tripwires:** a phantom sent to a host it is not pinned to is blocked *and* raises a high-severity `TRIPWIRE` event, a macOS notification and, if set, a JSON webhook (`[alerts] webhook_url`, no secret values in it). A phantom showing up in another host's response, or in a file `parole check` scans (outside `.env*` files), means the fake key leaked publicly: same alert. `parole tripwire test` fires a harmless one.
+- **Minted keys never reach the agent:** when a pinned API answers with a new credential (a GitHub installation or OAuth token, a Stripe restricted key or webhook secret, AWS STS session credentials, any `token`/`secret`/`api_key`/`access_key`/`password` field with a key-shaped value; JSON, form-encoded, XML or plain text), Parole vaults it as `<NAME>_MINTED_<id>`, pinned like the key that minted it, and hands the agent a fresh phantom that works through the proxy. `[responses] vault_minted_secrets = true` (default), `max_scan_bytes` caps the size.
+- **Taint mode:** once the agent reads untrusted content through the proxy (GitHub issues, PRs and comments, raw GitHub content and gists, web pages, any host no key is pinned to), writes to pinned hosts, credentialed calls to other hosts, deletes, merges and payments need Touch ID even if a lease exists, and the prompt says why ("after reading an issue from api.github.com/repos/…"). One approval covers a scope (a host's writes for 10 minutes, or one destructive call for the usual 60 seconds). Taint clears when the last `parole run` session ends, or with `parole taint clear`; `parole taint status` shows it.
 - **Honest limits:** A same-user sandbox (Seatbelt or Bubblewrap) is strong process containment, not a VM hypervisor boundary. In the default `egress = "open"` mode, `parole` protects **keys, not source code**—switch to `parole egress mode allowlist` or `touchid` to restrict outbound hosts too.
 
 ```bash
@@ -167,6 +171,27 @@ touchid_on_unbounded_write = true # Touch ID on DELETE/PATCH /rest/v1/<table> wi
 
 [resend]
 allowed_to_domains = ["mycompany.com"]
+
+[sandbox]
+protect_paths = ["deploy/hooks"]   # a project policy may add paths
+allow_paths = []                   # global policy only: defaults to leave writable, e.g. [".vscode"]
+
+# The sections below are read from ~/.parole/parole.toml only.
+[alerts]
+webhook_url = "https://hooks.example.com/parole"   # tripwire JSON, never secret values
+notify = true                                      # macOS notification
+
+[responses]
+vault_minted_secrets = true
+max_scan_bytes = 1048576
+
+[taint]
+enabled = true
+approval_ttl_secs = 600
+# trusted_read_hosts = [...]   # default: model APIs and package registries
+# exempt_hosts = [...]         # default: model APIs (never escalated)
+# risky = [{ host = "api.example.com", methods = ["POST"], path_regex = "^/v1/deploy" }]
+# untrusted_reads = [{ host = "api.example.com", path_regex = "^/v1/tickets" }]
 ```
 
 ## Quantum Exposure: Which of Your Keys Can Be Harvested Now?

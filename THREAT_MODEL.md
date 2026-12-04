@@ -30,6 +30,9 @@ Each line is checked by `scripts/attack-suite.sh` (real tools inside a real sand
 | Plant the real key in data the service keeps | Real values are swapped in **only in credential headers** (`Authorization`, `X-Api-Key`, …). A phantom in another header, the query string or the body is forwarded unchanged. Query/body swapping is opt-in per secret (`[injection]` in `parole.toml`). Before this, an agent could put a phantom in an issue body or commit message on the allowed host, have the real key stored there, and read it back base64-encoded past the scrubber. |
 | Read a real key echoed in a response | Responses (including gzip and SSE streams) are scrubbed of real values |
 | Do the listed high-risk actions silently | Stripe refunds, deletes, PR merges, SQL `DROP`, AWS IAM writes and similar need Touch ID, which mints a 60-second lease |
+| Plant code that a tool outside the sandbox runs later (git hooks, `core.fsmonitor`, editor tasks, Claude Code hooks, `.envrc`, virtualenv scripts, shell rc files) | Seatbelt denies writes to those paths and to the directory entries above them (no rename-and-rebuild, no hard link); see [Sandbox-escape files](#sandbox-escape-files) |
+| See a credential an API mints during the session | Pinned hosts' responses are scanned; new keys are vaulted and replaced with phantoms before the agent reads them; see [Minted credentials](#minted-credentials) |
+| Act on a prompt injection without you noticing | After untrusted content is read, risky calls need Touch ID even with a lease, and the prompt names what was read; see [Taint mode](#taint-mode) |
 
 ## What does not hold
 
@@ -47,7 +50,63 @@ Read these before relying on Parole.
    - The key-exchange probe is a separate handshake per host per hour using the proxy's TLS settings; it reports what the server negotiates with Parole, not with other clients, and an on-path attacker could make a probe fail (failed probes never count as post-quantum).
    - The vault (`ML-KEM-1024` + `X25519`) and audit signatures (`ML-DSA-87` + `Ed25519`) are hybrid, so a break of the lattice math alone or of elliptic curves alone is not enough. Older audit entries written before hybrid signing carry `ML-DSA-87` only and are reported as such.
    - Parole uses CNSA 2.0 algorithms but is not a validated FIPS module and makes no CNSA 2.0 compliance claim.
-9. **The phantom exfiltration scanner is defence in depth.** Phantoms are worthless off the proxy, so blocking them from leaving mostly stops other, non-secret content of a leaked `.env` and makes the attempt visible in `parole watch`.
+9. **The phantom exfiltration scanner is defence in depth.** Phantoms are worthless off the proxy, so blocking them from leaving mostly stops other, non-secret content of a leaked `.env` and makes the attempt visible in `parole watch`. Each blocked attempt is also a `TRIPWIRE` alert (see [Tripwires](#tripwires)).
+10. **The new guards (sandbox-escape files, tripwires, minted credentials, taint) have limits of their own,** listed in their sections below. In short: the write guard covers a fixed list of paths, the post-session diff only reports, tripwires only see phantoms that pass through Parole or `parole check`, minted-credential detection is pattern-based, and taint is a heuristic that adds Touch ID prompts, not an information-flow proof.
+
+## Sandbox-escape files
+
+Pillar Security's July 2026 research (seven escapes in Cursor, Codex CLI, Gemini CLI and others) found one pattern: the sandboxed agent writes a file that a tool **outside** the sandbox executes later. `parole run` (and `parole mcp`) therefore deny writes to:
+
+- **Project** (the working directory and its git worktree root): `.git/config` and `.git/hooks` (resolved through `gitdir:` files and `commondir`, so a linked worktree protects the shared config and hooks, its `config.worktree`, and the `.git` file itself), `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `.cursor/mcp.json`, `.gemini/settings.json`, `.codex/config.toml`, `.vscode/`, `.idea/`, `.envrc`, `.husky/`, and `.venv/bin` / `venv/bin` when that virtualenv exists at launch.
+- **Home:** `.zshrc`, `.zshenv`, `.zprofile`, `.zlogin`, `.bashrc`, `.bash_profile`, `.bash_login`, `.profile`, `.config/fish/config.fish`, `.gitconfig`, `.config/git/config`, `.claude/settings.json`, `.codex/config.toml`, `.gemini/settings.json`.
+- **Rename guard:** writes to the entries of the project root, its ancestors inside your home directory, and every directory between a root and a protected path (`.git`, `.claude`, `.venv`, …, whether it exists or not), so `mv .git .git2` and rebuilding it, or renaming the project and recreating it, are refused. Under your home directory only directories that already exist are pinned (`~/.config`, `~/.claude`, …), so an agent can still create its own state directory on first run; building `~/.claude/settings.json` elsewhere and renaming it into a missing `~/.claude` is therefore possible and only reported by the diff. Hard links to a protected file are refused by Seatbelt. On Linux the same directories are bind-mounted onto themselves first (renaming a mount point fails with `EBUSY`) and the protected paths that exist are read-only bind mounts.
+- The Docker/OrbStack/Colima sockets were already blocked (a container is the other classic escape).
+
+`[sandbox] protect_paths` adds paths (relative = project, `~/` = home, or absolute); a trusted project policy may add but never remove. `[sandbox] allow_paths` leaves defaults writable and is read from the global `~/.parole/parole.toml` only. `parole run --allow-config-writes` turns the write guard off for one session.
+
+**Post-session diff.** Before the agent starts and after it exits, `parole run` hashes every protected path (walking directories), the `scripts` object of `package.json` in each root, and `*.pth` files in existing virtualenvs' `site-packages`. Any added, modified or deleted entry is printed as a `CONFIG CHANGED` warning and recorded as a `config_changed` audit event. This runs with `--allow-config-writes` and `--no-sandbox` too.
+
+**What it does not catch:**
+- Files not on the list: `Makefile`, `justfile`, `package.json` itself (only `scripts` is diffed, and writes are allowed), `pyproject.toml`/`setup.py`, `.pre-commit-config.yaml`, `.tool-versions`, `.devcontainer/`, `.github/workflows/`, nested repositories and submodules (`.git/modules`), `.pth` files (written freely, only diffed), source files a test runner executes. Anything that runs your project's code runs whatever the agent wrote there; review diffs before running them.
+- Git operations that write config: `git push -u`, `git remote add`, `git config`, `git branch --set-upstream-to`, `git submodule init` fail inside the sandbox; `pip install`/`uv sync` cannot add console scripts to an existing virtualenv's `bin/`; Claude Code, Codex and Gemini cannot save settings to their own user config files. Use `allow_paths` or `--allow-config-writes` if you need these.
+- The diff only reports, after the fact, and only for this session's paths. A change made by you in another terminal during the session is reported too.
+- **Linux:** protected paths that do not exist at launch (e.g. `.claude/settings.local.json`, `.envrc`, `.vscode/`) cannot be mounted over without creating them, so the agent can create them; the diff reports it. Anchors and read-only mounts apply only to paths that exist.
+
+## Tripwires
+
+A phantom is worthless off the proxy, so seeing one where it does not belong is a strong signal:
+
+- **Phantom sent to an unpinned host** (any encoding the exfiltration scanner knows): blocked as before, plus a `tripwire` event.
+- **Phantom in a response from a host it is not pinned to** (buffered bodies, gzip/deflate decoded): the response is delivered (it is only a phantom) and a `tripwire` event says the fake key, and the file that held it, has probably leaked publicly.
+- **`parole check`** reports phantoms found outside `.env*` files as `TRIPWIRE` findings (exit 1) and records them with the daemon when it is running. `--agents` scans skip this (transcripts contain phantoms by design).
+
+Every tripwire is audited. `paroled` also shows a macOS notification (`osascript`; skipped when Touch ID runs in a test mode or `PAROLE_DISABLE_NOTIFICATIONS` is set) and POSTs a JSON summary to `[alerts] webhook_url` (global policy only): host, method, path, secret **names**, reason, agent, timestamp. Real values are removed and phantoms in the path are replaced with `[PHANTOM:<name>]`. The same host/secret/path alerts at most once a minute (every occurrence is still audited). `parole tripwire test` sends a test alert through the same path.
+
+**What it does not catch:** phantoms in SSE streams or WebSocket frames, responses over 32 MiB, traffic that does not go through the proxy (a remote agent's direct egress, a leak you never fetch back), and phantoms in places `parole check` is not pointed at. A tripwire says the fake key leaked; it does not say who has the real one (nobody should).
+
+## Minted credentials
+
+When a response from a pinned host (any host a vaulted key is pinned to, plus `host_overrides`) carries a new credential, Parole vaults it before the agent reads the response:
+
+- **Detected:** provider key shapes anywhere in the body (`ghp_`/`gho_`/`ghu_`/`ghs_`/`ghr_`, `github_pat_`, `sk_`/`rk_` live/test, `whsec_`, `sk-ant-`, `sk-proj-`/`sk-svcacct-`/`sk-admin-`, `xox[bpar]-`, `glpat-`, `npm_`, `lin_api_`); JSON fields, form fields and XML elements whose exact name (case, `_`, `-` ignored) is `token`, `access_token`, `refresh_token`, `api_token`, `auth_token`, `secret`, `api_key`, `access_key`, `secret_key`, `secret_access_key`, `session_token`, `password`, `private_key` with a key-shaped or high-entropy value (16+ characters, letters and digits, Shannon entropy ≥ 3.0; passwords 12+); `AccessKeyId` holding an `AKIA`/`ASIA` id. JSON, `application/x-www-form-urlencoded` (GitHub's OAuth default), XML (AWS STS's default) and plain text; gzip/deflate bodies are decoded.
+- **Vaulted** as `<BASE>_MINTED_<8 hex>` (`GITHUB_TOKEN_MINTED_…`, `AWS_SESSION_TOKEN_MINTED_…`, `<HOST>_<FIELD>_MINTED_…`), pinned to the hosts of the key used on the request (so STS credentials minted with an AWS key work on `*.amazonaws.com`), or to the responding host if the request carried none. An STS access key id is paired with its secret key, and SigV4 re-signing swaps the session token phantom in `x-amz-security-token` (only while re-signing, only on its pinned hosts).
+- **Replaced** with a fresh phantom in every written form (raw, JSON-escaped, percent-encoded); a value already in the vault gets its existing phantom. A `secret_minted` event records name, match and pins, never the value.
+- **Fails closed:** if the vault write fails, or more than 16 credentials appear in one response or 200 in an hour, the value is replaced with `[REDACTED_BY_PAROLE]` instead.
+- `[responses] vault_minted_secrets = true` by default, `max_scan_bytes = 1048576` (larger bodies pass unscanned). Global policy only.
+
+**What it does not catch:** credentials in SSE streams, WebSocket frames, bodies over the cap or non-UTF-8 bodies; credentials in unrecognised shapes under other field names (`client_secret`, `next_page_token`, `id_token` and ids are deliberately ignored to avoid breaking APIs); credentials from hosts no key is pinned to (they pass through, since there is nothing to pin them to); credentials split across fields. A minted secret is not added to a remote agent's permitted list, so that agent cannot use it. False positives are possible on pinned hosts (a high-entropy `token` field that is not a credential): the agent gets a phantom that the proxy swaps back in credential headers only.
+
+## Taint mode
+
+Following CaMeL (arXiv 2503.18813) and FIDES (arXiv 2505.23643): once the agent has read untrusted content, a prompt injection may be steering it.
+
+- **Taints** (any response with a body, except `HEAD`/`OPTIONS`/`204`/`304`): `GET` of GitHub issues, pull requests, comments, discussions, gists, `/search/issues`, `/notifications` on `api.github.com`, and its `/graphql`; `raw.githubusercontent.com`, `gist.githubusercontent.com`, `gist.github.com`; any `text/html` response; any host no key is pinned to; `[taint] untrusted_reads` rules. `trusted_read_hosts` never taint (default: model APIs and package registries).
+- **Escalated once tainted** (Touch ID even with a lease, because the scope includes a per-taint epoch): `DELETE` on a pinned host or with a key; merges (`…/merge`); Stripe refunds, payouts, transfers, charges, payment intents, subscriptions, invoices; `[taint] risky` rules; writes (`risky_methods`, default `POST`/`PUT`/`PATCH`/`DELETE`) to a pinned host; any request carrying a key to a host other than the one the untrusted content came from. `exempt_hosts` (default: the model APIs) are never escalated. Policy denials stay denials.
+- **Prompts** read e.g. "POST api.github.com/repos/o/r/issues (after reading an issue from api.github.com/repos/o/r/issues/1)". They coalesce through `prompt_for_scope`: one approval per host's writes or credentialed calls for `approval_ttl_secs` (default 600), one per destructive call for `lease_ttl_secs`; a denial is remembered for 30 seconds.
+- **Clears** when the last `parole run` session ends (each session registers its PID with the daemon; dead PIDs are pruned), or with `parole taint clear` (`--agent <name>`, `--all`). The sandboxed agent cannot clear it (the control socket is denied). Taint is per client: all local agents share one state; each remote agent has its own, cleared only by `parole taint clear`.
+- `[taint]` is read from the global policy only.
+
+**What it does not catch:** content the agent read before the session or outside the proxy (files in the repository, `git clone` over SSH, package source code fetched from a trusted registry, MCP `stdio` servers' output, the model's own context); low-risk actions it does not escalate (GET requests on the source host, writes to unpinned hosts in `open` egress mode); and anything you approve. All local agents share one taint state, so one agent's read taints the others until the last session ends. It is a heuristic, not an information-flow guarantee.
 
 ## Linux
 
@@ -70,6 +129,7 @@ If `bwrap` is missing or cannot create its namespaces, `parole run` **refuses to
 | Open a direct socket to the internet, resolve DNS, or reach other servers on the host's `localhost` | Own network namespace; only the proxy is forwarded |
 | Read `paroled`'s memory or environment, or `ptrace` it | Own PID namespace: host processes are not visible |
 | Push keystrokes into your shell with `TIOCSTI` | seccomp filter in the helper returns `EPERM` for `ioctl(TIOCSTI/TIOCLINUX)` |
+| Rewrite git hooks/config, editor and agent settings, `.envrc`, venv scripts or shell rc files that exist at launch | Read-only bind mounts, after bind-mounting the project root and the directories above them onto themselves (a mount point cannot be renamed). Paths created later are only reported by the post-session diff |
 | Undo the masks | Mounts made by bubblewrap are locked for the agent, which has no capabilities and (bubblewrap 0.8+) cannot create a user namespace to get them |
 
 The environment handling (phantoms override real values, `PAROLE_*` key variables stripped, proxy and CA variables including `NODE_USE_ENV_PROXY`) is the same code as on macOS.
@@ -78,7 +138,7 @@ The environment handling (phantoms override real values, `PAROLE_*` key variable
 
 - **Paths that do not exist when `parole run` starts are not masked.** Bubblewrap mounts over existing paths only (creating mount points would create them on your disk). A `~/.aws/credentials` created *outside* the sandbox while the agent runs is readable by it. Seatbelt denies by path and has no such gap.
 - **Servers on the host's `localhost` are unreachable**, with or without `--allow-localhost` (so also under `parole claude`): the agent's loopback is its own. Dev servers the agent starts itself work. This is stricter than macOS, and will break workflows that talk to a database or dev server you started outside.
-- **The rest of the filesystem is as open as on macOS:** the agent can read and write everything your user can outside the masked paths (browser profiles, other dotfiles, `~/.bashrc`, the `parole` binary itself if you installed it somewhere writable). A planted `~/.bashrc` line runs unsandboxed the next time you open a shell.
+- **The rest of the filesystem is as open as on macOS:** the agent can read and write everything your user can outside the masked and protected paths (browser profiles, other dotfiles, the `parole` binary itself if you installed it somewhere writable). Shell rc files that exist at launch are read-only; one that does not exist yet (say `~/.bash_login`) can be created, and the post-session diff reports it.
 - **Pathname sockets not on the list** (for example a custom agent socket outside `$XDG_RUNTIME_DIR`, or `/run/systemd/resolve/io.systemd.Resolve`, which can resolve names and so carry a DNS covert channel) are reachable.
 - **Kernel attack surface is larger than Seatbelt's.** The agent runs in a user namespace with the full syscall set apart from the `TIOCSTI` filter. A kernel bug in a namespace-reachable path defeats the sandbox.
 - **Not tested on a bare-metal distribution, on x86_64, under SELinux/AppArmor enforcement, or with setuid bubblewrap.** The only test runs so far are the Docker ones described above.

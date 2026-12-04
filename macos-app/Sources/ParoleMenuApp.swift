@@ -31,6 +31,8 @@ struct WiretapEventModel: Codable, Identifiable {
             || verdict == "blocked_policy"
             || verdict == "denied_touch_id"
             || verdict == "pq_downgrade"
+            || verdict == "tripwire"
+            || verdict == "config_changed"
     }
 
     var isPostQuantumKx: Bool? {
@@ -1081,6 +1083,10 @@ struct ParoleMenuApp: App {
             case "blocked_policy": return ("BLOCKED", .red.opacity(0.22), .red)
             case "denied_touch_id": return ("DENIED", .orange.opacity(0.25), .orange)
             case "pq_downgrade": return ("PQ-DOWN", .yellow.opacity(0.3), .yellow)
+            case "tripwire": return ("TRIPWIRE", .red, .white)
+            case "config_changed": return ("CONFIG!", .red, .white)
+            case "secret_minted": return ("MINTED", .purple.opacity(0.25), .purple)
+            case "tainted": return ("TAINTED", .orange.opacity(0.25), .orange)
             case "approved_touch_id": return ("TOUCHID", .purple.opacity(0.25), .purple)
             case "allowed_lease": return ("LEASE", .cyan.opacity(0.22), .cyan)
             case "allowed": return ("ALLOW", .green.opacity(0.22), .green)

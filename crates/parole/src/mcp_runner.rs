@@ -51,6 +51,11 @@ pub async fn run_mcp_stdio_firewall(
         &secrets,
         no_sandbox,
         true,
+        Some(&parole_core::guard::resolve_protected(
+            &std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            dirs::home_dir().as_deref(),
+            &policy.sandbox,
+        )),
         argv,
     )?;
     // Keeps the Linux proxy bridge open for as long as the server runs.

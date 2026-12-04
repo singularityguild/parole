@@ -158,6 +158,12 @@ enum Commands {
         #[arg(long)]
         allow_localhost: bool,
 
+        /// Let the agent write the files tools outside the sandbox execute (git hooks and
+        /// config, .claude/settings*, .vscode, .envrc, venv bin, shell rc files…). Changes are
+        /// still reported when the session ends.
+        #[arg(long)]
+        allow_config_writes: bool,
+
         #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
         argv: Vec<String>,
     },
@@ -339,9 +345,42 @@ enum Commands {
         argv: Vec<String>,
     },
 
+    /// Phantom keys as tripwires: alerts when a fake key turns up where it never should
+    Tripwire {
+        #[command(subcommand)]
+        action: TripwireAction,
+    },
+
+    /// Taint mode: which agents have read untrusted content (risky calls then need Touch ID)
+    Taint {
+        #[command(subcommand)]
+        action: TaintAction,
+    },
+
     /// Shorthand: `parole claude` -> `parole run -- claude`
     #[command(external_subcommand)]
     External(Vec<String>),
+}
+
+#[derive(Subcommand, Debug)]
+enum TripwireAction {
+    /// Fire a harmless test alert through the audit log, notification and `[alerts] webhook_url`
+    Test,
+}
+
+#[derive(Subcommand, Debug)]
+enum TaintAction {
+    /// Show tainted agents and what tainted them
+    Status,
+    /// Clear taint (local agents by default)
+    Clear {
+        /// Clear a remote agent instead
+        #[arg(long)]
+        agent: Option<String>,
+        /// Clear every agent
+        #[arg(long)]
+        all: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -515,13 +554,16 @@ async fn main() -> Result<()> {
         Commands::Run {
             no_sandbox,
             allow_localhost,
+            allow_config_writes,
             argv,
-        } => cmd_run(&home, no_sandbox, allow_localhost, &argv).await,
+        } => cmd_run(&home, no_sandbox, allow_localhost, allow_config_writes, &argv).await,
+        Commands::Tripwire { action } => cmd_tripwire(&home, action).await,
+        Commands::Taint { action } => cmd_taint(&home, action).await,
         Commands::Mcp { no_sandbox, argv } => {
             mcp_runner::run_mcp_stdio_firewall(&home, no_sandbox, &argv).await
         }
         Commands::SandboxInit { .. } => unreachable!("handled before home resolution"),
-        Commands::External(argv) => cmd_run(&home, false, true, &argv).await,
+        Commands::External(argv) => cmd_run(&home, false, true, false, &argv).await,
         Commands::Watch => cmd_watch(&home).await,
         Commands::Audit { action } => cmd_audit(&home, action),
         Commands::License { action } => cmd_license(&home, action),
@@ -990,6 +1032,7 @@ async fn cmd_run(
     home: &Path,
     no_sandbox: bool,
     allow_localhost: bool,
+    allow_config_writes: bool,
     argv: &[String],
 ) -> Result<()> {
     if argv.is_empty() {
@@ -999,6 +1042,32 @@ async fn cmd_run(
     let ca = MitmCertificateAuthority::load_or_init(home)?;
     let daemon_info = ensure_daemon_running_locked(home).await?;
     let _ = send_control_request(home, &ControlRequest::ReloadVault).await;
+
+    // Files tools outside the sandbox execute: write-denied (unless --allow-config-writes) and
+    // hashed before and after the session.
+    let cwd = std::env::current_dir().context("cannot read the current directory")?;
+    let project_cfg = cwd.join("parole.toml");
+    let policy = ParolePolicyConfig::load_merged(
+        home,
+        if project_cfg.exists() {
+            Some(project_cfg.as_path())
+        } else {
+            None
+        },
+    );
+    let protected = parole_core::guard::resolve_protected(
+        &cwd,
+        dirs::home_dir().as_deref(),
+        &policy.sandbox,
+    );
+    let before = parole_core::guard::snapshot(&protected);
+    if allow_config_writes && !no_sandbox {
+        eprintln!(
+            "\x1b[1;33mparole: --allow-config-writes: the agent may write git hooks/config, \
+             editor and agent settings, .envrc, virtualenv scripts and shell rc files.\x1b[0m \
+             Changes are reported when the session ends."
+        );
+    }
 
     let vault = VaultStore::open(home)?;
     let secrets = vault.list_secrets()?;
@@ -1010,8 +1079,15 @@ async fn cmd_run(
         &secrets,
         no_sandbox,
         allow_localhost,
+        if allow_config_writes {
+            None
+        } else {
+            Some(&protected)
+        },
         argv,
     )?;
+    let pid = std::process::id();
+    let _ = send_control_request(home, &ControlRequest::SessionStart { pid }).await;
 
     // Linux: Ctrl-C goes to the whole foreground process group. Parole must outlive it, or the
     // sandbox (and the agent, which may handle Ctrl-C itself) would die with it. The sandbox
@@ -1027,9 +1103,114 @@ async fn cmd_run(
     let status = prepared
         .cmd
         .status()
-        .with_context(|| format!("failed to execute '{}'", argv[0]))?;
+        .with_context(|| format!("failed to execute '{}'", argv[0]));
     drop(prepared.bridge.take());
+    let _ = send_control_request(home, &ControlRequest::SessionEnd { pid }).await;
+    report_config_changes(home, &before, &protected, allow_config_writes).await;
+    let status = status?;
     std::process::exit(status.code().unwrap_or(1));
+}
+
+/// Compares the sandbox-escape files with their state before the session, prints a warning for
+/// every change and records each one in the audit log (through the daemon).
+async fn report_config_changes(
+    home: &Path,
+    before: &parole_core::guard::Snapshot,
+    protected: &parole_core::guard::ProtectedSet,
+    allow_config_writes: bool,
+) {
+    let after = parole_core::guard::snapshot(protected);
+    let changes = parole_core::guard::diff_snapshots(before, &after);
+    if changes.is_empty() {
+        return;
+    }
+    eprintln!(
+        "\n\x1b[1;41;97m CONFIG CHANGED \x1b[0m \x1b[1;31m{}\x1b[0m",
+        parole_core::guard::format_changes(&changes).trim_end()
+    );
+    for c in changes.iter().take(100) {
+        let ev = WiretapEvent {
+            timestamp: chrono::Utc::now(),
+            verdict: EventVerdict::ConfigChanged,
+            method: "SESSION".into(),
+            host: "localhost".into(),
+            path: c.path.clone(),
+            status_code: 0,
+            latency_ms: 0,
+            secrets_used: Vec::new(),
+            sigv4_signed: false,
+            response_scrubbed: false,
+            reason: format!(
+                "Sandbox-escape file {} during a `parole run` session{}; tools outside the sandbox may execute it",
+                c.kind.as_str(),
+                if allow_config_writes { " (--allow-config-writes)" } else { "" }
+            ),
+            lease_id: None,
+            upstream_kx: None,
+            agent: None,
+        };
+        if send_control_request(home, &ControlRequest::RecordExternalEvent { event: ev })
+            .await
+            .is_err()
+        {
+            eprintln!("parole: could not record the change in the audit log (daemon not reachable)");
+            break;
+        }
+    }
+}
+
+async fn cmd_tripwire(home: &Path, action: TripwireAction) -> Result<()> {
+    match action {
+        TripwireAction::Test => {
+            ensure_daemon_running_locked(home).await?;
+            match send_control_request(home, &ControlRequest::TripwireTest).await? {
+                ControlResponse::TripwireFired { webhook, notified } => {
+                    println!("\x1b[1;41;97m TRIPWIRE \x1b[0m test alert recorded in the audit log");
+                    println!(
+                        "  notification: {}",
+                        if notified { "shown" } else { "not shown (off, not macOS, or Touch ID test mode)" }
+                    );
+                    match webhook {
+                        Some(u) => println!("  webhook:      POST sent to {}", u),
+                        None => println!("  webhook:      none configured ([alerts] webhook_url in {})", home.join("parole.toml").display()),
+                    }
+                    Ok(())
+                }
+                ControlResponse::Error { message } => Err(anyhow!(message)),
+                other => Err(anyhow!("unexpected response: {:?}", other)),
+            }
+        }
+    }
+}
+
+async fn cmd_taint(home: &Path, action: TaintAction) -> Result<()> {
+    ensure_daemon_running_locked(home).await?;
+    let req = match action {
+        TaintAction::Status => ControlRequest::TaintStatus,
+        TaintAction::Clear { agent, all } => ControlRequest::TaintClear { agent, all },
+    };
+    let clearing = matches!(req, ControlRequest::TaintClear { .. });
+    match send_control_request(home, &req).await? {
+        ControlResponse::Taint { entries } => {
+            if clearing {
+                println!("\x1b[1;32m✓ taint cleared\x1b[0m");
+            }
+            if entries.is_empty() {
+                println!("No agent is tainted.");
+            }
+            for e in entries {
+                println!(
+                    "\x1b[1;33mTAINTED\x1b[0m {} since {} — {}",
+                    e.agent.as_deref().map(|a| format!("agent '{}'", a)).unwrap_or_else(|| "local agents".into()),
+                    e.since.format("%H:%M:%S"),
+                    e.source
+                );
+            }
+            Ok(())
+        }
+        ControlResponse::Error { message } => Err(anyhow!(message)),
+        other => Err(anyhow!("unexpected response: {:?}", other)),
+    }
 }
 
 async fn cmd_watch(home: &Path) -> Result<()> {
@@ -1066,6 +1247,10 @@ fn print_wiretap_event(ev: &WiretapEvent) {
         EventVerdict::BlockedPolicy => ("BLOCKED", "\x1b[1;31m"),
         EventVerdict::BlockedExfil => ("EXFIL! ", "\x1b[1;41;97m"),
         EventVerdict::PqDowngrade => ("PQ-DOWN", "\x1b[1;43;30m"),
+        EventVerdict::Tripwire => ("TRIPWIRE", "\x1b[1;41;97m"),
+        EventVerdict::ConfigChanged => ("CONFIG!", "\x1b[1;41;97m"),
+        EventVerdict::SecretMinted => ("MINTED ", "\x1b[1;35m"),
+        EventVerdict::Tainted => ("TAINTED", "\x1b[1;33m"),
     };
 
     let mut tags = Vec::new();

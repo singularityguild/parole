@@ -202,6 +202,24 @@ pub fn inspect_and_inject_request_with(
                     });
 
                 if let Some(sec_rec) = secret_rec {
+                    // STS session credentials (e.g. vaulted from an AssumeRole response) carry a
+                    // session token in `x-amz-security-token`, which is part of the signature.
+                    // Only swapped here, while re-signing, and only on the token's pinned hosts.
+                    if let Some(tok) = headers
+                        .get("x-amz-security-token")
+                        .and_then(|v| v.to_str().ok())
+                        .map(|s| s.to_string())
+                    {
+                        if let Some(tok_rec) = secrets.iter().find(|s| s.phantom_token == tok) {
+                            if host_allowed(tok_rec) {
+                                headers.insert(
+                                    "x-amz-security-token",
+                                    HeaderValue::from_str(&tok_rec.real_value)?,
+                                );
+                                push_unique(&mut matched_secrets, tok_rec.name.clone());
+                            }
+                        }
+                    }
                     if !headers.contains_key(http::header::HOST) {
                         if let Ok(hv) = HeaderValue::from_str(clean_host) {
                             headers.insert(http::header::HOST, hv);
