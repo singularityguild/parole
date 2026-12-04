@@ -1,0 +1,8 @@
+{
+  "AI models": {"api.anthropic.com": "Anthropic", "api.openai.com": "OpenAI", "generativelanguage.googleapis.com": "Google Gemini", "api.mistral.ai": "Mistral", "api.groq.com": "Groq", "api.together.xyz": "Together AI", "api.perplexity.ai": "Perplexity", "api.x.ai": "xAI", "api.deepseek.com": "DeepSeek", "openrouter.ai": "OpenRouter", "api.cohere.com": "Cohere", "api.replicate.com": "Replicate", "huggingface.co": "Hugging Face", "api.elevenlabs.io": "ElevenLabs", "api.pinecone.io": "Pinecone"},
+  "Code and packages": {"api.github.com": "GitHub API", "github.com": "GitHub", "gitlab.com": "GitLab", "api.bitbucket.org": "Bitbucket", "registry.npmjs.org": "npm", "pypi.org": "PyPI", "crates.io": "crates.io"},
+  "Payments and commerce": {"api.stripe.com": "Stripe", "api.paypal.com": "PayPal", "api.shopify.com": "Shopify"},
+  "Messaging and email": {"slack.com": "Slack", "hooks.slack.com": "Slack webhooks", "api.twilio.com": "Twilio", "api.sendgrid.com": "SendGrid", "api.postmarkapp.com": "Postmark", "api.mailgun.net": "Mailgun", "api.resend.com": "Resend"},
+  "Cloud and hosting": {"sts.amazonaws.com": "AWS STS", "s3.amazonaws.com": "AWS S3", "api.cloudflare.com": "Cloudflare", "api.vercel.com": "Vercel", "api.netlify.com": "Netlify", "api.heroku.com": "Heroku", "api.digitalocean.com": "DigitalOcean", "api.supabase.com": "Supabase"},
+  "Productivity and data": {"api.notion.com": "Notion", "api.linear.app": "Linear", "api.atlassian.com": "Atlassian", "api.airtable.com": "Airtable", "api.hubapi.com": "HubSpot", "api.segment.io": "Segment", "api.datadoghq.com": "Datadog", "sentry.io": "Sentry"}
+}

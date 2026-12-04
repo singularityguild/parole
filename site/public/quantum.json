@@ -1,0 +1,447 @@
+{
+  "title": "Parole Quantum Exposure Index",
+  "url": "https://parole.sh/quantum",
+  "checked": "2026-12-04T04:23:22.645125Z",
+  "vantage_point": "London, UK",
+  "method": "TLS 1.3 ClientHello offering X25519MLKEM768 and X25519; the group the server picks is recorded.",
+  "summary": {
+    "scanned": 48,
+    "post_quantum": 37,
+    "classical": 11
+  },
+  "apis": [
+    {
+      "name": "GitHub",
+      "host": "github.com",
+      "category": "Code and packages",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.082959Z"
+    },
+    {
+      "name": "GitHub API",
+      "host": "api.github.com",
+      "category": "Code and packages",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.082962Z"
+    },
+    {
+      "name": "Stripe",
+      "host": "api.stripe.com",
+      "category": "Payments and commerce",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.303507Z"
+    },
+    {
+      "name": "Slack",
+      "host": "slack.com",
+      "category": "Messaging and email",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.234469Z"
+    },
+    {
+      "name": "Slack webhooks",
+      "host": "hooks.slack.com",
+      "category": "Messaging and email",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.330102Z"
+    },
+    {
+      "name": "npm",
+      "host": "registry.npmjs.org",
+      "category": "Code and packages",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.2",
+      "checked_at": "2026-12-04T04:23:22.285348Z"
+    },
+    {
+      "name": "SendGrid",
+      "host": "api.sendgrid.com",
+      "category": "Messaging and email",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.205607Z"
+    },
+    {
+      "name": "Mailgun",
+      "host": "api.mailgun.net",
+      "category": "Messaging and email",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.2",
+      "checked_at": "2026-12-04T04:23:22.388481Z"
+    },
+    {
+      "name": "Postmark",
+      "host": "api.postmarkapp.com",
+      "category": "Messaging and email",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.375470Z"
+    },
+    {
+      "name": "Airtable",
+      "host": "api.airtable.com",
+      "category": "Productivity and data",
+      "status": "classical",
+      "group": "secp256r1",
+      "tls": "TLS 1.2",
+      "checked_at": "2026-12-04T04:23:22.645125Z"
+    },
+    {
+      "name": "Segment",
+      "host": "api.segment.io",
+      "category": "Productivity and data",
+      "status": "classical",
+      "group": "X25519",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.433497Z"
+    },
+    {
+      "name": "Anthropic",
+      "host": "api.anthropic.com",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.064389Z"
+    },
+    {
+      "name": "Cohere",
+      "host": "api.cohere.com",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.391457Z"
+    },
+    {
+      "name": "DeepSeek",
+      "host": "api.deepseek.com",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.355430Z"
+    },
+    {
+      "name": "ElevenLabs",
+      "host": "api.elevenlabs.io",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.278755Z"
+    },
+    {
+      "name": "Google Gemini",
+      "host": "generativelanguage.googleapis.com",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.185388Z"
+    },
+    {
+      "name": "Groq",
+      "host": "api.groq.com",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.262521Z"
+    },
+    {
+      "name": "Hugging Face",
+      "host": "huggingface.co",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.209099Z"
+    },
+    {
+      "name": "Mistral",
+      "host": "api.mistral.ai",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.190835Z"
+    },
+    {
+      "name": "OpenAI",
+      "host": "api.openai.com",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.286166Z"
+    },
+    {
+      "name": "OpenRouter",
+      "host": "openrouter.ai",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.082131Z"
+    },
+    {
+      "name": "Perplexity",
+      "host": "api.perplexity.ai",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.334040Z"
+    },
+    {
+      "name": "Pinecone",
+      "host": "api.pinecone.io",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.355876Z"
+    },
+    {
+      "name": "Replicate",
+      "host": "api.replicate.com",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.351267Z"
+    },
+    {
+      "name": "Together AI",
+      "host": "api.together.xyz",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.356441Z"
+    },
+    {
+      "name": "xAI",
+      "host": "api.x.ai",
+      "category": "AI models",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.175437Z"
+    },
+    {
+      "name": "AWS S3",
+      "host": "s3.amazonaws.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.330021Z"
+    },
+    {
+      "name": "AWS STS",
+      "host": "sts.amazonaws.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.468034Z"
+    },
+    {
+      "name": "Cloudflare",
+      "host": "api.cloudflare.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.237272Z"
+    },
+    {
+      "name": "DigitalOcean",
+      "host": "api.digitalocean.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.263410Z"
+    },
+    {
+      "name": "Heroku",
+      "host": "api.heroku.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.285508Z"
+    },
+    {
+      "name": "Netlify",
+      "host": "api.netlify.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.519027Z"
+    },
+    {
+      "name": "Supabase",
+      "host": "api.supabase.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.253040Z"
+    },
+    {
+      "name": "Vercel",
+      "host": "api.vercel.com",
+      "category": "Cloud and hosting",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.209470Z"
+    },
+    {
+      "name": "Bitbucket",
+      "host": "api.bitbucket.org",
+      "category": "Code and packages",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.285262Z"
+    },
+    {
+      "name": "crates.io",
+      "host": "crates.io",
+      "category": "Code and packages",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.329745Z"
+    },
+    {
+      "name": "GitLab",
+      "host": "gitlab.com",
+      "category": "Code and packages",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.196499Z"
+    },
+    {
+      "name": "PyPI",
+      "host": "pypi.org",
+      "category": "Code and packages",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.082444Z"
+    },
+    {
+      "name": "Resend",
+      "host": "api.resend.com",
+      "category": "Messaging and email",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.373675Z"
+    },
+    {
+      "name": "Twilio",
+      "host": "api.twilio.com",
+      "category": "Messaging and email",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.355693Z"
+    },
+    {
+      "name": "PayPal",
+      "host": "api.paypal.com",
+      "category": "Payments and commerce",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.345195Z"
+    },
+    {
+      "name": "Shopify",
+      "host": "api.shopify.com",
+      "category": "Payments and commerce",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.356440Z"
+    },
+    {
+      "name": "Atlassian",
+      "host": "api.atlassian.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.191307Z"
+    },
+    {
+      "name": "Datadog",
+      "host": "api.datadoghq.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.489777Z"
+    },
+    {
+      "name": "HubSpot",
+      "host": "api.hubapi.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.258021Z"
+    },
+    {
+      "name": "Linear",
+      "host": "api.linear.app",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.225379Z"
+    },
+    {
+      "name": "Notion",
+      "host": "api.notion.com",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.185389Z"
+    },
+    {
+      "name": "Sentry",
+      "host": "sentry.io",
+      "category": "Productivity and data",
+      "status": "pq",
+      "group": "X25519MLKEM768",
+      "tls": "TLS 1.3",
+      "checked_at": "2026-12-04T04:23:22.285546Z"
+    }
+  ],
+  "licence": "CC BY 4.0, credit parole.sh"
+}

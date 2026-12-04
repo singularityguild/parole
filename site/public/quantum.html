@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Quantum Exposure Index: 11 of 48 APIs aren't quantum-safe · Parole</title>
+  <meta name="description" content="Which APIs negotiate post-quantum key exchange? 37 of 48 popular APIs do. 11 still use classical key exchange that can be recorded now and decrypted later: GitHub, Stripe, Slack, npm, SendGrid, Mailgun, Postmark, Airtable, Segment." />
+  <meta name="color-scheme" content="light dark" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="11 of 48 popular APIs aren't quantum-safe" />
+  <meta property="og:description" content="Live check of the APIs AI coding agents call most, 4 December 2026. Including GitHub, Stripe, Slack, npm, SendGrid, Mailgun, Postmark, Airtable, Segment." />
+  <meta property="og:url" content="https://parole.sh/quantum" />
+  <meta property="og:image" content="https://parole.sh/og-quantum.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://parole.sh/og-quantum.png" />
+  <link rel="canonical" href="https://parole.sh/quantum" />
+  <link rel="alternate" type="text/markdown" href="https://parole.sh/quantum.md" title="This index as Markdown" />
+  <link rel="alternate" type="application/json" href="https://parole.sh/quantum.json" title="This index as JSON" />
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"Dataset","name":"Parole Quantum Exposure Index","description":"Which popular APIs negotiate post-quantum (X25519MLKEM768) TLS key exchange, checked 4 December 2026.","url":"https://parole.sh/quantum","license":"https://creativecommons.org/licenses/by/4.0/","dateModified":"2026-12-04T04:23:22.645125Z","creator":{"@type":"Organization","name":"Parole","url":"https://parole.sh"},"distribution":[{"@type":"DataDownload","encodingFormat":"application/json","contentUrl":"https://parole.sh/quantum.json"}]}
+  </script>
+  <link rel="icon" href="./favicon.ico" sizes="any" />
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <section class="night hero qhero">
+    <div class="bars" aria-hidden="true"></div>
+    <div class="wrap">
+      <header class="nav on-night">
+        <a class="mark" href="./"><svg viewBox="0 0 22 22" aria-hidden="true"><defs> <mask id="pm"> <rect width="22" height="22" fill="#fff"/> <circle cx="8.4" cy="12.2" r="1.25" fill="#000"/> <circle cx="13.6" cy="12.2" r="1.25" fill="#000"/> <g stroke="#000" stroke-width="2.5"> <line x1="4.9" y1="0" x2="4.9" y2="22"/> <line x1="11" y1="8.6" x2="11" y2="22"/> <line x1="17.1" y1="0" x2="17.1" y2="22"/> </g> </mask> </defs> <g mask="url(#pm)"> <rect x="2.6" y="7.2" width="16.8" height="10.4" rx="3" fill="currentColor"/> <line x1="11" y1="7.2" x2="11" y2="4.6" stroke="currentColor" stroke-width="1.4"/> <circle cx="11" cy="4" r="1.3" fill="currentColor"/> </g> <g stroke="currentColor" stroke-width="1.3" stroke-linecap="round"> <line x1="4.9" y1="2.4" x2="4.9" y2="19.8"/> <line x1="11" y1="9.6" x2="11" y2="19.8"/> <line x1="17.1" y1="2.4" x2="17.1" y2="19.8"/> </g></svg>
+          parole
+        </a>
+        <nav class="nav-links">
+          <a href="./#how">How it works</a>
+          <a href="#table">The index</a>
+          <a href="./#pricing">Pricing</a>
+        </nav>
+      </header>
+      <p class="eyebrow">Quantum Exposure Index · 4 December 2026</p>
+      <h1>11 of 48 popular APIs <em>aren't quantum&#8209;safe.</em></h1>
+      <p class="lede">Traffic protected by classical key exchange can be <strong>recorded today and read once quantum computers can break it</strong>. Every API key sent that way stays exposed for as long as the key is valid. We checked the APIs AI coding agents call most.</p>
+      <div class="qstats">
+        <div><b>48</b><span>APIs checked</span></div>
+        <div class="ok"><b>37</b><span>quantum-safe</span></div>
+        <div class="bad"><b>11</b><span>still classical</span></div>
+      </div>
+      <div class="cta">
+        <a class="btn btn-primary" href="https://twitter.com/intent/tweet?text=11%20of%2048%20popular%20APIs%20still%20use%20key%20exchange%20a%20quantum%20computer%20can%20break%2C%20including%20GitHub%2C%20Stripe%2C%20Slack.%20Traffic%20recorded%20today%20can%20be%20read%20later.%20Check%20your%20own%20keys%3A&amp;url=https%3A%2F%2Fparole.sh%2Fquantum" target="_blank" rel="noopener">Share the index</a>
+        <a class="btn btn-ghost" href="#yours">Check your own keys</a>
+        <a class="btn btn-ghost" href="./quantum.json">Data (JSON)</a>
+      </div>
+    </div>
+  </section>
+
+  <main class="wrap">
+    <section class="block" id="table">
+      <div class="head">
+        <div>
+          <p class="eyebrow"><span class="n">01</span> The index</p>
+          <h2>Who's ready, <em>and who isn't.</em></h2>
+        </div>
+        <p class="sub">Checked 4 December 2026 from London, UK. The classical ones are at the top.</p>
+      </div>
+      <div class="compare-wrap">
+        <table class="qtable">
+          <thead><tr><th scope="col">API</th><th scope="col">Category</th><th scope="col">Status</th><th scope="col">Key exchange</th><th scope="col">TLS</th></tr></thead>
+          <tbody>
+<tr class="classical"><td><b>GitHub</b><span>github.com</span></td><td>Code and packages</td><td class="st">Classical</td><td><code>X25519</code></td><td>TLS 1.3</td></tr>
+<tr class="classical"><td><b>GitHub API</b><span>api.github.com</span></td><td>Code and packages</td><td class="st">Classical</td><td><code>X25519</code></td><td>TLS 1.3</td></tr>
+<tr class="classical"><td><b>Stripe</b><span>api.stripe.com</span></td><td>Payments and commerce</td><td class="st">Classical</td><td><code>X25519</code></td><td>TLS 1.3</td></tr>
+<tr class="classical"><td><b>Slack</b><span>slack.com</span></td><td>Messaging and email</td><td class="st">Classical</td><td><code>X25519</code></td><td>TLS 1.3</td></tr>
+<tr class="classical"><td><b>Slack webhooks</b><span>hooks.slack.com</span></td><td>Messaging and email</td><td class="st">Classical</td><td><code>X25519</code></td><td>TLS 1.3</td></tr>
+<tr class="classical"><td><b>npm</b><span>registry.npmjs.org</span></td><td>Code and packages</td><td class="st">Classical</td><td><code>X25519</code></td><td>TLS 1.2</td></tr>
+<tr class="classical"><td><b>SendGrid</b><span>api.sendgrid.com</span></td><td>Messaging and email</td><td class="st">Classical</td><td><code>X25519</code></td><td>TLS 1.3</td></tr>
+<tr class="classical"><td><b>Mailgun</b><span>api.mailgun.net</span></td><td>Messaging and email</td><td class="st">Classical</td><td><code>X25519</code></td><td>TLS 1.2</td></tr>
+<tr class="classical"><td><b>Postmark</b><span>api.postmarkapp.com</span></td><td>Messaging and email</td><td class="st">Classical</td><td><code>X25519</code></td><td>TLS 1.3</td></tr>
+<tr class="classical"><td><b>Airtable</b><span>api.airtable.com</span></td><td>Productivity and data</td><td class="st">Classical</td><td><code>secp256r1</code></td><td>TLS 1.2</td></tr>
+<tr class="classical"><td><b>Segment</b><span>api.segment.io</span></td><td>Productivity and data</td><td class="st">Classical</td><td><code>X25519</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>Anthropic</b><span>api.anthropic.com</span></td><td>AI models</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>Cohere</b><span>api.cohere.com</span></td><td>AI models</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>DeepSeek</b><span>api.deepseek.com</span></td><td>AI models</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>ElevenLabs</b><span>api.elevenlabs.io</span></td><td>AI models</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>Google Gemini</b><span>generativelanguage.googleapis.com</span></td><td>AI models</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>Groq</b><span>api.groq.com</span></td><td>AI models</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>Hugging Face</b><span>huggingface.co</span></td><td>AI models</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>Mistral</b><span>api.mistral.ai</span></td><td>AI models</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>OpenAI</b><span>api.openai.com</span></td><td>AI models</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>OpenRouter</b><span>openrouter.ai</span></td><td>AI models</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>Perplexity</b><span>api.perplexity.ai</span></td><td>AI models</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>Pinecone</b><span>api.pinecone.io</span></td><td>AI models</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>Replicate</b><span>api.replicate.com</span></td><td>AI models</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>Together AI</b><span>api.together.xyz</span></td><td>AI models</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>xAI</b><span>api.x.ai</span></td><td>AI models</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>AWS S3</b><span>s3.amazonaws.com</span></td><td>Cloud and hosting</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>AWS STS</b><span>sts.amazonaws.com</span></td><td>Cloud and hosting</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>Cloudflare</b><span>api.cloudflare.com</span></td><td>Cloud and hosting</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>DigitalOcean</b><span>api.digitalocean.com</span></td><td>Cloud and hosting</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>Heroku</b><span>api.heroku.com</span></td><td>Cloud and hosting</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>Netlify</b><span>api.netlify.com</span></td><td>Cloud and hosting</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>Supabase</b><span>api.supabase.com</span></td><td>Cloud and hosting</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>Vercel</b><span>api.vercel.com</span></td><td>Cloud and hosting</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>Bitbucket</b><span>api.bitbucket.org</span></td><td>Code and packages</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>crates.io</b><span>crates.io</span></td><td>Code and packages</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>GitLab</b><span>gitlab.com</span></td><td>Code and packages</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>PyPI</b><span>pypi.org</span></td><td>Code and packages</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>Resend</b><span>api.resend.com</span></td><td>Messaging and email</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>Twilio</b><span>api.twilio.com</span></td><td>Messaging and email</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>PayPal</b><span>api.paypal.com</span></td><td>Payments and commerce</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>Shopify</b><span>api.shopify.com</span></td><td>Payments and commerce</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>Atlassian</b><span>api.atlassian.com</span></td><td>Productivity and data</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>Datadog</b><span>api.datadoghq.com</span></td><td>Productivity and data</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>HubSpot</b><span>api.hubapi.com</span></td><td>Productivity and data</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>Linear</b><span>api.linear.app</span></td><td>Productivity and data</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>Notion</b><span>api.notion.com</span></td><td>Productivity and data</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+<tr class="pq"><td><b>Sentry</b><span>sentry.io</span></td><td>Productivity and data</td><td class="st">Quantum-safe</td><td><code>X25519MLKEM768</code></td><td>TLS 1.3</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="also">Method: a TLS 1.3 ClientHello offering the hybrid post-quantum group X25519MLKEM768 alongside classical X25519; we record the group each server chooses. Results vary by region and CDN edge, and change as providers roll out support. Data is CC BY 4.0: <a href="./quantum.json">quantum.json</a>, <a href="./quantum.md">quantum.md</a>.</p>
+    </section>
+
+    <section class="block" id="why">
+      <div class="head">
+        <div>
+          <p class="eyebrow"><span class="n">02</span> Why it matters</p>
+          <h2>Harvest now, <em>decrypt later.</em></h2>
+        </div>
+        <p class="sub">An attacker who records your traffic today doesn't need a quantum computer today. They only need one before your key expires, and API keys often live for years.</p>
+      </div>
+      <dl class="stops">
+        <div><dt>What's at risk</dt><dd>Every request carries its API key in a header. On a classical connection, a recording of that request is a recording of the key.</dd></div>
+        <div><dt>What fixes it</dt><dd>Hybrid key exchange (X25519MLKEM768) combines a classical and a post-quantum algorithm, so breaking it needs both to fail. The API provider has to turn it on.</dd></div>
+        <div><dt>What you can do now</dt><dd>Rotate keys for classical APIs often, prefer short-lived tokens, and ask those providers when they'll support post-quantum TLS.</dd></div>
+      </dl>
+    </section>
+
+    <section class="block" id="yours">
+      <div class="head">
+        <div>
+          <p class="eyebrow"><span class="n">03</span> Your keys</p>
+          <h2>Which of <em>your</em> keys are exposed?</h2>
+        </div>
+        <p class="sub">Parole sees every request your agent makes, so it can tell you which of your own keys travel over classical key exchange, from real traffic.</p>
+      </div>
+<pre class="term qterm"><span class="p">$</span> cargo install parole
+<span class="p">$</span> parole pq scan            <span class="c"># any API, right now</span>
+<span class="p">$</span> parole pq report          <span class="c"># your keys, from your agent's real traffic</span></pre>
+      <p class="also">Parole also seals its own vault with hybrid ML-KEM-1024 + X25519 and signs its audit log with ML-DSA-87 + Ed25519. It doesn't claim FIPS validation or CNSA 2.0 certification. <a href="./">See what else it does.</a></p>
+    </section>
+
+    <footer>
+      <span class="sign">parole</span>
+      <nav>
+        <a href="./">Home</a>
+        <a href="mailto:support@parole.sh">support@parole.sh</a>
+        <a href="./terms">Terms</a>
+        <a href="./llms.txt">llms.txt</a>
+      </nav>
+    </footer>
+  </main>
+</body>
+</html>

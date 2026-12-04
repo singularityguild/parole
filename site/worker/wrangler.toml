@@ -11,7 +11,7 @@ routes = [
 directory = "../public"
 binding = "ASSETS"
 # Requests the Worker sees first: to count them, and to send AI readers the Markdown twin (src/stats.ts).
-run_worker_first = ["/", "/index.html", "/terms", "/terms.html", "/index.md", "/terms.md", "/llms.txt", "/robots.txt", "/sitemap.xml", "/download/*"]
+run_worker_first = ["/", "/index.html", "/terms", "/terms.html", "/index.md", "/terms.md", "/quantum", "/quantum.html", "/quantum.md", "/quantum.json", "/llms.txt", "/robots.txt", "/sitemap.xml", "/download/*"]
 
 # Daily counters: page views, Buy clicks, downloads, sales. Read them with ./stats.sh.
 [[d1_databases]]

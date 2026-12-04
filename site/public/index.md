@@ -79,6 +79,8 @@ Free for 48 hours, then a lifetime licence; 14-day money-back guarantee; Apple s
 
 **Can I get a refund?** Yes. Email support@parole.sh within 14 days of buying.
 
+**Which APIs are quantum-safe?** See the live Quantum Exposure Index at https://parole.sh/quantum: 37 of 48 popular APIs negotiate post-quantum key exchange; GitHub, Stripe, Slack, npm and others still don't.
+
 **Linux?** The CLI builds on Linux, but the sandbox there is much weaker than on macOS. The app is Mac only.
 
 ---
