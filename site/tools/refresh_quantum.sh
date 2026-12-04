@@ -45,7 +45,13 @@ fi
 log "scanning"
 HOSTS=$(python3 "$TOOLS/build_quantum.py" --hosts)
 # shellcheck disable=SC2086
-nice -n 10 "$PAROLE_BIN" --home "$SCAN_HOME" pq scan --json $HOSTS > "$TOOLS/pq-scan-latest.json"
+# Three passes: servers behind one name can disagree (different CDN edges). Consistent answers are
+# reported as-is; disagreements become "partial" (shown as Mixed) instead of a coin flip.
+for pass in 1 2 3; do
+  nice -n 10 "$PAROLE_BIN" --home "$SCAN_HOME" pq scan --json $HOSTS > "$STATE/pass$pass.json"
+  sleep 20
+done
+python3 "$TOOLS/merge_passes.py" "$STATE"/pass1.json "$STATE"/pass2.json "$STATE"/pass3.json > "$TOOLS/pq-scan-latest.json"
 python3 - "$TOOLS/pq-scan-latest.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
@@ -59,7 +65,7 @@ PREV=$(ls -1 "$PAROLE_QUANTUM_HISTORY"/*.json 2>/dev/null | grep -v "$(date -u +
 if [[ -n "$PREV" ]]; then
   FLIPPED=$(python3 - "$PREV" "$TOOLS/pq-scan-latest.json" <<'PY'
 import json, sys
-st = lambda r: "error" if r.get("error") else ("pq" if r["post_quantum"] else "classical")
+st = lambda r: "error" if r.get("error") else ("partial" if r.get("partial") else ("pq" if r["post_quantum"] else "classical"))
 prev = {r["host"]: st(r) for r in json.load(open(sys.argv[1]))}
 now = {r["host"]: st(r) for r in json.load(open(sys.argv[2]))}
 print(" ".join(h for h, s in now.items() if s != "error" and prev.get(h, "error") != "error" and prev[h] != s))
@@ -68,10 +74,11 @@ PY
   if [[ -n "$FLIPPED" ]]; then
     log "re-checking flips: $FLIPPED"
     # shellcheck disable=SC2086
-    "$PAROLE_BIN" --home "$SCAN_HOME" pq scan --json $FLIPPED > "$STATE/recheck.json"
+    for pass in 1 2 3; do "$PAROLE_BIN" --home "$SCAN_HOME" pq scan --json $FLIPPED > "$STATE/re$pass.json"; sleep 10; done
+    python3 "$TOOLS/merge_passes.py" "$STATE"/re1.json "$STATE"/re2.json "$STATE"/re3.json > "$STATE/recheck.json"
     python3 - "$TOOLS/pq-scan-latest.json" "$STATE/recheck.json" "$PREV" <<'PY'
 import json, sys
-st = lambda r: "error" if r.get("error") else ("pq" if r["post_quantum"] else "classical")
+st = lambda r: "error" if r.get("error") else ("partial" if r.get("partial") else ("pq" if r["post_quantum"] else "classical"))
 latest = json.load(open(sys.argv[1])); recheck = {r["host"]: r for r in json.load(open(sys.argv[2]))}
 prev = {r["host"]: r for r in json.load(open(sys.argv[3]))}
 for i, r in enumerate(latest):

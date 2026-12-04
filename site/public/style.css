@@ -218,6 +218,8 @@ section.block { padding: 112px 0 0; }
 .qstats b { display: block; font: 400 52px/1 var(--serif); color: var(--night-ink); }
 .qstats span { font: 500 12px/1.4 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--night-muted); }
 .qstats .ok b { color: var(--allow); } .qstats .bad b { color: var(--block); }
+.qstats .mix b { color: var(--touch); }
+.qtable tr.partial .st { color: #9a6a00; }
 .qtable { width: 100%; border-collapse: collapse; font-size: 14.5px; min-width: 640px; }
 .qtable th, .qtable td { padding: 12px 16px; text-align: left; border-top: 1px solid var(--line); vertical-align: middle; }
 .qtable thead th { border-top: 0; font: 500 12px/1.4 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
