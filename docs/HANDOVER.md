@@ -12,9 +12,9 @@
 `parole` is an open-core local secret broker, same-site misuse firewall, AWS SigV4 cryptographic signing oracle, MCP `stdio` guardrail, quantum-exposure scanner, and native macOS Touch ID gate for AI coding agents (`claude`, `codex`, `cursor`, custom scripts).
 
 - **Open-Source Core (`MIT OR Apache-2.0`):** `parole` CLI + `paroled` daemon in Rust (`crates/parole-core`, `crates/parole`).
-- **Commercial Product (\$49 one-time, zero human sales):**
+- **Commercial Product (\$19.99 one-time, zero human sales):**
   - **`Parole.app` for macOS (`macos-app/`):** Native SwiftUI Menu Bar app (`LSUIElement`) with live HTTP/MCP wiretap, 1-click Egress Mode switcher (`Keys Only` / `Ask via Touch ID` / `Strict Allowlist`), per-row Allow/Block Host controls, live 60s Touch ID lease countdowns + Panic Revoke All, Finder `.env` importer, `.zshrc`/MCP setup snippets, and offline `ML-DSA-87` license activation.
-  - **Storefront + Stateless Stripe Licensing (`site/`):** Static dark-mode site (`site/public/index.html`, `success.html`) + Cloudflare Worker (`site/worker/src/index.ts`) that creates \$49 Stripe Checkout sessions (with automatic PDF tax invoices enabled) and mints offline `PAROLE1.…` `ML-DSA-87` license keys on the spot with zero database.
+  - **Storefront + Stateless Stripe Licensing (`site/`):** Static dark-mode site (`site/public/index.html`, `success.html`) + Cloudflare Worker (`site/worker/src/index.ts`) that creates \$19.99 Stripe Checkout sessions (with automatic PDF tax invoices enabled) and mints offline `PAROLE1.…` `ML-DSA-87` license keys on the spot with zero database.
 
 ---
 
@@ -40,7 +40,7 @@ Any future agent extending `parole` should understand these boundaries:
 
 ---
 
-## 4. Exact Remaining Checklist to Launch `v0.1.0` + \$49 App
+## 4. Exact Remaining Checklist to Launch `v0.1.0` + \$19.99 App
 
 ### Step A — Dogfood Locally for a Few Days (Recommended First)
 1. Install the `v0.1.0` binaries locally and build `Parole.app`:

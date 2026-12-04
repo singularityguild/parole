@@ -6,10 +6,13 @@ export interface Env {
   STRIPE_WEBHOOK_SECRET: string;
   PAROLE_VENDOR_PRIVATE_KEY: string;
   RESEND_API_KEY?: string;
-  RESEND_FROM_EMAIL?: string;
+  LICENSE_FROM_EMAIL?: string;
+  EMAIL?: { send(message: Record<string, unknown>): Promise<{ messageId: string }> };
   PRICE_CENTS: string;
   PRODUCT_NAME: string;
   DMG_DOWNLOAD_URL: string;
+  STRIPE_AUTOMATIC_TAX?: string;
+  STRIPE_REQUIRE_TERMS?: string;
 }
 
 const LICENSE_CTX = new TextEncoder().encode("parole.pro.license.mldsa87.v1");
@@ -72,7 +75,7 @@ async function handleCreateCheckout(request: Request, url: URL, env: Env): Promi
     success_url: `${base}/success.html?session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${base}/#buy`,
     "line_items[0][price_data][currency]": "usd",
-    "line_items[0][price_data][unit_amount]": env.PRICE_CENTS || "4900",
+    "line_items[0][price_data][unit_amount]": env.PRICE_CENTS || "1999",
     "line_items[0][price_data][product_data][name]":
       env.PRODUCT_NAME || "Parole.app for macOS — Lifetime License",
     "line_items[0][price_data][product_data][description]":
@@ -80,9 +83,19 @@ async function handleCreateCheckout(request: Request, url: URL, env: Env): Promi
     "line_items[0][quantity]": "1",
     // Eliminates manual invoice/receipt support emails completely
     "invoice_creation[enabled]": "true",
-    "automatic_tax[enabled]": "true",
     allow_promotion_codes: "true",
   });
+  // Stripe Tax needs a head-office address and registrations first; until then, Checkout fails if this is on.
+  if (env.STRIPE_AUTOMATIC_TAX === "true") body.set("automatic_tax[enabled]", "true");
+  // Required tick box accepting the terms (which include a 14-day refund).
+  // Needs a Terms URL in Stripe's public details.
+  if (env.STRIPE_REQUIRE_TERMS !== "false") {
+    body.set("consent_collection[terms_of_service]", "required");
+    body.set(
+      "custom_text[terms_of_service_acceptance][message]",
+      `I agree to the [Terms](${base}/terms). Not happy? Full refund within 14 days.`
+    );
+  }
 
   const stripeRes = await fetch("https://api.stripe.com/v1/checkout/sessions", {
     method: "POST",
@@ -173,7 +186,7 @@ async function handleStripeWebhook(request: Request, env: Env): Promise<Response
         ""
       ).toLowerCase();
 
-      if (email && env.RESEND_API_KEY && env.PAROLE_VENDOR_PRIVATE_KEY) {
+      if (email && env.PAROLE_VENDOR_PRIVATE_KEY && (env.EMAIL || env.RESEND_API_KEY)) {
         const issuedAtUnix =
           typeof session.created === "number" ? session.created : Math.floor(Date.now() / 1000);
         const issued = await mintMlDsa87License(
@@ -182,29 +195,37 @@ async function handleStripeWebhook(request: Request, env: Env): Promise<Response
           session.id,
           issuedAtUnix
         );
-        await fetch("https://api.resend.com/emails", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${env.RESEND_API_KEY}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            from: env.RESEND_FROM_EMAIL || "Parole <licenses@parole.sh>",
-            to: [email],
-            subject: "Your Parole.app Lifetime License Key (ML-DSA-87)",
-            text: [
-              "Thanks for buying Parole.app for macOS!",
-              "",
-              `Download Parole.app (.dmg): ${env.DMG_DOWNLOAD_URL}`,
-              "",
-              "Open Parole in your macOS Menu Bar -> Pro tab -> Paste your offline ML-DSA-87 license key:",
-              "",
-              issued.token,
-              "",
-              "— the maintainer",
-            ].join("\n"),
-          }),
-        });
+        const from = env.LICENSE_FROM_EMAIL || "licences@parole.sh";
+        const subject = "Your Parole licence key";
+        const text = [
+          "Thanks for buying Parole for Mac.",
+          "",
+          `Download: ${env.DMG_DOWNLOAD_URL}`,
+          "",
+          "Open Parole from the menu bar, go to the Pro tab, and paste this key:",
+          "",
+          issued.token,
+          "",
+          "Or run: parole license activate '<key>'",
+          "",
+          "Keep this email. Questions: support@parole.sh",
+        ].join("\n");
+        try {
+          if (env.EMAIL) {
+            await env.EMAIL.send({ from: { email: from, name: "Parole" }, to: email, replyTo: "support@parole.sh", subject, text });
+          } else {
+            const res = await fetch("https://api.resend.com/emails", {
+              method: "POST",
+              headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+              body: JSON.stringify({ from: `Parole <${from}>`, to: [email], reply_to: "support@parole.sh", subject, text }),
+            });
+            if (!res.ok) throw new Error(`Resend ${res.status}`);
+          }
+        } catch (err) {
+          // The buyer still gets the key on the success page; Stripe retries on 5xx, so report it.
+          console.error("licence email failed", session.id, String(err));
+          return jsonResp({ error: "licence email failed" }, 500);
+        }
       }
     }
   }

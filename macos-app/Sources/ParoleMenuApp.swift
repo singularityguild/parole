@@ -947,12 +947,12 @@ struct ParoleMenuApp: App {
                 .cornerRadius(8)
             } else {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Parole.app for macOS — $49 One-Time")
+                    Text("Parole.app for macOS — $19.99 One-Time")
                         .font(.headline)
                     Text("No subscriptions. Zero cloud telemetry. 100% offline cryptographic license key.")
                         .font(.caption)
                         .foregroundColor(.secondary)
-                    Button("Buy Lifetime License ($49) →") {
+                    Button("Buy Lifetime License ($19.99) →") {
                         if let url = URL(string: storefrontURL) {
                             NSWorkspace.shared.open(url)
                         }

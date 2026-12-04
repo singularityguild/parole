@@ -1,4 +1,4 @@
-//! Offline Post-Quantum (`ML-DSA-87` FIPS 204) License Keys for Parole.app ($49 One-Time Pro)
+//! Offline Post-Quantum (`ML-DSA-87` FIPS 204) License Keys for Parole.app ($19.99 One-Time Pro)
 //!
 //! Zero license-server phone-home required: Stripe Webhook signs a compact JSON claim using the
 //! vendor's offline `ML-DSA-87` private key; `Parole.app` & `parole license verify` verify offline.

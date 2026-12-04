@@ -221,7 +221,7 @@ enum AuditAction {
 
 #[derive(Subcommand, Debug)]
 enum LicenseAction {
-    /// Generate a fresh vendor `ML-DSA-87` keypair for signing $49 Parole Pro licenses
+    /// Generate a fresh vendor `ML-DSA-87` keypair for signing $19.99 Parole Pro licenses
     Keygen,
     /// Issue a signed offline `PAROLE1....` license key (used by Stripe webhook or CLI)
     Issue {
