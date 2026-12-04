@@ -40,6 +40,11 @@ From each project's public documentation, 4 December 2026.
 | Tamper-evident audit log | Signed, hash-chained | No | Request log | No | No |
 | Post-quantum vault | Yes | No | No | No | No |
 | Runs locally, no account | Yes | Yes | Open-source version; hosted needs an Infisical account | Needs Docker | No |
+| Scans agent transcripts for leaked keys | Yes (`parole check --agents`) | Yes | No | No | No |
+| Keys stay in 1Password, Infisical, Doppler… | Yes (1Password, Infisical, Doppler, Bitwarden, HashiCorp Vault, any command) | No | Infisical | No | 1Password only |
+| Agents in containers and on other machines | Yes (per-agent tokens and keys) | No | Yes | Its own microVMs | No |
+| One-command setup for each agent | Claude Code, Codex, Gemini, OpenCode, Cursor, Windsurf | Yes | Guides | Supported agents | No |
+| Readiness check | Yes (`parole doctor`) | Yes | No | No | No |
 | Live view on your Mac | Menu-bar app | No | Web dashboard | No | No |
 
 ## Pricing
