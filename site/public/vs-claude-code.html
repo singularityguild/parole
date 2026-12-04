@@ -58,7 +58,7 @@
             <tr><th scope="row">What sandboxed shell commands see</th><td>A per-session placeholder</td><td>A fake key, useless off the proxy</td></tr>
             <tr><th scope="row">Hooks, MCP servers, LSP, status line</th><td><b>Not covered</b>: they run unsandboxed with full access</td><td>Covered under <code>parole run</code>: they only ever see fake keys</td></tr>
             <tr><th scope="row">WebFetch and WebSearch</th><td><b>Not covered</b> by the sandbox</td><td>At most a fake key, sent through Parole's proxy</td></tr>
-            <tr><th scope="row">Other agents (Codex, Gemini, Cursor, scripts, Docker)</th><td>No</td><td>Yes, including remote agents with their own tokens</td></tr>
+            <tr><th scope="row">Other agents (Codex, Antigravity, Grok Build, scripts, Docker)</th><td>No</td><td>Yes, including remote agents with their own tokens</td></tr>
             <tr><th scope="row">Misuse on an allowed host</th><td>Domain allowlist only</td><td>Blocks Gists, foreign GitHub orgs, other S3 buckets, risky Stripe and AWS calls, SQL <code>DROP</code></td></tr>
             <tr><th scope="row">Approval for risky calls</th><td>Claude Code's permission prompts</td><td>Touch ID, with the amount shown</td></tr>
             <tr><th scope="row">Response scrubbing</th><td>Not documented</td><td>Real values scrubbed from responses, including streams</td></tr>
