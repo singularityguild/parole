@@ -36,121 +36,180 @@
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
-  <div class="wrap">
-    <header class="nav">
-      <a class="mark" href="./">
-        <svg viewBox="0 0 22 22" aria-hidden="true"><defs> <mask id="pm"> <rect width="22" height="22" fill="#fff"/> <circle cx="8.4" cy="12.2" r="1.25" fill="#000"/> <circle cx="13.6" cy="12.2" r="1.25" fill="#000"/> <g stroke="#000" stroke-width="2.5"> <line x1="4.9" y1="0" x2="4.9" y2="22"/> <line x1="11" y1="8.6" x2="11" y2="22"/> <line x1="17.1" y1="0" x2="17.1" y2="22"/> </g> </mask> </defs> <g mask="url(#pm)"> <rect x="2.6" y="7.2" width="16.8" height="10.4" rx="3" fill="currentColor"/> <line x1="11" y1="7.2" x2="11" y2="4.6" stroke="currentColor" stroke-width="1.4"/> <circle cx="11" cy="4" r="1.3" fill="currentColor"/> </g> <g stroke="currentColor" stroke-width="1.3" stroke-linecap="round"> <line x1="4.9" y1="2.4" x2="4.9" y2="19.8"/> <line x1="11" y1="9.6" x2="11" y2="19.8"/> <line x1="17.1" y1="2.4" x2="17.1" y2="19.8"/> </g></svg>
-        parole
-      </a>
-      <nav class="nav-links">
-        <a href="#how">How it works</a>
-        <a href="#pricing">Pricing</a>
-        <a href="https://github.com/singularityguild/parole">GitHub</a>
-        <button class="btn btn-primary btn-small" data-buy>Buy · $19.99</button>
-      </nav>
-    </header>
+  <section class="night hero">
+    <div class="bars" aria-hidden="true"></div>
+    <div class="wrap">
+      <header class="nav on-night">
+        <a class="mark" href="./"><svg viewBox="0 0 22 22" aria-hidden="true"><defs> <mask id="pm"> <rect width="22" height="22" fill="#fff"/> <circle cx="8.4" cy="12.2" r="1.25" fill="#000"/> <circle cx="13.6" cy="12.2" r="1.25" fill="#000"/> <g stroke="#000" stroke-width="2.5"> <line x1="4.9" y1="0" x2="4.9" y2="22"/> <line x1="11" y1="8.6" x2="11" y2="22"/> <line x1="17.1" y1="0" x2="17.1" y2="22"/> </g> </mask> </defs> <g mask="url(#pm)"> <rect x="2.6" y="7.2" width="16.8" height="10.4" rx="3" fill="currentColor"/> <line x1="11" y1="7.2" x2="11" y2="4.6" stroke="currentColor" stroke-width="1.4"/> <circle cx="11" cy="4" r="1.3" fill="currentColor"/> </g> <g stroke="currentColor" stroke-width="1.3" stroke-linecap="round"> <line x1="4.9" y1="2.4" x2="4.9" y2="19.8"/> <line x1="11" y1="9.6" x2="11" y2="19.8"/> <line x1="17.1" y1="2.4" x2="17.1" y2="19.8"/> </g></svg>
+          parole
+        </a>
+        <nav class="nav-links">
+          <a href="#how">How it works</a>
+          <a href="#quantum">Post-quantum</a>
+          <a href="#pricing">Pricing</a>
+          <button class="btn btn-primary btn-small" data-buy>Buy · $19.99</button>
+        </nav>
+      </header>
 
-    <main>
-      <section class="hero">
-        <p class="kicker">For Claude Code, Codex and any agent you run on a Mac</p>
-        <h1>Trust your agent with the work. Not the keys.</h1>
-        <p class="lede">
-          Claude Code and Codex work with your API keys <strong>without ever seeing them</strong>.
-          Real keys live in a post-quantum encrypted vault, get added only on requests to the API they belong to,
-          and anything risky waits for your fingerprint.
-        </p>
-        <div class="cta">
-          <button class="btn btn-primary" data-buy>Get the Mac app · $19.99</button>
-          <a class="btn btn-ghost" href="#install">Install the free CLI</a>
+      <div class="hero-grid">
+        <div>
+          <p class="eyebrow">For Claude Code, Codex and any agent on your Mac</p>
+          <h1>Trust your agent <span class="br"></span>with the work. <span class="br"></span><em>Not the keys.</em></h1>
+          <p class="lede">
+            Your agent works with your API keys <strong>without ever seeing them</strong>.
+            Real keys live in a post-quantum encrypted vault, get added only on requests to the API they belong to,
+            and anything risky waits for your fingerprint.
+          </p>
+          <div class="cta">
+            <button class="btn btn-primary" data-buy>Get the Mac app · $19.99</button>
+            <a class="btn btn-ghost" href="#how">How it works</a>
+          </div>
+          <div class="install" id="install">
+            <code><span class="prompt">$ </span><span id="cmd">cargo install parole &amp;&amp; parole init</span></code>
+            <button type="button" id="copy">Copy</button>
+          </div>
         </div>
-        <div class="install" id="install">
-          <code><span class="prompt">$ </span><span id="cmd">cargo install parole &amp;&amp; parole init</span></code>
-          <button type="button" id="copy">Copy</button>
-        </div>
 
-        <p class="pq"><strong>Post-quantum by default</strong> ML-KEM vault · ML-DSA-signed audit log · quantum-safe key exchange offered on every request · <a href="#stops">see which keys are still exposed</a></p>
-
-        <div class="log" role="figure" aria-label="Example of Parole's live request log">
-          <div class="log-head"><span>parole watch</span><span>a prompt-injected agent, live</span></div>
+        <figure class="log" aria-label="Example of Parole's live request log">
+          <div class="log-head"><span class="live">parole watch</span><span>a prompt-injected agent</span></div>
           <ol>
-            <li><span class="v v-block">BLOCKED</span><span class="req">POST api.github.com/gists</span><span class="why">Your own GitHub token, used to post your code to a public Gist.</span></li>
-            <li><span class="v v-block">BLOCKED</span><span class="req">POST paste.example/upload</span><span class="why">Something shaped like your Stripe key, sent to a host it isn't pinned to.</span></li>
-            <li><span class="v v-touch">TOUCH ID</span><span class="req">POST api.stripe.com/v1/refunds</span><span class="why">$250.00 refund. You approved it once; the grant expires in 60 seconds.</span></li>
-            <li><span class="v v-allow">ALLOWED</span><span class="req">POST api.anthropic.com/v1/messages</span><span class="why">Real key added on the way out, response streamed back untouched.</span></li>
+            <li class="blocked"><span class="v v-block">BLOCKED</span><span class="req">POST api.github.com/gists</span><span class="why">Your own GitHub token, used to post your code to a public Gist.</span></li>
+            <li class="blocked"><span class="v v-block">BLOCKED</span><span class="req">POST paste.example/upload</span><span class="why">Something shaped like your Stripe key, sent to a host it isn't pinned to.</span></li>
+            <li><span class="v v-touch">TOUCH ID</span><span class="req">POST api.stripe.com/v1/refunds</span><span class="why">$250.00 refund. Waits for your fingerprint, with the amount shown.</span></li>
+            <li><span class="v v-allow">ALLOWED</span><span class="req">POST api.anthropic.com/v1/messages</span><span class="why">Real key added on the way out. The agent only ever held a fake.</span></li>
             <li><span class="v v-allow">ALLOWED</span><span class="req">PUT acme-prod.s3.amazonaws.com/report.json</span><span class="why">AWS request re-signed with your real credentials.</span></li>
           </ol>
+          <div class="log-foot">2 blocked · 1 waiting for you · audit log signed<span class="cursor" aria-hidden="true"></span></div>
+        </figure>
+      </div>
+
+      <div class="pq-band">
+        <strong>Post-quantum by default</strong>
+        <span>ML-KEM vault</span><span>ML-DSA-signed audit log</span><span>Quantum-safe key exchange offered on every request</span>
+        <a href="#quantum">Which keys are still exposed?</a>
+      </div>
+    </div>
+  </section>
+
+  <main class="wrap">
+    <section class="block" id="how">
+      <div class="head">
+        <div>
+          <p class="eyebrow"><span class="n">01</span> How it works</p>
+          <h2>Fakes for the agent. <em>The real thing</em> for the API.</h2>
         </div>
-      </section>
+        <p class="sub">Everything runs on your Mac. No account, and no cloud service holding your keys.</p>
+      </div>
+      <ol class="steps">
+        <li>
+          <h3>Vault the keys</h3>
+          <p><code>parole init</code> moves the real keys into an encrypted vault and leaves look-alike fakes in <code>.env</code>. Your code can't tell the difference.</p>
+        </li>
+        <li>
+          <h3>Run the agent inside</h3>
+          <p><code>parole run -- claude</code> starts the agent in a sandbox that can't read the vault, <code>~/.ssh</code>, <code>~/.aws</code> or the Docker socket.</p>
+        </li>
+        <li>
+          <h3>Check every request</h3>
+          <p>The proxy swaps in the real key only for the host it's pinned to, and only if the request passes your rules.</p>
+        </li>
+      </ol>
+    </section>
 
-      <section id="how">
-        <h2>How it works</h2>
-        <p class="sub">Everything runs on your Mac. No account, no cloud service holding your keys.</p>
-        <ol class="steps">
-          <li>
-            <h3>Vault the keys</h3>
-            <p><code>parole init</code> moves real keys into an encrypted vault and leaves fakes in <code>.env</code> that look the same to your code.</p>
-          </li>
-          <li>
-            <h3>Run the agent inside</h3>
-            <p><code>parole run -- claude</code> starts the agent in a macOS sandbox that can't read the vault, <code>~/.ssh</code>, <code>~/.aws</code> or the Docker socket.</p>
-          </li>
-          <li>
-            <h3>Check every request</h3>
-            <p>The proxy adds the real key only for the host it's pinned to, and only if the request passes your rules.</p>
-          </li>
-        </ol>
-      </section>
-
-      <section id="stops">
-        <h2>What it stops</h2>
-        <p class="sub">Pinning a key to a host isn't enough. A hijacked agent can do plenty of damage with your own token on the right host.</p>
-        <dl class="stops">
-          <div><dt>Reading the key</dt><dd>Environment dumps, <code>cat .env</code>, the vault file: the agent only ever finds fakes.</dd></div>
-          <div><dt>Theft on a trusted host</dt><dd>Posting your repo to a Gist, a foreign GitHub org or someone else's S3 bucket with your own credentials.</dd></div>
-          <div><dt>Keys sent elsewhere</dt><dd>Requests carrying key-shaped data to hosts the key isn't pinned to.</dd></div>
-          <div><dt>Risky actions</dt><dd>Deletes, merges and refunds wait for Touch ID, with the amount shown.</dd></div>
-          <div><dt>Sandbox escapes</dt><dd>Docker and SSH-agent sockets, cloud credential files, and direct connections that skip the proxy.</dd></div>
-          <div><dt>Covering tracks</dt><dd>Every request goes into a signed, hash-chained audit log. Edits and truncation are detected.</dd></div>
-        </dl>
-        <p class="also">Also: AWS SigV4 re-signing, guards for local MCP servers, and <code>parole pq scan</code> to see which of your APIs still use key exchange that isn't post-quantum. Read the <a href="https://github.com/singularityguild/parole/blob/main/THREAT_MODEL.md">threat model</a> for what it doesn't stop.</p>
-      </section>
-
-      <section id="pricing"><span id="buy"></span>
-        <h2>Pricing</h2>
-        <p class="sub">The engine is open source. The Mac app is how you'll actually live with it.</p>
-        <div class="plans">
-          <div class="plan">
-            <h3>Parole CLI</h3>
-            <div class="price">Free <small>MIT / Apache-2.0</small></div>
-            <p class="note">Everything that protects your keys.</p>
-            <ul>
-              <li>Encrypted vault and fake keys</li>
-              <li>macOS sandbox for any agent</li>
-              <li>Proxy rules, AWS re-signing, MCP guard</li>
-              <li>Touch ID prompts for risky calls</li>
-              <li><code>parole watch</code> in the terminal, signed audit log</li>
-            </ul>
-            <a class="btn btn-ghost" href="https://github.com/singularityguild/parole">View on GitHub</a>
-          </div>
-          <div class="plan paid">
-            <h3>Parole for Mac</h3>
-            <div class="price">$19.99 <small>once</small></div>
-            <p class="note">A menu-bar app on top of the CLI.</p>
-            <ul>
-              <li>Every request live, in the menu bar</li>
-              <li>Allow or block a host in one click</li>
-              <li>Switch modes: keys only, ask on new hosts, strict allowlist</li>
-              <li>See open Touch ID grants, revoke them all at once</li>
-              <li>Drag in a <code>.env</code> to vault it</li>
-            </ul>
-            <button class="btn btn-primary" data-buy>Buy Parole for Mac</button>
-            <p class="fine">Free for 48 hours · lifetime licence · 14-day money-back guarantee · Apple silicon, macOS 13+</p>
-          </div>
+    <section class="block" id="stops">
+      <div class="head">
+        <div>
+          <p class="eyebrow"><span class="n">02</span> What it stops</p>
+          <h2>Stealing the key is only <em>one way in.</em></h2>
         </div>
-      </section>
+        <p class="sub">Pinning a key to a host isn't enough. A prompt-injected agent can do plenty of damage with your own token on the right host.</p>
+      </div>
+      <dl class="stops">
+        <div><dt>Reading the key</dt><dd>Environment dumps, <code>cat .env</code>, the vault file: the agent only ever finds fakes.</dd></div>
+        <div><dt>Theft on a trusted host</dt><dd>Posting your repo to a Gist, a foreign GitHub org or someone else's S3 bucket with your own credentials.</dd></div>
+        <div><dt>Keys sent elsewhere</dt><dd>Requests carrying key-shaped data to hosts the key isn't pinned to.</dd></div>
+        <div><dt>Risky actions</dt><dd>Deletes, merges and refunds wait for Touch ID, with the amount shown.</dd></div>
+        <div><dt>Sandbox escapes</dt><dd>Docker and SSH-agent sockets, cloud credential files, and direct connections that skip the proxy.</dd></div>
+        <div><dt>Covering tracks</dt><dd>Every request goes into a signed, hash-chained audit log. Edits and truncation are detected.</dd></div>
+      </dl>
+      <p class="also">Also: AWS SigV4 re-signing and guards for local MCP servers. The <a href="https://github.com/singularityguild/parole/blob/main/THREAT_MODEL.md">threat model</a> lists what it doesn't stop.</p>
+    </section>
+  </main>
 
-      <section id="faq">
-        <h2>Questions</h2>
+  <section class="night quantum" id="quantum">
+    <div class="bars" aria-hidden="true"></div>
+    <div class="wrap q-grid">
+      <div>
+        <p class="eyebrow"><span class="n">03</span> Post-quantum</p>
+        <h2>Recorded today. <em>Decrypted later.</em></h2>
+        <p class="sub">Traffic captured now can be read once quantum computers can break today's key exchange. Parole seals what it holds with post-quantum cryptography, and tells you which of your keys still travel exposed.</p>
+        <ul class="q-facts">
+          <li><b>A post-quantum vault</b>Hybrid ML-KEM-1024 and X25519, so breaking it needs both kinds of maths to fail.</li>
+          <li><b>A signed record of everything</b>Each audit entry carries an ML-DSA-87 and an Ed25519 signature.</li>
+          <li><b>Quantum-safe connections where the API allows</b>Every request offers hybrid X25519MLKEM768 key exchange first.</li>
+        </ul>
+      </div>
+      <div>
+<pre class="term"><span class="p">$</span> parole pq report
+<span class="c">KEY                  REQUESTS   PQ  CLASSICAL  HOST</span>
+ANTHROPIC_API_KEY         214  <span class="ok">214</span>          0  api.anthropic.com
+OPENAI_API_KEY             88   <span class="ok">88</span>          0  api.openai.com
+GITHUB_TOKEN               41    0         <span class="bad">41</span>  api.github.com
+STRIPE_SECRET_KEY          12    0         <span class="bad">12</span>  api.stripe.com
+
+<span class="bad">2 keys</span> still cross classical key exchange.
+<span class="c">Rotate them often, or give them short lifetimes.</span></pre>
+        <p class="note">Example output. Whether a connection is post-quantum is up to the API's servers: in December 2026 the model APIs, AWS and Cloudflare were; GitHub, Stripe and npm weren't. Parole doesn't claim FIPS validation or CNSA 2.0 certification.</p>
+      </div>
+    </div>
+  </section>
+
+  <div class="wrap">
+    <section class="block" id="pricing"><span id="buy"></span>
+      <div class="head">
+        <div>
+          <p class="eyebrow"><span class="n">04</span> Pricing</p>
+          <h2>Free to protect. <em>$19.99</em> to watch.</h2>
+        </div>
+        <p class="sub">The engine is open source and stays free. The Mac app is how you live with it day to day.</p>
+      </div>
+      <div class="plans">
+        <div class="plan">
+          <h3>Parole CLI</h3>
+          <div class="price">Free <small>MIT / Apache-2.0</small></div>
+          <p class="note">Everything that protects your keys.</p>
+          <ul>
+            <li>Encrypted vault and fake keys</li>
+            <li>macOS sandbox for any agent</li>
+            <li>Proxy rules, AWS re-signing, MCP guard</li>
+            <li>Touch ID prompts for risky calls</li>
+            <li><code>parole watch</code> in the terminal, signed audit log</li>
+          </ul>
+          <a class="btn btn-ghost" href="#install">Install the CLI</a>
+        </div>
+        <div class="plan paid">
+          <h3>Parole for Mac</h3>
+          <div class="price">$19.99 <small>once</small></div>
+          <p class="note">A menu-bar app on top of the CLI.</p>
+          <ul>
+            <li>Every request live, in the menu bar</li>
+            <li>Allow or block a host in one click</li>
+            <li>Switch modes: keys only, ask on new hosts, strict allowlist</li>
+            <li>See open Touch ID approvals, revoke them all at once</li>
+            <li>Drag in a <code>.env</code> to vault it</li>
+          </ul>
+          <button class="btn btn-primary" data-buy>Buy Parole for Mac</button>
+          <p class="fine">Free for 48 hours · lifetime licence · 14-day money-back guarantee · Apple silicon, macOS 13+</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" id="faq">
+      <div class="faq-grid">
+        <div>
+          <p class="eyebrow"><span class="n">05</span> Questions</p>
+          <h2>The <em>fine print</em>, in plain words.</h2>
+        </div>
         <div class="faq">
           <details>
             <summary>If the core is open source, why pay?</summary>
@@ -181,15 +240,16 @@
             <p>The CLI builds on Linux, but the sandbox there is much weaker than on macOS. The app is Mac only.</p>
           </details>
         </div>
-      </section>
-    </main>
+      </div>
+    </section>
 
     <footer>
-      <span>© 2026 Parole</span>
+      <span class="sign">parole</span>
       <nav>
         <a href="mailto:support@parole.sh">support@parole.sh</a>
         <a href="./terms">Terms</a>
-        <a href="https://github.com/singularityguild/parole">GitHub</a>
+        <a href="./llms.txt">llms.txt</a>
+        <span>© 2026 Parole</span>
       </nav>
     </footer>
   </div>
