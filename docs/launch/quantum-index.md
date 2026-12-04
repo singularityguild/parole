@@ -1,7 +1,9 @@
 # Launch drafts: Quantum Exposure Index (4 December 2026)
 
 Data: https://parole.sh/quantum (JSON at /quantum.json). Scanned 4 Dec 2026 04:23 UTC from London, one vantage point.
-Headline facts: 48 APIs that AI coding agents call; 37 negotiate hybrid X25519MLKEM768; 11 are classical:
+UPDATE: the index now covers 183 APIs and refreshes daily (144 quantum-safe, 39 classical on 4 Dec, including Microsoft Graph, Azure, Entra ID, AWS Bedrock and Lambda, Docker Hub, GHCR, Plaid, Salesforce). Rewrite the numbers below from https://parole.sh/quantum.json on the day you post.
+
+Original 48-API facts: 37 negotiate hybrid X25519MLKEM768; 11 are classical:
 GitHub (web and API), Stripe, Slack (and webhooks), npm, SendGrid, Mailgun, Postmark, Airtable, Segment.
 Every AI model API checked (Anthropic, OpenAI, Gemini, Mistral, Groq, xAI, DeepSeek...) plus AWS, Cloudflare, GitLab, PayPal and Shopify are quantum-safe.
 
