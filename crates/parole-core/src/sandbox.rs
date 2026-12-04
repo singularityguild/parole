@@ -32,6 +32,7 @@ pub const HIDDEN_CREDENTIAL_PATHS: &[&str] = &[
     ".pypirc",
     ".cargo/credentials",
     ".cargo/credentials.toml",
+    ".config/containers/auth.json",
 ];
 
 /// Unix sockets that would let the agent act outside the sandbox: container engines (start a
@@ -49,6 +50,17 @@ pub const BLOCKED_SOCKET_PATHS: &[&str] = &[
     "Library/Group Containers/2BUA8C4S2C.com.1password/t",
 ];
 
+/// Extra Linux paths hidden from the sandbox (in addition to [`BLOCKED_SOCKET_PATHS`]): system
+/// container engines and the system D-Bus. The per-user runtime directory (`$XDG_RUNTIME_DIR`,
+/// holding the session bus, `systemd --user`, rootless Docker/Podman, gpg-agent and keyring
+/// sockets) is hidden as a whole; see [`SandboxExtras::runtime_dir`].
+pub const LINUX_BLOCKED_PATHS: &[&str] = &[
+    "/run/docker.sock",
+    "/run/podman",
+    "/run/containerd",
+    "/run/dbus/system_bus_socket",
+];
+
 /// Everything outside `parole_home` that the profile needs to know about.
 #[derive(Debug, Clone, Default)]
 pub struct SandboxExtras {
@@ -58,6 +70,10 @@ pub struct SandboxExtras {
     pub read_only_files: Vec<PathBuf>,
     /// Additional sockets to block (e.g. the live `SSH_AUTH_SOCK`).
     pub blocked_sockets: Vec<PathBuf>,
+    /// Linux only: the per-user runtime directory (`$XDG_RUNTIME_DIR`, usually `/run/user/<uid>`),
+    /// replaced by an empty directory in the sandbox. `systemd-run --user` over the session bus
+    /// would otherwise start any command outside the sandbox.
+    pub runtime_dir: Option<PathBuf>,
 }
 
 impl SandboxExtras {
@@ -73,6 +89,18 @@ impl SandboxExtras {
         if let Some(sock) = std::env::var_os("SSH_AUTH_SOCK") {
             if !sock.is_empty() {
                 extras.blocked_sockets.push(PathBuf::from(sock));
+            }
+        }
+        if let Some(rt) = std::env::var_os("XDG_RUNTIME_DIR") {
+            if !rt.is_empty() {
+                extras.runtime_dir = Some(PathBuf::from(rt));
+            }
+        }
+        #[cfg(target_os = "linux")]
+        if extras.runtime_dir.is_none() {
+            let rt = PathBuf::from(format!("/run/user/{}", unsafe { libc::getuid() }));
+            if rt.is_dir() {
+                extras.runtime_dir = Some(rt);
             }
         }
         extras
@@ -232,12 +260,57 @@ fn escape_sbpl(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-/// Builds Bubblewrap (`bwrap`) CLI arguments on Linux to mask `<parole_home>/vault` and
-/// `<parole_home>/run` with empty `tmpfs` mounts inside a private mount namespace.
-pub fn generate_linux_bwrap_args(parole_home: &Path, argv: &[String]) -> Vec<String> {
-    let vault_dir = parole_home.join("vault").to_string_lossy().to_string();
-    let run_dir = parole_home.join("run").to_string_lossy().to_string();
-    let mut args = vec![
+/// What the Linux sandbox needs besides the policy paths: the helper that runs inside it and the
+/// Unix socket that carries proxy traffic out of it (see [`crate::sandbox_linux`]).
+#[derive(Debug, Clone)]
+pub struct LinuxSandboxSpec {
+    /// The `parole` binary, run inside the sandbox as `parole __sandbox-init`.
+    pub helper_exe: PathBuf,
+    /// Host-side bridge socket; connections to it reach `paroled`'s proxy and nothing else.
+    pub bridge_socket: PathBuf,
+    /// Port the proxy listens on outside, and the helper listens on inside the sandbox.
+    pub proxy_port: u16,
+    /// Pass `--unshare-user --disable-userns` (bubblewrap 0.8+): the agent cannot create nested
+    /// user namespaces. Without it the masking mounts are still locked (they belong to a more
+    /// privileged namespace), but the agent keeps more kernel attack surface.
+    pub disable_nested_userns: bool,
+}
+
+/// Canonical form of an existing path (symlinks resolved, so `/var/run/x` mounts over the real
+/// `/run/x`), or `None` if it does not exist.
+fn existing_canonical(p: &Path) -> Option<PathBuf> {
+    std::fs::symlink_metadata(p).ok()?;
+    p.canonicalize().ok()
+}
+
+/// Builds Bubblewrap (`bwrap`) arguments for the Linux sandbox. Guarantees, for a process that
+/// cannot escape bubblewrap:
+/// 1. `<parole_home>/vault` and `<parole_home>/run` are empty `tmpfs` mounts (vault, master key,
+///    CA key and control socket are not there); the rest of `<parole_home>` is read-only.
+/// 2. The project's `parole.toml` (and other `read_only_files`) are read-only.
+/// 3. Credential stores outside Parole are replaced by empty directories or `/dev/null`.
+/// 4. Container-engine, SSH-agent and D-Bus sockets and the per-user runtime directory are
+///    replaced the same way, so connecting to them fails.
+/// 5. The agent gets its own network, PID, IPC, UTS (and cgroup) namespaces: no interface but
+///    loopback, so no TCP/UDP/ICMP to anywhere, no abstract Unix sockets of the host, and no view
+///    of host processes (no `ptrace`, `/proc/<pid>/mem` or `/proc/<pid>/environ` of `paroled`).
+///    The only way out is the proxy, forwarded by the helper over `spec.bridge_socket`.
+///
+/// Paths that do not exist at launch are not masked: a credential file created outside the
+/// sandbox while the agent runs is visible to it. (Seatbelt denies by path and has no such gap.)
+pub fn generate_linux_bwrap_args(
+    parole_home: &Path,
+    extras: &SandboxExtras,
+    spec: &LinuxSandboxSpec,
+    argv: &[String],
+) -> Vec<String> {
+    let s = |p: &Path| p.to_string_lossy().to_string();
+    let mut args: Vec<String> = vec!["--unshare-all".into()];
+    if spec.disable_nested_userns {
+        args.extend(["--unshare-user".into(), "--disable-userns".into()]);
+    }
+    args.extend([
+        "--die-with-parent".into(),
         "--bind".into(),
         "/".into(),
         "/".into(),
@@ -245,13 +318,77 @@ pub fn generate_linux_bwrap_args(parole_home: &Path, argv: &[String]) -> Vec<Str
         "/dev".into(),
         "--proc".into(),
         "/proc".into(),
-        "--tmpfs".into(),
-        vault_dir,
-        "--tmpfs".into(),
-        run_dir,
-        "--die-with-parent".into(),
+    ]);
+
+    // Parole's own state: read-only, with the secret directories replaced by empty ones.
+    let home = parole_home
+        .canonicalize()
+        .unwrap_or_else(|_| parole_home.to_path_buf());
+    args.extend(["--ro-bind".into(), s(&home), s(&home)]);
+    let mut masked_dirs: Vec<PathBuf> = Vec::new();
+    for sub in ["vault", "run"] {
+        let d = home.join(sub);
+        if d.is_dir() {
+            args.extend(["--tmpfs".into(), s(&d)]);
+            masked_dirs.push(d);
+        }
+    }
+
+    for f in &extras.read_only_files {
+        if let Some(c) = existing_canonical(f) {
+            if c.is_file() {
+                args.extend(["--ro-bind".into(), s(&c), s(&c)]);
+            }
+        }
+    }
+
+    let resolve = |rel: &str| -> Option<PathBuf> {
+        if rel.starts_with('/') {
+            Some(PathBuf::from(rel))
+        } else {
+            extras.user_home.as_ref().map(|h| h.join(rel))
+        }
+    };
+    let mut hide: Vec<PathBuf> = Vec::new();
+    hide.extend(extras.runtime_dir.iter().cloned());
+    hide.extend(HIDDEN_CREDENTIAL_PATHS.iter().filter_map(|r| resolve(r)));
+    hide.extend(BLOCKED_SOCKET_PATHS.iter().filter_map(|r| resolve(r)));
+    hide.extend(LINUX_BLOCKED_PATHS.iter().map(PathBuf::from));
+    hide.extend(extras.blocked_sockets.iter().cloned());
+
+    // Never hide the helper or the bridge socket: the sandbox could not start.
+    let keep = [spec.helper_exe.clone(), spec.bridge_socket.clone()];
+    let mut hidden: Vec<PathBuf> = Vec::new();
+    for p in hide {
+        let Some(c) = existing_canonical(&p) else {
+            continue;
+        };
+        if hidden.contains(&c)
+            || masked_dirs.iter().any(|d| c.starts_with(d))
+            || keep.iter().any(|k| k.starts_with(&c))
+        {
+            continue;
+        }
+        if c.is_dir() {
+            args.extend(["--tmpfs".into(), s(&c)]);
+            masked_dirs.push(c.clone());
+        } else {
+            // A file or a socket: /dev/null over it (connect() then fails with ECONNREFUSED).
+            args.extend(["--ro-bind".into(), "/dev/null".into(), s(&c)]);
+        }
+        hidden.push(c);
+    }
+
+    args.extend([
         "--".into(),
-    ];
+        s(&spec.helper_exe),
+        "__sandbox-init".into(),
+        "--bridge".into(),
+        s(&spec.bridge_socket),
+        "--port".into(),
+        spec.proxy_port.to_string(),
+        "--".into(),
+    ]);
     args.extend_from_slice(argv);
     args
 }
