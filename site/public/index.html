@@ -10,6 +10,26 @@
   <meta property="og:description" content="Fake keys in .env, real keys added only on the right requests, Touch ID before anything risky." />
   <meta property="og:url" content="https://parole.sh" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='4' y='10' width='16' height='11' rx='2.5' fill='%231d6b45'/%3E%3Cpath d='M8 10V7a4 4 0 0 1 8 0v3' fill='none' stroke='%231d6b45' stroke-width='2.4'/%3E%3C/svg%3E" />
+  <link rel="canonical" href="https://parole.sh/" />
+  <link rel="alternate" type="text/markdown" href="https://parole.sh/index.md" title="This page as Markdown" />
+  <meta property="og:type" content="website" />
+  <meta name="twitter:card" content="summary" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Parole for Mac",
+    "url": "https://parole.sh/",
+    "applicationCategory": "SecurityApplication",
+    "operatingSystem": "macOS 13 or later (Apple silicon)",
+    "description": "Keeps real API keys away from AI coding agents: fake keys in .env, a sandbox, a local proxy that adds the real key only on requests to the right API, and Touch ID before risky calls.",
+    "offers": [
+      { "@type": "Offer", "name": "Parole for Mac, lifetime licence", "price": "19.99", "priceCurrency": "USD", "url": "https://parole.sh/#pricing" },
+      { "@type": "Offer", "name": "Parole CLI", "price": "0", "priceCurrency": "USD", "url": "https://crates.io/crates/parole" }
+    ],
+    "author": { "@type": "Person", "name": "Singularity Guild" }
+  }
+  </script>
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
@@ -29,7 +49,7 @@
 
     <main>
       <section class="hero">
-        <p class="kicker">For Claude Code, Codex, Aider and any agent you run on a Mac</p>
+        <p class="kicker">For Claude Code, Codex and any agent you run on a Mac</p>
         <h1>Your agent never sees your API keys.</h1>
         <p class="lede">
           Parole swaps the keys in your <code>.env</code> for look-alike fakes. A local proxy puts the real key back
@@ -137,7 +157,11 @@
           </details>
           <details>
             <summary>Which agents does it work with?</summary>
-            <p>Anything you start with <code>parole run --</code>: Claude Code, Codex, Aider, your own scripts. Python, Node, curl and the AWS SDKs work through the proxy without changes.</p>
+            <p>Anything you start with <code>parole run --</code>: Claude Code, Codex, your own scripts. Python, Node, curl and the AWS SDKs work through the proxy without changes.</p>
+          </details>
+          <details>
+            <summary>Is there a Claude Code plugin?</summary>
+            <p>Yes. It warns when a session can see real keys, blocks commands that would print them, and teaches Claude to work with Parole's fake keys and proxy. In Claude Code, run <code>/plugin marketplace add singularityguild/parole-plugin</code>, then <code>/plugin install parole@parole</code>. It's also on ClawHub for OpenClaw: <code>npx clawhub install @logic/parole</code>. The plugin is a seatbelt; the protection is still <code>parole run -- claude</code>.</p>
           </details>
           <details>
             <summary>What doesn't it stop?</summary>
