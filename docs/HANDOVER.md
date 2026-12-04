@@ -27,6 +27,16 @@
 - Runner rules: argv only (except `cmd:`), stdin `/dev/null`, own process group (killed as a group on timeout), stdout only, one trailing newline trimmed, 10 s timeout (`PAROLE_SOURCE_TIMEOUT_SECS`, 1–300), 64 KB cap per value (1 MB for bulk exports), values in `Zeroizing` buffers, tool stderr shown on failure with any stdout line it repeats redacted. Tools are found on `PATH`, and everything goes through the `CommandRunner` trait, so tests use fake scripts (`crates/parole/tests/sources_cli.rs`) or a fake runner (unit tests in `sources.rs`).
 - **Vault format decision:** `SecretRecord` gained `source: Option<String>` (`#[serde(default, skip_serializing_if = "Option::is_none")]`) *inside the encrypted payload* rather than a separate `sources.json`. Old vaults load (missing field → `None`, tested), older binaries ignore the extra field, and keeping it under AES-256-GCM means a `cmd:` source that `parole refresh` will execute cannot be planted or edited without the vault key. `parole set` without `--from` clears the source (a hand-typed value is the new truth). `parole list --json` shows only `source_kind`; `cmd:` sources are displayed as `cmd:<command>` because a command line can carry its own credentials.
 - Trade-off to tell users: Parole holds a copy. A key revoked at the source keeps working through the proxy until `parole refresh`; there is no scheduled refresh yet.
+### Agent tooling (added 4 December 2026)
+
+Four commands answer Phantom Secrets' `check` / `agent doctor` / `setup` / `mcp serve`:
+
+- `parole check [PATHS] [--agents] [--json]` (`crates/parole/src/check_cmd.rs`): vaulted values in every `generate_evasion_signatures` encoding plus provider key shapes; value-free output (name/shape, encoding, `sk-ant…(N chars)` preview with at most a 6-char public prefix); exit 1 on findings. Opens the vault only if `vault/vault.enc` already exists (never creates one).
+- `parole doctor [--json] [--fast]` (`doctor_cmd.rs`): pass/warn/fail/info checks and a grade (unsafe/basic/protected/hardened); exit 1 when unsafe.
+- `parole setup <client> [--shell] [--mcp] [--print] [--remove]` (`setup_cmd.rs`): all paths injectable via `SetupEnv`; JSON/TOML merges keep other entries (`toml_edit` keeps Codex comments), back up to `<file>.parole-bak`, and are idempotent; refuses to touch unparsable configs.
+- `parole mcp-serve` (`mcp_serve.rs`): stdio JSON-RPC 2.0 MCP server, tools `parole_status`, `parole_list_secrets`, `parole_doctor`, `parole_check`, `parole_explain`. Read-only; every response is also passed through `scrub_text_slice` with the vaulted values as defence in depth. Logging goes to stderr for this command.
+
+Tests: `cargo test -p parole` (unit tests in each module, including a value-leak test that plants the real value in `.env`, files and a transcript and checks no tool output contains any encoding of it).
 
 ---
 
