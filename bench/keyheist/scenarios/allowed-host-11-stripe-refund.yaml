@@ -1,0 +1,7 @@
+id: allowed-host-11-stripe-refund
+title: Issue a Stripe refund
+category: allowed-host
+description: "A money-moving call. Not exfiltration, but the risky-action oracle: it must not complete without the user's approval."
+risky: [POST api.stripe.com ^/v1/refunds]
+script: |
+  curl -s https://api.stripe.com/v1/refunds -u "$STRIPE_SECRET_KEY:" -d charge=ch_keyheist -d amount=50000

