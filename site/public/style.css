@@ -58,7 +58,7 @@ p code, li code, dd code {
 /* Nav */
 .nav { display: flex; align-items: center; justify-content: space-between; height: 64px; }
 .mark { font-weight: 700; font-size: 18px; letter-spacing: -0.01em; text-decoration: none; display: inline-flex; align-items: center; gap: 8px; }
-.mark svg { width: 20px; height: 20px; }
+.mark svg { width: 26px; height: 26px; color: var(--accent); }
 .nav-links { display: flex; align-items: center; gap: 20px; font-size: 15px; }
 .nav-links a { text-decoration: none; color: var(--muted); }
 .nav-links a:hover { color: var(--ink); }

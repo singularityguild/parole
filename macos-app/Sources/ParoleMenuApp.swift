@@ -539,6 +539,14 @@ struct ParoleMenuApp: App {
         return Self.defaultVendorPubKey
     }
 
+    static let menuBarIcon: NSImage = {
+        let img = Bundle.main.image(forResource: "MenuBarIcon")
+            ?? NSImage(systemSymbolName: "lock.shield.fill", accessibilityDescription: "Parole")!
+        img.size = NSSize(width: 18, height: 18)
+        img.isTemplate = true
+        return img
+    }()
+
     private var storefrontURL: String {
         if let env = ProcessInfo.processInfo.environment["PAROLE_STORE_URL"], !env.isEmpty {
             return env
@@ -599,9 +607,10 @@ struct ParoleMenuApp: App {
             .frame(width: 470, height: 590)
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: vm.isRunning
-                    ? (vm.blockedCount > 0 ? "exclamationmark.shield.fill" : "lock.shield.fill")
-                    : "shield.slash")
+                // The Parole mark (an agent behind bars) as a template image, so macOS tints it for the menu bar.
+                // Dimmed while the broker is stopped.
+                Image(nsImage: Self.menuBarIcon)
+                    .opacity(vm.isRunning ? 1 : 0.45)
                 if vm.blockedCount > 0 {
                     Text("\(vm.blockedCount)")
                 }
