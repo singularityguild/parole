@@ -10,3 +10,4 @@ node_modules/
 *.sk
 /site/public/download/
 /.claude/
+/site/worker/parole.toml
