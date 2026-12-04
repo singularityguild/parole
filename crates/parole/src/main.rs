@@ -5,6 +5,7 @@ mod doctor_cmd;
 mod launch;
 mod mcp_runner;
 mod mcp_serve;
+mod oauth_cmd;
 mod pq_cmd;
 mod sources;
 mod setup_cmd;
@@ -216,6 +217,12 @@ enum Commands {
         /// `[remote] listen` key in <home>/parole.toml, if set.
         #[arg(long)]
         listen: Option<String>,
+    },
+
+    /// OAuth for remote MCP servers and APIs: Parole holds the tokens, agents get a phantom
+    Oauth {
+        #[command(subcommand)]
+        action: oauth_cmd::OauthAction,
     },
 
     /// Remote agents: tokens for clients that use Parole over the network (`--listen`)
@@ -533,6 +540,7 @@ async fn main() -> Result<()> {
             config,
             listen,
         } => run_daemon(home, port, config, TouchIdMode::from_env(), listen).await,
+        Commands::Oauth { action } => oauth_cmd::cmd_oauth(&home, action).await,
         Commands::Agents { action } => match action {
             AgentsAction::Add {
                 name,
@@ -1066,6 +1074,10 @@ fn print_wiretap_event(ev: &WiretapEvent) {
         EventVerdict::BlockedPolicy => ("BLOCKED", "\x1b[1;31m"),
         EventVerdict::BlockedExfil => ("EXFIL! ", "\x1b[1;41;97m"),
         EventVerdict::PqDowngrade => ("PQ-DOWN", "\x1b[1;43;30m"),
+        EventVerdict::OauthIssued => ("OAUTH+ ", "\x1b[1;34m"),
+        EventVerdict::OauthRefreshed => ("OAUTH~ ", "\x1b[34m"),
+        EventVerdict::OauthRevoked => ("OAUTH- ", "\x1b[1;34m"),
+        EventVerdict::OauthError => ("OAUTH! ", "\x1b[1;31m"),
     };
 
     let mut tags = Vec::new();

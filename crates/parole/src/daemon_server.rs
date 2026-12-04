@@ -302,6 +302,17 @@ async fn handle_control_client(
                     .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
                     .await?;
             }
+            ControlRequest::OauthRefresh { name } => {
+                let resp = match parole_core::oauth::ensure_fresh(&state, &name, true).await {
+                    Ok(_) => ControlResponse::Ok,
+                    Err(e) => ControlResponse::Error {
+                        message: e.to_string(),
+                    },
+                };
+                writer
+                    .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
+                    .await?;
+            }
             ControlRequest::SetEgressMode { mode } => {
                 {
                     let mut pol = state.policy.write();

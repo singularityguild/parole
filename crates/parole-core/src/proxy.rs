@@ -70,6 +70,8 @@ pub struct BrokerState {
     pq_probe_roots: Arc<RootCertStore>,
     /// Remote agents allowed on authenticated remote listeners (`agents.rs`)
     pub agents: AgentRegistry,
+    /// OAuth refresh locks, token-exchange cache and AS client (`oauth.rs`)
+    pub oauth: crate::oauth::OAuthBroker,
 }
 
 impl BrokerState {
@@ -125,6 +127,7 @@ impl BrokerState {
             pq_hosts: PqHostCache::new(),
             pq_probe_roots,
             agents,
+            oauth: crate::oauth::OAuthBroker::new()?,
         })
     }
 
@@ -593,9 +596,9 @@ async fn process_l7_request(
 
     // Every vaulted secret is still scrubbed from responses; a remote agent can only have
     // its permitted subset injected.
-    let all_secrets = state.secrets.read().clone();
+    let mut all_secrets = state.secrets.read().clone();
     let mut policy_snapshot = state.policy.read().clone();
-    let (secrets_snapshot, denied_secrets): (Vec<SecretRecord>, Vec<SecretRecord>) =
+    let (mut secrets_snapshot, denied_secrets): (Vec<SecretRecord>, Vec<SecretRecord>) =
         match &ctx.agent {
             Some(agent) => all_secrets
                 .iter()
@@ -672,6 +675,120 @@ async fn process_l7_request(
         }
     }
 
+    // Step 0: OAuth brokering. An OAuth phantom is only ever swapped on its resource's exact
+    // origin (scheme, host, port); anywhere else it counts as exfiltration. On the origin the
+    // token is refreshed if it is about to expire and narrowed by token exchange if a
+    // `--max-scope` policy is set.
+    let mut injection_overrides = policy_snapshot.host_overrides.clone();
+    injection_overrides.remove(crate::vault::ProviderKind::Oauth.as_str());
+    let mut oauth_notes: Vec<String> = Vec::new();
+    let mut oauth_on_origin: Vec<(String, String)> = Vec::new();
+    for i in 0..secrets_snapshot.len() {
+        let Some(meta) = secrets_snapshot[i].oauth.clone() else {
+            continue;
+        };
+        let name = secrets_snapshot[i].name.clone();
+        injection_overrides.remove(&name);
+        let on_origin = crate::oauth::Origin::of(&meta.resource)
+            .map(|o| o.matches_request(scheme, &host))
+            .unwrap_or(false);
+        if !on_origin {
+            secrets_snapshot[i].allowed_hosts.clear();
+            continue;
+        }
+        oauth_on_origin.push((name.clone(), meta.resource.clone()));
+        let phantom = secrets_snapshot[i].phantom_token.clone();
+        let carries_phantom = headers.iter().any(|(_, v)| {
+            v.to_str().map(|t| t.contains(phantom.as_str())).unwrap_or(false)
+        });
+        if !carries_phantom {
+            continue;
+        }
+        if meta.needs_refresh(Utc::now()) {
+            match crate::oauth::ensure_fresh(&state, &name, false).await {
+                Ok(_) => {
+                    let fresh = state.secrets.read().iter().find(|s| s.name == name).cloned();
+                    if let Some(fresh) = fresh {
+                        let pins = std::mem::take(&mut secrets_snapshot[i].allowed_hosts);
+                        secrets_snapshot[i] = fresh;
+                        secrets_snapshot[i].allowed_hosts = pins;
+                    }
+                }
+                Err(e) => oauth_notes.push(format!("refresh of '{}' failed: {}", name, e)),
+            }
+            all_secrets = state.secrets.read().clone();
+        }
+        match crate::oauth::narrowed_token(&state, &secrets_snapshot[i]).await {
+            Ok(crate::oauth::Narrowing::NotRequested) => {
+                oauth_notes.push(format!("OAuth token '{}' brokered", name));
+            }
+            Ok(crate::oauth::Narrowing::Narrowed { token, scopes }) => {
+                let mut scrub = secrets_snapshot[i].clone();
+                scrub.real_value = token.to_string();
+                all_secrets.push(scrub);
+                secrets_snapshot[i].real_value = token.to_string();
+                oauth_notes.push(format!(
+                    "OAuth token '{}' narrowed to [{}] via RFC 8693 token exchange",
+                    name,
+                    scopes.join(" ")
+                ));
+            }
+            Ok(crate::oauth::Narrowing::NotPossible) => {
+                oauth_notes.push(format!(
+                    "OAuth token '{}' brokered; narrowing to [{}] not possible (authorization server does not support RFC 8693 token exchange), stored token passed through",
+                    name,
+                    meta.max_scope.clone().unwrap_or_default().join(" ")
+                ));
+            }
+            Err(e) => {
+                let reason = format!(
+                    "OAuth token exchange for '{}' failed ({}); refusing to send the broader token its --max-scope policy excludes",
+                    name, e
+                );
+                state.emit(WiretapEvent {
+                    timestamp: Utc::now(),
+                    verdict: EventVerdict::OauthError,
+                    method,
+                    host: host.clone(),
+                    path: path_only(&path_and_query),
+                    status_code: 502,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    secrets_used: vec![name],
+                    sigv4_signed: false,
+                    response_scrubbed: false,
+                    reason: reason.clone(),
+                    lease_id: None,
+                    upstream_kx: None,
+                    agent: agent_name.clone(),
+                });
+                return json_error_response(
+                    StatusCode::BAD_GATEWAY,
+                    "parole_oauth_narrowing_failed",
+                    &reason,
+                );
+            }
+        }
+    }
+    // Refresh tokens, client secrets and cached narrowed tokens are scrubbed from responses too.
+    let mut oauth_scrub: Vec<SecretRecord> = Vec::new();
+    for s in all_secrets.iter() {
+        if let Some(m) = &s.oauth {
+            for v in [m.refresh_token.as_ref(), m.client_secret.as_ref()].into_iter().flatten() {
+                let mut c = s.clone();
+                c.real_value = v.clone();
+                oauth_scrub.push(c);
+            }
+        }
+    }
+    for (name, tok) in state.oauth.narrowed_values() {
+        if let Some(base) = all_secrets.iter().find(|s| s.name == name) {
+            let mut c = base.clone();
+            c.real_value = tok;
+            oauth_scrub.push(c);
+        }
+    }
+    all_secrets.extend(oauth_scrub);
+
     // Step 1: Credential inspection, multi-encoding exfil scan, & SigV4 / Basic / Bearer injection
     let transform = match inspect_and_inject_request_with(
         &method,
@@ -680,7 +797,7 @@ async fn process_l7_request(
         &mut headers,
         &mut body,
         &secrets_snapshot,
-        &policy_snapshot.host_overrides,
+        &injection_overrides,
         &policy_snapshot.injection,
     ) {
         Ok(t) => t,
@@ -736,6 +853,60 @@ async fn process_l7_request(
         } => (secret_names, providers, sigv4_signed),
     };
 
+    // Step 1b: MCP tool policy on JSON-RPC bodies sent to a remote MCP server's OAuth origin
+    // (Streamable HTTP), the same rules `parole mcp` applies to stdio servers.
+    let mut mcp_touch: Option<PolicyVerdict> = None;
+    if !oauth_on_origin.is_empty() && method.eq_ignore_ascii_case("POST") {
+        for (id, tool, args) in crate::oauth::mcp_tool_calls(&body) {
+            match crate::mcp::evaluate_mcp_tool_call(&policy_snapshot, &tool, &args) {
+                PolicyVerdict::Allow { .. } => {}
+                PolicyVerdict::Deny { reason } => {
+                    state.emit(WiretapEvent {
+                        timestamp: Utc::now(),
+                        verdict: EventVerdict::BlockedPolicy,
+                        method,
+                        host: host.clone(),
+                        path: format!("{}#tools/{}", path_only(&path_and_query), tool),
+                        status_code: 200,
+                        latency_ms: started.elapsed().as_millis() as u64,
+                        secrets_used,
+                        sigv4_signed,
+                        response_scrubbed: false,
+                        reason: reason.clone(),
+                        lease_id: None,
+                        upstream_kx: None,
+                        agent: agent_name.clone(),
+                    });
+                    let line = crate::mcp::build_mcp_blocked_response(
+                        &id,
+                        "parole_mcp_policy_denied",
+                        &reason,
+                    );
+                    return Response::builder()
+                        .status(StatusCode::OK)
+                        .header(http::header::CONTENT_TYPE, "application/json")
+                        .header("x-parole-blocked", "parole_mcp_policy_denied")
+                        .body(full_body(Bytes::from(line)))
+                        .unwrap();
+                }
+                PolicyVerdict::RequireTouchId {
+                    scope_key,
+                    human_prompt,
+                    reason,
+                } => {
+                    if mcp_touch.is_none() {
+                        let origin_host = authority_host(&host).to_ascii_lowercase();
+                        mcp_touch = Some(PolicyVerdict::RequireTouchId {
+                            scope_key: format!("mcp-remote:{}|{}", origin_host, scope_key),
+                            human_prompt: format!("[remote MCP {}] {}", origin_host, human_prompt),
+                            reason,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
     // Step 2: Evaluate Host Egress Policy (Little Snitch / Allowlist / Blocklist) + L7 AST Policy
     let pinned_hosts: Vec<String> = secrets_snapshot
         .iter()
@@ -786,6 +957,11 @@ async fn process_l7_request(
                 v
             }
         }
+    };
+
+    let l7_verdict = match (l7_verdict, mcp_touch) {
+        (PolicyVerdict::Allow { .. }, Some(t)) => t,
+        (v, _) => v,
     };
 
     let mut active_verdict = if secrets_used.is_empty() {
@@ -914,6 +1090,12 @@ async fn process_l7_request(
         }
     }
 
+    let verdict_reason = if oauth_notes.is_empty() {
+        verdict_reason
+    } else {
+        format!("{} | {}", verdict_reason, oauth_notes.join("; "))
+    };
+
     // Step 3: Forward upstream
     if targets_own_listener(&host, &ctx) {
         return json_error_response(
@@ -995,6 +1177,25 @@ async fn process_l7_request(
     match upstream_resp {
         Ok(mut resp) => {
             let status = resp.status();
+            let verdict_reason = match oauth_login_hint(
+                &state,
+                status,
+                resp.headers(),
+                scheme,
+                &host,
+                &path_and_query,
+                &oauth_on_origin,
+                &secrets_used,
+            ) {
+                Some(hint) => {
+                    warn!("{}", hint);
+                    if let Ok(hv) = http::HeaderValue::from_str(&hint) {
+                        resp.headers_mut().insert("x-parole-hint", hv);
+                    }
+                    format!("{} | {}", verdict_reason, hint)
+                }
+                None => verdict_reason,
+            };
 
             // Handle WebSocket 101 Switching Protocols bidirectional bridge
             if status == StatusCode::SWITCHING_PROTOCOLS && is_websocket_upgrade {
@@ -1139,6 +1340,77 @@ async fn process_l7_request(
             json_error_response(StatusCode::BAD_GATEWAY, "parole_upstream_error", &e.to_string())
         }
     }
+}
+
+/// A clear next step when a resource answers 401 (or 403 `insufficient_scope`) with a Bearer
+/// challenge: re-login (or step up) for a known OAuth secret, or log in for an unknown one.
+#[allow(clippy::too_many_arguments)]
+fn oauth_login_hint(
+    state: &BrokerState,
+    status: StatusCode,
+    headers: &http::HeaderMap,
+    scheme: &str,
+    host: &str,
+    path_and_query: &str,
+    oauth_on_origin: &[(String, String)],
+    secrets_used: &[String],
+) -> Option<String> {
+    if status != StatusCode::UNAUTHORIZED && status != StatusCode::FORBIDDEN {
+        return None;
+    }
+    let challenge = headers
+        .get_all(http::header::WWW_AUTHENTICATE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find_map(crate::oauth::parse_bearer_challenge)?;
+    let step_up = challenge.error.as_deref() == Some("insufficient_scope");
+    if status == StatusCode::FORBIDDEN && !step_up {
+        return None;
+    }
+    if let Some((name, resource)) = oauth_on_origin.first() {
+        if step_up {
+            let scope = challenge.scope.clone().unwrap_or_default();
+            return Some(format!(
+                "{} needs more OAuth scope ({}) for '{}': run `parole oauth login {} --resource {} --scope \"{}\"` (earlier scopes are kept)",
+                host, scope, name, name, resource, scope
+            ));
+        }
+        if secrets_used.iter().any(|s| s == name) {
+            crate::oauth::mark_stale(state, name);
+            return Some(format!(
+                "{} rejected the OAuth token for '{}'; Parole will refresh it on the next request if it holds a refresh token, otherwise run `parole oauth login {} --resource {}`",
+                host, name, name, resource
+            ));
+        }
+        return Some(format!(
+            "{} requires OAuth: send the phantom for '{}' as `Authorization: Bearer <phantom>` (see `parole oauth list`), or run `parole oauth login {} --resource {}`",
+            host, name, name, resource
+        ));
+    }
+    // Unknown origin: only an RFC 9728 challenge (`resource_metadata`) marks an OAuth resource
+    // Parole could broker; a bare Bearer 401 from an API keyed by a static token is not one.
+    challenge.resource_metadata.as_ref()?;
+    let clean = authority_host(host).to_ascii_lowercase();
+    let suggested = clean
+        .split('.')
+        .find(|l| !matches!(*l, "www" | "api" | "mcp"))
+        .unwrap_or("service")
+        .to_string();
+    let path = path_only(path_and_query);
+    let path = if path == "/" { String::new() } else { path };
+    Some(format!(
+        "{} requires OAuth{}: run `parole oauth login {} --resource {}://{}{}` so Parole holds the tokens and the agent only gets a phantom",
+        host,
+        challenge
+            .resource_metadata
+            .as_ref()
+            .map(|m| format!(" (resource metadata {})", m))
+            .unwrap_or_default(),
+        suggested,
+        scheme,
+        host,
+        path
+    ))
 }
 
 /// Streams `text/event-stream` chunks immediately on newline boundaries while scrubbing any

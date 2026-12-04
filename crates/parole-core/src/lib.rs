@@ -3,6 +3,7 @@ pub mod audit;
 pub mod events;
 pub mod license;
 pub mod mcp;
+pub mod oauth;
 pub mod policy;
 pub mod pq;
 pub mod pqc;
