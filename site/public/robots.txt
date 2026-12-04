@@ -1,0 +1,9 @@
+# parole.sh: Parole keeps real API keys away from AI coding agents.
+# Search engines and AI assistants are welcome to read and cite this site.
+User-agent: *
+Content-Signal: search=yes, ai-input=yes, ai-train=yes
+Allow: /
+Disallow: /api/
+Disallow: /success
+
+Sitemap: https://parole.sh/sitemap.xml

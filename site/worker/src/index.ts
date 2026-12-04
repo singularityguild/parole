@@ -1,4 +1,5 @@
 import { ml_dsa87 } from "@noble/post-quantum/ml-dsa.js";
+import { aiAgent, assetEvents, bump, isProbablyBot, markdownTwin, wantsMarkdown } from "./stats";
 
 export interface Env {
   ASSETS: Fetcher;
@@ -13,6 +14,7 @@ export interface Env {
   DMG_DOWNLOAD_URL: string;
   STRIPE_AUTOMATIC_TAX?: string;
   STRIPE_REQUIRE_TERMS?: string;
+  STATS?: D1Database;
 }
 
 const LICENSE_CTX = new TextEncoder().encode("parole.pro.license.mldsa87.v1");
@@ -26,13 +28,17 @@ const SECURITY_HEADERS: Record<string, string> = {
 };
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 
     // Works at domain root (`https://parole.sh/api/checkout`) OR mounted under a subpath
     // (`https://example.com/parole/api/checkout` or `https://parole.example.org/api/checkout`).
     if (url.pathname.endsWith("/api/checkout") && request.method === "POST") {
-      return handleCreateCheckout(request, url, env);
+      const resp = await handleCreateCheckout(request, url, env);
+      if (!isProbablyBot(request)) {
+        ctx.waitUntil(bump(env.STATS, ...(resp.ok ? (["buy_click", "checkout_created"] as const) : (["buy_click"] as const))));
+      }
+      return resp;
     }
 
     if (url.pathname.endsWith("/api/license") && request.method === "GET") {
@@ -40,7 +46,9 @@ export default {
     }
 
     if (url.pathname.endsWith("/api/webhook/stripe") && request.method === "POST") {
-      return handleStripeWebhook(request, env);
+      const { resp, sold } = await handleStripeWebhook(request, env);
+      if (sold) ctx.waitUntil(bump(env.STATS, "sale"));
+      return resp;
     }
 
     // Strip optional subpath prefix when serving static assets (`index.html`, `success.html`)
@@ -51,7 +59,36 @@ export default {
       assetReq = new Request(stripped.toString(), request);
     }
 
+    ctx.waitUntil(bump(env.STATS, ...assetEvents(request, url)));
+
+    // Pages with a Markdown twin: AI readers and Accept: text/markdown get the twin; browsers get
+    // the HTML, which names its twin in a Link header.
+    const twin = markdownTwin(new URL(assetReq.url).pathname);
+    if (twin && request.method === "GET") {
+      const twinUrl = new URL(assetReq.url);
+      twinUrl.pathname = twin;
+      if (wantsMarkdown(request, aiAgent(request))) {
+        const md = await env.ASSETS.fetch(new Request(twinUrl.toString(), { headers: request.headers }));
+        if (md.ok) {
+          const h = new Headers(md.headers);
+          h.set("Content-Type", "text/markdown; charset=utf-8");
+          h.set("Vary", "Accept, User-Agent");
+          return withSecurityHeaders(new Response(md.body, { status: 200, headers: h }));
+        }
+      }
+      const page = await env.ASSETS.fetch(assetReq);
+      const h = new Headers(page.headers);
+      h.append("Link", `<${url.origin}${twin}>; rel="alternate"; type="text/markdown"`);
+      h.set("Vary", "Accept, User-Agent");
+      return withSecurityHeaders(new Response(page.body, { status: page.status, statusText: page.statusText, headers: h }));
+    }
+
     const assetResp = await env.ASSETS.fetch(assetReq);
+    if (/\.md$/.test(url.pathname) && assetResp.ok) {
+      const h = new Headers(assetResp.headers);
+      h.set("Content-Type", "text/markdown; charset=utf-8");
+      return withSecurityHeaders(new Response(assetResp.body, { status: 200, headers: h }));
+    }
     return withSecurityHeaders(assetResp);
   },
 };
@@ -163,7 +200,7 @@ async function handleRetrieveLicense(url: URL, env: Env): Promise<Response> {
   });
 }
 
-async function handleStripeWebhook(request: Request, env: Env): Promise<Response> {
+async function handleStripeWebhook(request: Request, env: Env): Promise<{ resp: Response; sold: boolean }> {
   const sigHeader = request.headers.get("stripe-signature") || "";
   const rawBody = await request.text();
 
@@ -173,13 +210,16 @@ async function handleStripeWebhook(request: Request, env: Env): Promise<Response
     env.STRIPE_WEBHOOK_SECRET
   );
   if (!valid) {
-    return jsonResp({ error: "Invalid Stripe webhook signature" }, 400);
+    return { resp: jsonResp({ error: "Invalid Stripe webhook signature" }, 400), sold: false };
   }
 
   const event: any = JSON.parse(rawBody);
+  let sold = false;
   if (event.type === "checkout.session.completed") {
     const session = event.data.object;
     if (isSessionSettled(session)) {
+      // Counted only when we answer 2xx, so a Stripe retry after a failed email isn't counted twice.
+      sold = true;
       const email = (
         session.customer_details?.email ||
         session.customer_email ||
@@ -224,13 +264,13 @@ async function handleStripeWebhook(request: Request, env: Env): Promise<Response
         } catch (err) {
           // The buyer still gets the key on the success page; Stripe retries on 5xx, so report it.
           console.error("licence email failed", session.id, String(err));
-          return jsonResp({ error: "licence email failed" }, 500);
+          return { resp: jsonResp({ error: "licence email failed" }, 500), sold: false };
         }
       }
     }
   }
 
-  return jsonResp({ received: true });
+  return { resp: jsonResp({ received: true }), sold };
 }
 
 /**
