@@ -43,6 +43,8 @@ fn response_scrubber_covers_every_base64_alignment() {
         created_at: chrono::Utc::now(),
         source: None,
         oauth: None,
+        rotated_at: None,
+        connection: None,
     }];
     for prefix in ["", "B", "Be", "Bearer ", "Bearer  ", "token=", "Authorization: Bearer "] {
         for suffix in ["", "\n", "x", "xy"] {
