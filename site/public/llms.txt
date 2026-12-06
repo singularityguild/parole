@@ -27,9 +27,9 @@ parole run -- claude   # run any agent inside the sandbox and proxy
 
 ## More commands
 
-- `parole check [paths] --agents`: find keys that already leaked into files or Claude Code, Codex, Gemini and Cursor transcripts (never prints them).
+- `parole check [paths] --agents`: find keys that already leaked into files or Claude Code, Codex, Antigravity and Grok Build transcripts (never prints them).
 - `parole doctor`: grade a project from unsafe to hardened, with the fix for each problem.
-- `parole setup claude|codex|gemini|opencode|cursor|windsurf`: wire Parole into an agent; `--mcp` registers `parole mcp-serve`, a value-free MCP server.
+- `parole setup claude|codex|gemini|opencode|cursor`: wire Parole into Claude Code, Codex, Antigravity (`gemini`), OpenCode or Grok Build (`cursor`); `--mcp` registers `parole mcp-serve`, a value-free MCP server.
 - `parole set NAME --from op://…` (also `infisical:`, `doppler:`, `bws:`, `vault:`, `env:`, `cmd:`), `parole import`, `parole refresh`: keep keys in your secrets manager.
 - `parole agents add NAME`, `parole daemon --listen`, `parole docker`: agents in containers or on other machines use Parole as their key proxy with their own token.
 

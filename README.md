@@ -4,7 +4,7 @@
 
 mcp-name: io.github.singularityguild/parole
 
-`parole` is a local secret broker, same-site misuse firewall, AWS SigV4 signing oracle, MCP `stdio` guardrail, and macOS Touch ID gate for coding agents (`claude`, `codex`, `cursor`, and custom scripts).
+`parole` is a local secret broker, same-site misuse firewall, AWS SigV4 signing oracle, MCP `stdio` guardrail, and macOS Touch ID gate for coding agents (Claude Code, Codex, Antigravity, OpenCode, Grok Build and custom scripts).
 
 Your `.env` holds format-preserving phantom tokens (`ghp_parole_…`, `sk_live_parole_…`, `AKIAPAROLE…`). A local proxy outside the OS sandbox swaps real credentials into auth headers on the way out—and pauses risky actions for Touch ID.
 
@@ -85,7 +85,7 @@ Tools run with an argument list (no shell, except `cmd:`), with a 10-second time
 
 ```bash
 parole check                 # scan the current directory for leaked keys
-parole check --agents        # scan Claude Code, Codex, Gemini, Cursor and opencode transcripts
+parole check --agents        # scan Claude Code, Codex, Antigravity, Grok Build and OpenCode transcripts
 parole check --history       # scan shell and REPL history (~/.zsh_history, fish, psql, ...)
 parole check --git-history   # every commit's added lines (--since <ref> for recent ones)
 parole check --staged        # the index: what the pre-commit hook runs
@@ -93,7 +93,7 @@ parole hook install          # git pre-commit hook (--pre-push too); idempotent,
 parole setup ci --print      # GitHub Actions job that scans new commits
 parole list --stale          # keys older than 90 days (30 if sent over classical key exchange)
 parole doctor                # pass/warn/fail checks and a grade: unsafe / basic / protected / hardened
-parole setup claude          # print how to wire a client to Parole (claude, codex, gemini, opencode, cursor, windsurf)
+parole setup claude          # print how to wire a client to Parole (claude, codex, gemini = Antigravity, opencode, cursor = Grok Build)
 parole setup claude --shell  # typing `claude` now starts it under `parole run` (undo: --remove)
 parole setup cursor --mcp    # register Parole's MCP server in the client's config (merged, backup kept)
 parole setup claude --native-mask  # also turn on Claude Code's own credential mask mode for your phantoms
@@ -103,7 +103,7 @@ parole setup claude --native-mask  # also turn on Claude Code's own credential m
 - **`--json`** (check and doctor) adds three fields for agents: `next` (the one next step, `"none"` when nothing is wrong), `run` (the exact command for the user, if there is one) and `say` (one sentence the agent can tell the user).
 - **`parole doctor [--json] [--fast]`** checks the vault, unvaulted keys in `./.env*` (names only), a trusted `parole.toml`, the daemon and egress mode, the sandbox, the MITM CA (and whether macOS trusts it), whether this shell is inside `parole run`, the audit ledger, agent transcripts and shell history (`--fast` skips both scans), keys due for rotation (`[rotation] max_age_days`, default 90; `classical_kx_max_age_days`, default 30, for keys `parole pq report` saw cross a classical key exchange), database passwords vaulted out of connection strings, whether the sandbox hides the keychain, whether the git pre-commit hook is installed, and whether Claude Code's credential mask mode is on (informational). Every problem comes with the command that fixes it.
 - **`parole setup claude --native-mask`** enables Claude Code's built-in `sandbox.credentials` mask mode for every vaulted variable, with `injectHosts` set to that secret's exact pinned hosts, plus `sandbox.enabled`, `network.tlsTerminate` and those hosts in `network.allowedDomains`. It writes `~/.claude/settings.json` (Claude Code ignores mask entries in a project's `.claude/settings.json`), merged, backed up to `settings.json.parole-bak`, and idempotent; `--print` previews, `--remove` undoes. AWS keys and secrets pinned only to wildcard hosts are left out. Use it together with `parole run -- claude`, so what Claude Code masks is a phantom, not a real key. Comparison and caveats: [docs/vs-claude-code.md](docs/vs-claude-code.md).
-- **`parole setup <client>`** prints what to do; `--mcp` registers `parole mcp-serve` (`claude mcp add` when the CLI is installed, else `.mcp.json`; `~/.cursor/mcp.json`, `~/.codeium/windsurf/mcp_config.json`, `~/.codex/config.toml`, `~/.gemini/settings.json`, `~/.config/opencode/opencode.json`), keeping other entries and writing `<file>.parole-bak` first; `--shell` adds a marked block to `~/.zshrc` or `~/.bashrc`; `--print` shows the snippets without writing. GUI IDEs (Cursor, Windsurf) are launched with `parole run --no-sandbox -- <app>`: they get the proxy and fake keys, **not** the sandbox. Claude Code users can also install the plugin: `/plugin marketplace add singularityguild/parole-plugin`.
+- **`parole setup <client>`** prints what to do; `--mcp` registers `parole mcp-serve` (`claude mcp add` when the CLI is installed, else `.mcp.json`; `~/.cursor/mcp.json`, `~/.codex/config.toml`, `~/.gemini/settings.json`, `~/.config/opencode/opencode.json`), keeping other entries and writing `<file>.parole-bak` first; `--shell` adds a marked block to `~/.zshrc` or `~/.bashrc`; `--print` shows the snippets without writing. GUI IDEs (Cursor, Windsurf) are launched with `parole run --no-sandbox -- <app>`: they get the proxy and fake keys, **not** the sandbox. Claude Code users can also install the plugin: `/plugin marketplace add singularityguild/parole-plugin`.
 - **`parole mcp-serve`** is a stdio MCP server (protocol 2025-06-18) whose tools return no key values: `parole_status`, `parole_list_secrets` (names, providers, pinned hosts, phantom state of `.env`), `parole_doctor`, `parole_check`, `parole_read_masked` (a project file with every vaulted key replaced by `{{NAME}}` and every key-shaped value by `{{SECRET_xxxxxxxx}}`; at most 512 KB, text only, never Parole's state or a hidden credential file), and `parole_explain`, which turns a blocked request into an explanation and the command the *user* can run (for example `parole egress allow <host>`). No tool changes any setting.
 
 ---

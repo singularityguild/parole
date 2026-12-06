@@ -7,7 +7,7 @@ Source for every Claude Code claim below: the Claude Code sandboxing docs, <http
 ## Short answer
 
 - **Mask mode protects sandboxed shell commands, inside Claude Code only.** It is built in, free, and needs no extra daemon. Per the docs, `sandbox.credentials` "affects sandboxed Bash commands only": hooks, local MCP servers, plugin monitors, LSP servers, the status line, `apiKeyHelper` and mods "run with your full access", and WebFetch/WebSearch follow permission rules instead.
-- **Parole keeps the real key out of the agent's process altogether**, for any agent (Claude Code, Codex, Gemini CLI, scripts, MCP servers, containers), and adds request-level policy, Touch ID approvals, AWS SigV4 signing and a signed audit log.
+- **Parole keeps the real key out of the agent's process altogether**, for any agent (Claude Code, Codex, Antigravity, Grok Build, scripts, MCP servers, containers), and adds request-level policy, Touch ID approvals, AWS SigV4 signing and a signed audit log.
 - **Recommended: use both, with Parole upstream.** Run `parole run -- claude` and then `parole setup claude --native-mask`. Claude Code's environment then holds Parole *phantoms*, and mask mode hides even the phantom from sandboxed commands. No real key is ever in Claude Code's process, so the parts mask mode does not cover (MCP servers, hooks, WebFetch) also see only phantoms.
 
 ## What each covers
@@ -19,7 +19,7 @@ Source for every Claude Code claim below: the Claude Code sandboxing docs, <http
 | Hooks, local MCP servers, LSP, status line, `apiKeyHelper`, mods | **Not covered**: they run unsandboxed with full access (docs) | Covered when Claude Code runs under `parole run`: they inherit phantoms. `parole mcp` also wraps an MCP server in the sandbox |
 | WebFetch / WebSearch | **Not covered** by the sandbox; `allowedDomains` does not limit WebFetch (docs) | Under `parole run`, Claude Code's process holds only phantoms, so WebFetch can at most send a phantom (and it goes through Parole's proxy where the client honours `HTTPS_PROXY`) |
 | `!` shell-mode commands, `excludedCommands`, unsandboxed retries | Run outside the sandbox (docs) | Inherit phantoms and the proxy when Claude Code runs under `parole run` |
-| Other agents (Codex, Gemini CLI, Cursor, scripts, CI, Docker) | No | Yes (`parole run`, `parole mcp`, `parole docker`, remote agents with per-agent tokens) |
+| Other agents (Codex, Antigravity, Grok Build, scripts, CI, Docker) | No | Yes (`parole run`, `parole mcp`, `parole docker`, remote agents with per-agent tokens) |
 | Host pinning | `injectHosts` per entry; each host must also be in `network.allowedDomains`; without `injectHosts` it substitutes on **every** allowed domain | Every secret has pinned hosts; a phantom sent anywhere else is refused (raw, base64 in three alignments, hex, URL-encoded, Basic) |
 | Where the swap happens in a request | Request contents (the docs say the proxy "substitutes the real value inside request contents"; exact scope not documented) | Credential headers only by default (`Authorization`, `X-Api-Key`, …); query/body only by explicit per-secret opt-in. Blocks the "store the key in an issue body, read it back" attack |
 | Response scrubbing | Not documented | Real values are scrubbed from responses, including gzip and SSE streams |
