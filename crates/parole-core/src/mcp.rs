@@ -57,17 +57,28 @@ pub fn evaluate_mcp_tool_call(
     }
 
     // 3. AWS S3 bucket pinning on MCP tools
-    if !cfg.aws.allowed_s3_buckets.is_empty()
-        && !lower_tool.starts_with("get_")
-        && !lower_tool.starts_with("list_")
-    {
+    if !lower_tool.starts_with("get_") && !lower_tool.starts_with("list_") {
         if let Some(bucket) = arguments.get("bucket").and_then(|v| v.as_str()) {
-            let allowed = cfg
+            if cfg.aws.allowed_s3_buckets.is_empty() {
+                if cfg.aws.writes_require_known_bucket {
+                    return PolicyVerdict::RequireTouchId {
+                        scope_key: format!("aws:s3:bucket:{}", bucket.to_ascii_lowercase()),
+                        human_prompt: format!(
+                            "MCP tool '{}' on S3 bucket '{}' (not in [aws] allowed_s3_buckets)",
+                            tool_name, bucket
+                        ),
+                        reason: format!(
+                            "MCP S3 guard: bucket '{}' not in allowed_s3_buckets requires TouchID",
+                            bucket
+                        ),
+                    };
+                }
+            } else if !cfg
                 .aws
                 .allowed_s3_buckets
                 .iter()
-                .any(|b| b.eq_ignore_ascii_case(bucket));
-            if !allowed {
+                .any(|b| b.eq_ignore_ascii_case(bucket))
+            {
                 return PolicyVerdict::Deny {
                     reason: format!(
                         "MCP S3 guard: tool '{}' targeting unapproved bucket '{}' blocked",

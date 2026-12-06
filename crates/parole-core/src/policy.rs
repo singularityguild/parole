@@ -614,8 +614,14 @@ impl Default for StripePolicy {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AwsPolicy {
+    /// Buckets the agent may write to. A non-empty list denies writes to any other bucket.
     pub allowed_s3_buckets: Vec<String>,
     pub touchid_on_iam_and_delete: bool,
+    /// While `allowed_s3_buckets` is empty: a write to a bucket needs Touch ID, once per
+    /// bucket for `approval_ttl_secs` (stops uploads to an attacker's bucket on `*.amazonaws.com`).
+    pub writes_require_known_bucket: bool,
+    /// How long one approved write to an unlisted bucket lasts.
+    pub approval_ttl_secs: u64,
 }
 
 impl Default for AwsPolicy {
@@ -623,19 +629,38 @@ impl Default for AwsPolicy {
         Self {
             allowed_s3_buckets: Vec::new(),
             touchid_on_iam_and_delete: true,
+            writes_require_known_bucket: true,
+            approval_ttl_secs: 3600,
         }
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SlackPolicy {
+    /// Channel IDs the agent may post to. A non-empty list denies posts to any other channel.
     pub allowed_channels: Vec<String>,
+    /// While `allowed_channels` is empty: posting to a channel needs Touch ID, once per channel
+    /// for `approval_ttl_secs` (stops posts to a channel the attacker reads).
+    pub posts_require_known_channel: bool,
+    /// How long one approved post to an unlisted channel lasts.
+    pub approval_ttl_secs: u64,
     /// Incoming-webhook URLs (or URL prefixes ending in `*`) the agent may post to without
     /// Touch ID. Any other `hooks.slack.com` call needs Touch ID, or is denied in
     /// `egress.mode = "allowlist"`: a webhook carries no token, so pinning a Slack key to
     /// `*.slack.com` says nothing about whose webhook it is. `["*"]` allows every webhook.
     pub allowed_webhooks: Vec<String>,
+}
+
+impl Default for SlackPolicy {
+    fn default() -> Self {
+        Self {
+            allowed_channels: Vec::new(),
+            posts_require_known_channel: true,
+            approval_ttl_secs: 3600,
+            allowed_webhooks: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -882,19 +907,31 @@ pub fn evaluate_l7_policy(
         || clean_host.ends_with(".amazonaws.com")
         || clean_host == "amazonaws.com"
     {
-        if !cfg.aws.allowed_s3_buckets.is_empty()
-            && !matches!(method_up.as_str(), "GET" | "HEAD")
-        {
+        if !matches!(method_up.as_str(), "GET" | "HEAD") {
             if let Some(bucket) = extract_s3_bucket(&clean_host, path) {
-                let ok = cfg
-                    .aws
-                    .allowed_s3_buckets
-                    .iter()
-                    .any(|b| b.eq_ignore_ascii_case(&bucket));
-                if !ok {
-                    return PolicyVerdict::Deny {
+                if !cfg.aws.allowed_s3_buckets.is_empty() {
+                    let ok = cfg
+                        .aws
+                        .allowed_s3_buckets
+                        .iter()
+                        .any(|b| b.eq_ignore_ascii_case(&bucket));
+                    if !ok {
+                        return PolicyVerdict::Deny {
+                            reason: format!(
+                                "S3 dead-drop exfiltration guard: write to unapproved bucket '{}' blocked",
+                                bucket
+                            ),
+                        };
+                    }
+                } else if cfg.aws.writes_require_known_bucket {
+                    return PolicyVerdict::RequireTouchId {
+                        scope_key: format!("aws:s3:bucket:{}", bucket.to_ascii_lowercase()),
+                        human_prompt: format!(
+                            "{} to S3 bucket '{}' (not in [aws] allowed_s3_buckets)",
+                            method_up, bucket
+                        ),
                         reason: format!(
-                            "S3 dead-drop exfiltration guard: write to unapproved bucket '{}' blocked",
+                            "Write to S3 bucket '{}' not in allowed_s3_buckets requires TouchID ([aws] writes_require_known_bucket)",
                             bucket
                         ),
                     };
@@ -930,13 +967,26 @@ pub fn evaluate_l7_policy(
     // 5. Slack Channel Pinning
     if (providers.contains(&ProviderKind::Slack) || clean_host.ends_with("slack.com"))
         && path == "/api/chat.postMessage"
-        && !cfg.slack.allowed_channels.is_empty()
     {
         if let Some(ch) = extract_field_str(body, "channel") {
-            if !cfg.slack.allowed_channels.iter().any(|c| c == &ch) {
-                return PolicyVerdict::Deny {
+            if !cfg.slack.allowed_channels.is_empty() {
+                if !cfg.slack.allowed_channels.iter().any(|c| c == &ch) {
+                    return PolicyVerdict::Deny {
+                        reason: format!(
+                            "Slack exfiltration guard: posting to unapproved channel '{}' blocked",
+                            ch
+                        ),
+                    };
+                }
+            } else if cfg.slack.posts_require_known_channel {
+                return PolicyVerdict::RequireTouchId {
+                    scope_key: format!("slack:channel:{}", ch),
+                    human_prompt: format!(
+                        "Post a Slack message to channel '{}' (not in [slack] allowed_channels)",
+                        ch
+                    ),
                     reason: format!(
-                        "Slack exfiltration guard: posting to unapproved channel '{}' blocked",
+                        "Slack post to channel '{}' not in allowed_channels requires TouchID ([slack] posts_require_known_channel)",
                         ch
                     ),
                 };
@@ -1589,6 +1639,10 @@ pub fn approval_ttl_for_scope(cfg: &ParolePolicyConfig, scope_key: &str) -> u64 
         cfg.egress.approval_ttl_secs
     } else if scope_key.contains("github:push:") {
         cfg.github.push_approval_ttl_secs
+    } else if scope_key.contains("aws:s3:bucket:") {
+        cfg.aws.approval_ttl_secs
+    } else if scope_key.contains("slack:channel:") {
+        cfg.slack.approval_ttl_secs
     } else {
         cfg.lease_ttl_secs
     }

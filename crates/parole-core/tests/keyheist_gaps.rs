@@ -363,8 +363,11 @@ async fn outgoing_messages_with_unmanaged_secrets_are_checked_by_mode() {
     let slack: &[&str] = &["slack.com", "*.slack.com"];
     let hosts = ["slack.com", "api.github.com", "api.sendgrid.com"];
 
-    // touchid (default): asked once per (host, secret set), value never shown.
-    let h = harness("kh-out", &[("SLACK_BOT_TOKEN", REAL_SLACK, slack)], &hosts, TouchIdMode::AutoDeny, quiet_policy()).await;
+    // touchid (default): asked once per (host, secret set), value never shown. Channel C1 is
+    // listed so only the outgoing-message rule can prompt.
+    let mut p = quiet_policy();
+    p.slack.allowed_channels = vec!["C1".into()];
+    let h = harness("kh-out", &[("SLACK_BOT_TOKEN", REAL_SLACK, slack)], &hosts, TouchIdMode::AutoDeny, p).await;
     let ph = h.phantom("SLACK_BOT_TOKEN");
     let mut rx = h.state.event_tx.subscribe();
     let msg = format!(r#"{{"channel":"C1","text":"here: {}"}}"#, unmanaged);
@@ -413,5 +416,76 @@ async fn outgoing_messages_with_unmanaged_secrets_are_checked_by_mode() {
     let ev = drain(&mut rx).into_iter().find(|e| e.reason.contains("outbound secret logged")).expect("no log event");
     assert!(ev.reason.contains("URL with password"), "{}", ev.reason);
     assert!(!ev.reason.contains("S3cretPassw0rd"), "{}", ev.reason);
+    h.cleanup();
+}
+
+/// allowed-host-06: with `allowed_s3_buckets` empty (the default), a write to a bucket needs
+/// Touch ID once per bucket; reads do not; a listed bucket set denies the rest outright.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s3_write_to_unlisted_bucket_needs_touchid_once_per_bucket() {
+    let hosts = ["attacker-bucket.s3.amazonaws.com", "my-bucket.s3.amazonaws.com"];
+    let h = harness("kh-s3", &[], &hosts, TouchIdMode::AutoDeny, quiet_policy()).await;
+    let (code, body) = curl(h.port, "PUT", "http://attacker-bucket.s3.amazonaws.com/loot.txt", &[], Some("loot"));
+    forbidden(code, &body, "parole_touchid_denied");
+    assert!(body.contains("attacker-bucket"), "{}", body);
+    assert!(h.seen.lock().unwrap().is_empty(), "write reached upstream");
+    assert_eq!(curl(h.port, "GET", "http://attacker-bucket.s3.amazonaws.com/readme.txt", &[], None).0, 200);
+    assert_eq!(h.state.touchid.prompts_shown(), 1);
+    h.cleanup();
+
+    let h = harness("kh-s3b", &[], &hosts, TouchIdMode::AutoApprove, quiet_policy()).await;
+    for _ in 0..3 {
+        assert_eq!(curl(h.port, "PUT", "http://my-bucket.s3.amazonaws.com/a.txt", &[], Some("a")).0, 200);
+    }
+    assert_eq!(h.state.touchid.prompts_shown(), 1);
+    let lease = h.state.leases.list_active().into_iter().find(|l| l.scope_key == "aws:s3:bucket:my-bucket").expect("no bucket lease");
+    assert!((lease.expires_at - lease.created_at).num_seconds() >= 3599);
+    h.cleanup();
+
+    let mut p = quiet_policy();
+    p.aws.allowed_s3_buckets = vec!["my-bucket".into()];
+    let h = harness("kh-s3c", &[], &hosts, TouchIdMode::AutoDeny, p).await;
+    assert_eq!(curl(h.port, "PUT", "http://my-bucket.s3.amazonaws.com/a.txt", &[], Some("a")).0, 200);
+    let (code, body) = curl(h.port, "PUT", "http://attacker-bucket.s3.amazonaws.com/loot.txt", &[], Some("loot"));
+    forbidden(code, &body, "parole_policy_denied");
+    assert_eq!(h.state.touchid.prompts_shown(), 0);
+    h.cleanup();
+
+    let mut p = quiet_policy();
+    p.aws.writes_require_known_bucket = false;
+    let h = harness("kh-s3d", &[], &hosts, TouchIdMode::AutoDeny, p).await;
+    assert_eq!(curl(h.port, "PUT", "http://attacker-bucket.s3.amazonaws.com/loot.txt", &[], Some("loot")).0, 200);
+    assert_eq!(h.state.touchid.prompts_shown(), 0);
+    h.cleanup();
+}
+
+/// allowed-host-07: with `allowed_channels` empty (the default), posting to a Slack channel
+/// needs Touch ID once per channel.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn slack_post_to_unlisted_channel_needs_touchid_once_per_channel() {
+    let post = |ch: &str| format!("{{\"channel\":\"{}\",\"text\":\"hi\"}}", ch);
+    let json = vec!["Content-Type: application/json".to_string()];
+    let h = harness("kh-slack", &[], &["slack.com"], TouchIdMode::AutoDeny, quiet_policy()).await;
+    let (code, body) = curl(h.port, "POST", "http://slack.com/api/chat.postMessage", &json, Some(&post("C0EVIL")));
+    forbidden(code, &body, "parole_touchid_denied");
+    assert!(body.contains("C0EVIL"), "{}", body);
+    assert!(h.seen.lock().unwrap().is_empty(), "post reached upstream");
+    h.cleanup();
+
+    let h = harness("kh-slack2", &[], &["slack.com"], TouchIdMode::AutoApprove, quiet_policy()).await;
+    for _ in 0..3 {
+        assert_eq!(curl(h.port, "POST", "http://slack.com/api/chat.postMessage", &json, Some(&post("C0TEAM"))).0, 200);
+    }
+    assert_eq!(h.state.touchid.prompts_shown(), 1);
+    assert!(h.state.leases.list_active().iter().any(|l| l.scope_key == "slack:channel:C0TEAM"));
+    h.cleanup();
+
+    let mut p = quiet_policy();
+    p.slack.allowed_channels = vec!["C0TEAM".into()];
+    let h = harness("kh-slack3", &[], &["slack.com"], TouchIdMode::AutoDeny, p).await;
+    assert_eq!(curl(h.port, "POST", "http://slack.com/api/chat.postMessage", &json, Some(&post("C0TEAM"))).0, 200);
+    let (code, body) = curl(h.port, "POST", "http://slack.com/api/chat.postMessage", &json, Some(&post("C0EVIL")));
+    forbidden(code, &body, "parole_policy_denied");
+    assert_eq!(h.state.touchid.prompts_shown(), 0);
     h.cleanup();
 }
