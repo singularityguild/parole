@@ -8,6 +8,12 @@ set -euo pipefail
 #   export APPLE_TEAM_ID="TEAMID"
 #   export APPLE_APP_PASSWORD="xxxx-xxxx-xxxx-xxxx"  # app-specific password from appleid.apple.com
 
+# APPLE_APP_PASSWORD may instead live in the login keychain (service parole-notarize,
+# account = APPLE_ID):  security add-generic-password -U -a "$APPLE_ID" -s parole-notarize -w
+if [ -z "${APPLE_APP_PASSWORD:-}" ] && [ -n "${APPLE_ID:-}" ]; then
+    APPLE_APP_PASSWORD="$(security find-generic-password -a "$APPLE_ID" -s parole-notarize -w 2>/dev/null || true)"
+fi
+
 : "${APPLE_DEVELOPER_ID:?Set APPLE_DEVELOPER_ID}"
 : "${APPLE_ID:?Set APPLE_ID}"
 : "${APPLE_TEAM_ID:?Set APPLE_TEAM_ID}"
