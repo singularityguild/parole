@@ -1194,15 +1194,10 @@ async fn cmd_set(
             v
         }
         (Some(v), None) => Zeroizing::new(v),
-        (None, None) => {
-            eprint!("Enter secret value for {}: ", name);
-            io::stderr().flush()?;
-            let mut line = String::new();
-            io::stdin().read_line(&mut line)?;
-            let v = Zeroizing::new(line.trim_end_matches(&['\r', '\n'][..]).to_string());
-            zeroize::Zeroize::zeroize(&mut line);
-            v
-        }
+        (None, None) => Zeroizing::new(read_hidden_line(&format!(
+            "Enter secret value for {} (input hidden): ",
+            name
+        ))?),
     };
     if secret_val.is_empty() {
         return Err(anyhow!("secret value cannot be empty"));
@@ -1548,12 +1543,16 @@ async fn cmd_run(
     }
 
     let vault = VaultStore::open(home)?;
-    let secrets = vault.list_secrets()?;
+    let mut secrets = vault.list_secrets()?;
     let mut sandbox_policy = policy.sandbox.clone();
     sandbox_policy.allow_keychain |= allow_keychain;
     if cfg!(target_os = "macos") && !no_sandbox && !sandbox_policy.allow_keychain {
         if let Some(hint) = keychain_login_hint(argv, &secrets) {
-            eprintln!("{hint}");
+            if offer_keychain_login_setup(home, &vault, argv).await? {
+                secrets = vault.list_secrets()?;
+            } else {
+                eprintln!("{hint}");
+            }
         }
     }
     let mut prepared = launch::prepare_child(
@@ -1621,6 +1620,79 @@ fn keychain_login_hint(argv: &[String], secrets: &[parole_core::vault::SecretRec
          (or `[sandbox] allow_keychain = true` in ~/.parole/parole.toml), which also lets the \
          agent read every other keychain password."
     ))
+}
+
+/// On a terminal, offers to replace Claude Code's keychain login with a vaulted long-lived token
+/// before the first sandboxed run: runs `claude setup-token` outside the sandbox, reads the token
+/// without echo and stores it as `CLAUDE_CODE_OAUTH_TOKEN` pinned to `api.anthropic.com`.
+/// Returns true when a token was vaulted.
+async fn offer_keychain_login_setup(home: &Path, vault: &VaultStore, argv: &[String]) -> Result<bool> {
+    use std::io::IsTerminal;
+    let Some(exe) = argv.first() else { return Ok(false) };
+    let name = Path::new(exe).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    if name != "claude" || !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+        return Ok(false);
+    }
+    eprintln!(
+        "\x1b[1;33mparole: the sandbox hides your keychains, where Claude Code keeps its login.\x1b[0m\n  \
+         Parole can vault a long-lived Claude token instead: it runs `claude setup-token` here \
+         (outside the sandbox), you paste the token it prints, and Claude Code only ever sees a phantom."
+    );
+    if !confirm("Set that up now?")? {
+        return Ok(false);
+    }
+    let status = std::process::Command::new(exe)
+        .arg("setup-token")
+        .status()
+        .with_context(|| format!("failed to run '{} setup-token'", exe))?;
+    if !status.success() {
+        eprintln!("parole: `claude setup-token` did not finish; continuing without a vaulted login.");
+        return Ok(false);
+    }
+    let token = read_hidden_line("Paste the token `claude setup-token` printed (input hidden): ")?;
+    let token = Zeroizing::new(token.trim().to_string());
+    if !token.starts_with("sk-ant-") {
+        eprintln!("parole: that does not look like a Claude token (sk-ant-…); nothing stored.");
+        return Ok(false);
+    }
+    let rec = vault.upsert_secret_with_source(
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        &token,
+        Some(vec!["api.anthropic.com".to_string()]),
+        None,
+        None,
+    )?;
+    let _ = send_control_request(home, &ControlRequest::ReloadVault).await;
+    eprintln!(
+        "\x1b[1;32m✓ Stored {}\x1b[0m, pinned to {:?}. Claude Code gets a phantom; Parole adds the real token for api.anthropic.com only.",
+        rec.name, rec.allowed_hosts
+    );
+    Ok(true)
+}
+
+/// Reads one line from the terminal with echo turned off (falls back to a plain read when
+/// stdin is not a terminal).
+fn read_hidden_line(prompt: &str) -> Result<String> {
+    eprint!("{prompt}");
+    io::stderr().flush()?;
+    let fd = libc::STDIN_FILENO;
+    let mut old: libc::termios = unsafe { std::mem::zeroed() };
+    let is_tty = unsafe { libc::tcgetattr(fd, &mut old) } == 0;
+    if is_tty {
+        let mut new = old;
+        new.c_lflag &= !libc::ECHO;
+        new.c_lflag |= libc::ECHONL;
+        unsafe { libc::tcsetattr(fd, libc::TCSANOW, &new) };
+    }
+    let mut line = String::new();
+    let res = io::stdin().read_line(&mut line);
+    if is_tty {
+        unsafe { libc::tcsetattr(fd, libc::TCSANOW, &old) };
+    }
+    res?;
+    let out = line.trim_end_matches(&['\r', '\n'][..]).to_string();
+    zeroize::Zeroize::zeroize(&mut line);
+    Ok(out)
 }
 
 /// Compares the sandbox-escape files with their state before the session, prints a warning for
