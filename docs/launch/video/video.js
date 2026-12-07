@@ -1,9 +1,9 @@
-// Parole launch video: 30 seconds, 1920x1080, drawn on a canvas from code.
+// Parole launch video: 60 seconds, 1920x1080, drawn on a canvas from code.
 // renderFrame(t) is pure: the same t always draws the same frame, so render.mjs can step
 // through it frame by frame. Open index.html?play to watch in real time, ?t=12.5 for one frame.
-// Beat grid (music.py): 120 BPM from 6.6 s, so hits land on 6.6 + k * 0.5.
+// Times in the scenes are story times; the real time is twice that (see SLOW). Music: 120 BPM from 13.2 s.
 
-const W = 1920, H = 1080, DUR = 30;
+const W = 1920, H = 1080, DUR = 60;
 const cv = document.getElementById("c");
 const ctx = cv.getContext("2d");
 
@@ -649,20 +649,24 @@ function sceneEnd(t) {
 }
 
 // ---------- frame ----------
-function renderFrame(t) {
-  const frame = Math.round(t * 30);
+// The story runs at half speed so the 60 s cut has time to read; S(x) maps a story time
+// to the real time it lands on. Impacts (shake, glitch, flash, warp) and the ambient background
+// run on real time T so they stay snappy.
+const SLOW = 2, S = (x) => x * SLOW;
+function renderFrame(T) {
+  const t = T / SLOW;
+  const frame = Math.round(T * 30);
   ctx.save();
   ctx.clearRect(0, 0, W, H);
-  // camera: slow push-in, small shake on impacts
-  const shake = (at, dur, amp) => { const u = seg(t, at, at + dur); return u > 0 && u < 1 ? (1 - u) * amp : 0; };
+  const shake = (at, dur, amp) => { const u = seg(T, S(at), S(at) + dur); return u > 0 && u < 1 ? (1 - u) * amp : 0; };
   const sh = shake(5.62, 0.35, 14) + shake(11.6, 0.3, 10) + shake(12.1, 0.2, 5) + shake(12.6, 0.2, 5) + shake(17.6, 0.3, 8) + shake(26.65, 0.4, 12);
-  const zoom = 1 + 0.025 * Math.sin(t * 0.21);
+  const zoom = 1 + 0.025 * Math.sin(T * 0.12);
   ctx.translate(W / 2 + (hash(frame) - 0.5) * sh, H / 2 + (hash(frame + 99) - 0.5) * sh); ctx.scale(zoom, zoom); ctx.translate(-W / 2, -H / 2);
 
   const bright = 0.4 + 0.6 * seg(t, 26.5, 27.2) + 0.25 * Math.max(0, 1 - Math.abs(t - 5.7));
-  background(t, bright);
-  const warp = Math.max(0, 1 - Math.abs(t - 5.15) / 0.35) + Math.max(0, 1 - Math.abs(t - 26.55) / 0.3);
-  stars(t, warp);
+  background(T * 0.6, bright);
+  const pk = (x, w) => Math.max(0, 1 - Math.abs(T - S(x)) / w);
+  stars(T * 0.7, pk(5.15, 0.45) + pk(26.55, 0.4));
 
   sceneProblem(t);
   sceneLogo(t);
@@ -675,11 +679,10 @@ function renderFrame(t) {
   brandCorner(t);
   ctx.restore();
 
-  glitch(t, Math.max(0, 1 - Math.abs(t - 5.05) / 0.2) + 0.7 * Math.max(0, 1 - Math.abs(t - 11.62) / 0.1) + 0.8 * Math.max(0, 1 - Math.abs(t - 17.62) / 0.15) + Math.max(0, 1 - Math.abs(t - 26.5) / 0.15), frame);
-  flash(t, 5.6, 0.35); flash(t, 16.1, 0.3, "#f6e3b0", 0.35); flash(t, 26.6, 0.45);
-  post(t, frame);
-  // fade in from black
-  const fi = 1 - seg(t, 0, 0.5);
+  glitch(T, pk(5.05, 0.25) + 0.7 * pk(11.62, 0.12) + 0.8 * pk(17.62, 0.18) + pk(26.5, 0.18), frame);
+  flash(T, S(5.6), 0.4); flash(T, S(16.1), 0.35, "#f6e3b0", 0.35); flash(T, S(26.6), 0.5);
+  post(T, frame);
+  const fi = 1 - seg(T, 0, 0.6);
   if (fi > 0) { ctx.fillStyle = `rgba(0,0,0,${fi})`; ctx.fillRect(0, 0, W, H); }
 }
 
@@ -690,5 +693,5 @@ document.fonts.ready.then(() => {
   const q = new URLSearchParams(location.search);
   if (q.has("t")) renderFrame(parseFloat(q.get("t")));
   else if (q.has("play")) { const t0 = performance.now(); const loop = () => { const t = ((performance.now() - t0) / 1000) % DUR; renderFrame(t); requestAnimationFrame(loop); }; loop(); }
-  else renderFrame(28.5);
+  else renderFrame(57);
 });

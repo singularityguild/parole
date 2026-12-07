@@ -13,7 +13,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const pwDir = process.env.PLAYWRIGHT_DIR || join(process.env.HOME, "code/singularityguild/example.com/checks");
 const { chromium } = createRequire(join(pwDir, "package.json"))("playwright");
 const OUT = process.env.OUT || join(process.env.HOME, "data/parole/launch-video");
-const FPS = 30, DUR = 30;
+const FPS = 30, DUR = 60;
 
 const [mode, ...rest] = process.argv.slice(2);
 const browser = await chromium.launch({ args: ["--allow-file-access-from-files"] });

@@ -1,7 +1,8 @@
 """Soundtrack for the Parole launch video, synthesised from scratch (stdlib only).
 
-python3 music.py  ->  music.wav (30 s, 44.1 kHz stereo)
-Timeline matches video.js: 120 BPM from 6.6 s, A minor, chords Am F C G (one bar = 2 s).
+python3 music.py  ->  music.wav (60 s, 44.1 kHz stereo)
+The score is written in video.js story time; SCALE = 2 maps it to real time, like SLOW there.
+The groove is 120 BPM real time from 13.2 s (story 6.6), A minor, chords Am F C G, one bar = 2 s.
 """
 import math
 import random
@@ -10,7 +11,8 @@ import wave
 from array import array
 
 SR = 44100
-DUR = 30.0
+SCALE = 2.0
+DUR = 60.0
 N = int(SR * DUR)
 TAU = 2 * math.pi
 rnd = random.Random(7)
@@ -25,7 +27,7 @@ def hz(midi):
 
 
 def put(bus, t, sig, gain=1.0, pan=0.0, rev=0.0):
-    i0 = int(t * SR)
+    i0 = int(t * SCALE * SR)
     gl, gr = gain * math.cos((pan + 1) * math.pi / 4) * 1.414, gain * math.sin((pan + 1) * math.pi / 4) * 1.414
     L, R = bus
     for k, v in enumerate(sig):
@@ -141,6 +143,7 @@ def pluck(t, midi, gain=0.10, pan=0.0, d=0.12):
 
 
 def pad(t, midis, dur, gain=0.07, cutoff=1400, a=0.8, rel=0.8):
+    dur *= SCALE
     total = None
     for i, m in enumerate(midis):
         s = saw(hz(m), dur, harm=6, detune=0.006 + 0.002 * i)
@@ -164,7 +167,7 @@ def bell(t, midi, gain=0.16, pan=0.0):
 
 
 def riser(t0, t1, gain=0.25):
-    n = int((t1 - t0) * SR)
+    n = int((t1 - t0) * SCALE * SR)
     out, y, ph = [], 0.0, 0.0
     for k in range(n):
         u = k / n
@@ -218,18 +221,18 @@ CHORDS = [  # root midi, chord tones for arps / pads
     (48, [60, 64, 67, 72, 76]),  # C
     (43, [59, 62, 67, 71, 74]),  # G
 ]
-BPM_T0, BEAT = 6.6, 0.5
+BPM_T0, BEAT, BEAT_R = 6.6, 0.25, 0.5   # story beat, real beat
 
 
 def chord_at(t):
-    return CHORDS[int((t - BPM_T0) // 2) % 4] if t >= BPM_T0 else CHORDS[0]
+    return CHORDS[int((t - BPM_T0 + 1e-9) // 1) % 4] if t >= BPM_T0 else CHORDS[0]
 
 
 # intro: dark pad, heartbeat, tension
 pad(0.0, [45, 52, 57, 60], 5.6, gain=0.08, cutoff=700, a=1.5, rel=0.5)
 for k, tb in enumerate([0.6, 1.6, 2.6, 3.6, 4.4]):
     kick(tb, 0.55)
-    kick(tb + 0.22, 0.35)
+    kick(tb + 0.11, 0.35)
 pad(3.35, [58, 64], 2.2, gain=0.04, cutoff=1600, a=0.3, rel=0.4)   # Bb against A: wrong-feeling
 riser(2.6, 5.05, 0.22)
 for k in range(10):  # glitch stutter
@@ -250,11 +253,10 @@ def groove(t0, t1, drums_on=True):
     while t < t1 - 1e-6:
         root, tones = chord_at(t)
         beat_pos = step % 4
-        if step % 4 == 0 and abs(((t - BPM_T0) / 2) % 1) < 1e-6:
-            pad(t, [tones[0], tones[1], tones[2]], 2.0, gain=0.05, cutoff=1800, a=0.15, rel=0.3)
-        if beat_pos == 0:  # on the beat
-            if drums_on:
-                kick(t)
+        if step % 4 == 0 and abs((t - BPM_T0) % 1) < 1e-6:
+            pad(t, [tones[0], tones[1], tones[2]], 1.0, gain=0.05, cutoff=1800, a=0.15, rel=0.3)
+        if drums_on:
+            kick(t)
         if drums_on and beat_pos in (1, 3):
             clap(t)
         if drums_on:
@@ -262,8 +264,8 @@ def groove(t0, t1, drums_on=True):
             hat(t + BEAT / 4, 0.07)
             hat(t + 3 * BEAT / 4, 0.07)
         # bass: eighths on the root, octave jump on the "and"
-        bass(t, root - 12 + (12 if beat_pos == 3 else 0), BEAT / 2 * 0.9)
-        bass(t + BEAT / 2, root - 12 + 12, BEAT / 2 * 0.8, 0.22)
+        bass(t, root - 12 + (12 if beat_pos == 3 else 0), BEAT_R / 2 * 0.9)
+        bass(t + BEAT / 2, root - 12 + 12, BEAT_R / 2 * 0.8, 0.22)
         # arp: sixteenths through the chord, up then down
         seq = tones + tones[-2:0:-1]
         for s in range(4):
@@ -325,9 +327,10 @@ bell(28.3, 88, 0.08, 0.4)
 # ---------------- mix ----------------
 # kick sidechain on the synth bus
 duck = array("d", [1.0]) * N
-for t in [x * BEAT + BPM_T0 for x in range(int((DUR - BPM_T0) / BEAT) + 1)]:
+for tr in [BPM_T0 * SCALE + x * BEAT_R for x in range(int((DUR - BPM_T0 * SCALE) / BEAT_R) + 1)]:
+    t = tr / SCALE
     if 6.6 <= t < 14.1 or 16.1 <= t < 17.6 or 20.1 <= t < 26.1:
-        i0 = int(t * SR)
+        i0 = int(tr * SR)
         for k in range(int(0.3 * SR)):
             if i0 + k < N:
                 duck[i0 + k] = min(duck[i0 + k], 1 - 0.55 * math.exp(-k / SR / 0.09))
@@ -370,7 +373,7 @@ mix = []
 peak = 1e-9
 for i in range(N):
     t = i / SR
-    fade = 1.0 if t < 29.0 else max(0.0, (30.0 - t))
+    fade = 1.0 if t < DUR - 1 else max(0.0, (DUR - t))
     l = (synth[0][i] * duck[i] + drums[0][i] + revL[i] * 0.09) * fade
     r = (synth[1][i] * duck[i] + drums[1][i] + revR[i] * 0.09) * fade
     l, r = math.tanh(l * 1.1), math.tanh(r * 1.1)

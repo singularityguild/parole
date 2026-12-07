@@ -139,6 +139,10 @@ h2 { font-size: clamp(36px, 5vw, 58px); line-height: 1.02; letter-spacing: -0.01
 .pq-band { border-top: 1px solid var(--night-line); margin-top: 64px; padding-top: 22px; display: flex; flex-wrap: wrap; gap: 10px 28px; align-items: baseline; font-size: 14px; color: var(--night-muted); }
 .pq-band strong { font: 600 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--glow); display: inline-flex; align-items: center; gap: 8px; }
 .pq-band strong::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--glow); box-shadow: 0 0 0 4px rgba(217,191,255,.18); }
+.film { margin: 56px 0 0; padding-bottom: 72px; }
+.film video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 18px; background: #0a071d; border: 1px solid var(--night-line); box-shadow: 0 30px 80px rgba(0,0,0,.45), 0 0 0 1px rgba(217,191,255,.06); }
+.film figcaption { margin-top: 14px; font-size: 14px; color: var(--night-muted); text-align: center; }
+.film figcaption a { color: var(--glow); }
 .pq-band a { color: var(--night-ink); }
 
 /* The live log */
