@@ -1,4 +1,6 @@
-# Approval levels, security keys and authenticator codes
+# Approval levels, security keys and authenticator codes (beta)
+
+> **Beta.** Authenticator codes have been tested by hand. Security-key support has been tested with a software key only; it fails closed (a fault refuses the approval, never grants it). Please report problems with your key model.
 
 Every action Parole pauses has a **severity**, and you choose what an approval needs at each one.
 The default is unchanged from earlier releases: every level uses the macOS prompt (Touch ID, then

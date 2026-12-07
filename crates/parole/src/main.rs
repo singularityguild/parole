@@ -428,7 +428,7 @@ enum Commands {
         action: TaintAction,
     },
 
-    /// Approval levels: what low/medium/high/critical actions need (Touch ID or password, a
+    /// Approval levels (beta): what low/medium/high/critical actions need (Touch ID or password, a
     /// security key, an authenticator code), and enrolling keys and authenticator apps
     Approval {
         #[command(subcommand)]
