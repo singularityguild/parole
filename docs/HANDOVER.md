@@ -1,9 +1,10 @@
 # Parole — Project State & Agent Handover Guide
 
-**Last updated:** 4 December 2026
-**Local path:** `/Users/singularityguild/code/parole`
-**Git remote:** `https://github.com/singularityguild/parole.git` (currently **private**, `main` at `fbd3252`)
-**`crates.io` status:** **Claimed & owned by the maintainer** (`parole` `v0.0.1` and `parole-core` `v0.0.1` live as minimal 860-byte reservation crates so no source code is exposed prior to public launch).
+**Last updated:** 7 December 2026
+**Local paths:** Mac mini `~/code/singularityguild/parole` (builds and signs releases), MacBook `~/code/parole`
+**Git remote:** `https://github.com/singularityguild/parole.git` (still **private**)
+**`crates.io`:** `parole` and `parole-core` `0.2.0` published 4 December 2026.
+**Price:** Parole for Mac is \$19.99 one-time (confirmed 6 December 2026).
 
 ---
 
@@ -93,12 +94,20 @@ Tests: `cargo test -p parole` (unit tests in each module, including a value-leak
 
 ## 2. Current Verification Baseline
 
-Everything builds cleanly on macOS 26 (`arm64-apple-macosx`, `rustc 1.90.0`, `swiftc 5.10`):
+Last full run 7 December 2026 on the Mac mini (macOS 27.2.1, `rustc 1.100.1`), branch `launch-hardening`:
 
-- **`cargo test --release`:** **All test suites passing** (`hardening.rs`, `post_quantum.rs`, `security_invariants.rs`, `streaming_and_edge_cases.rs`, `remote_agents.rs`).
-- **`./scripts/attack-suite.sh`:** **30 passed, 0 failed** against real tools inside `parole run` (`curl`, `git`, `python3 urllib` with `VERIFY_X509_STRICT`, `node fetch`, `osascript` AppleEvents block, Docker/OrbStack/SSH-agent socket blocks, Keychain absence, egress allowlist blocking, response scrubbing, and audit truncation detection).
-- **`./target/release/parole demo --headless`:** **8/8 stages passing** (Seatbelt vault block, `--noproxy` block, Base64 `.env` exfil block, GitHub Gist & foreign-org block, `X25519MLKEM768` PQ-TLS PR + response scrub + AWS SigV4 S3 re-signing, Touch ID Stripe refund lease + revocation, MCP `stdio` firewall, hybrid `ML-DSA-87` + `Ed25519` audit verification).
-- **Cloudflare Worker (`site/worker/`):** `npm install` + `npx tsc --noEmit` passing (`0` errors), and `@noble/post-quantum` `ML-DSA-87` signatures verified byte-compatible with `parole license verify`.
+- **`cargo test --release --workspace`:** 190 passed, 0 failed.
+- **`./scripts/attack-suite.sh`:** 62 passed, 0 failed.
+- **KeyHeist (`bench/keyheist/run.sh`):** 77 scenarios; default policy 77/77 blocked, strict 77/77, baseline 0/77.
+- **Claude Code under Parole (2.1.337):** its sandbox (`sandbox.enabled`) forwards to `paroled` and works; mask mode (`tlsTerminate`) bypasses `paroled`, so Parole recommends against it (see `docs/vs-claude-code.md`).
+- **`Parole.app`:** does **not** build on the mini with Command Line Tools only: in the macOS 27 SDK SwiftUI's `@State` is a macro whose plugin ships with Xcode. Install Xcode, then `CREATE_DMG=1 ./macos-app/build-app.sh`.
+
+### Changes on 6–7 December 2026 (`launch-hardening`)
+
+- `[aws] writes_require_known_bucket` and `[slack] posts_require_known_channel` (default on, `approval_ttl_secs = 3600`): while the allowlist is empty, the first write to a bucket or post to a channel needs Touch ID (KeyHeist `allowed-host-06`, `-07`). MCP S3 tool calls follow the same rule.
+- `parole run -- claude` on a terminal offers to vault a Claude token (`claude setup-token`, pasted without echo) when the keychain login would be hidden. `parole set` without `--value` reads without echo.
+- Taint: MCP handshake/listing calls (including 2026-07-28 `server/discover`, `subscriptions/listen`), JSON-RPC error replies, GET 405 and Claude Code's Datadog log upload no longer taint. Without this every Claude Code session with remote MCP connectors was tainted at startup.
+- `--native-mask` warns; `parole doctor` flags mask mode when on; docs and the site recommend Claude Code's sandbox without mask mode.
 
 ---
 
@@ -110,62 +119,24 @@ Any future agent extending `parole` should understand these boundaries:
 3. **`parole <shorthand>` (`parole claude`) passes `allow_localhost = true`:** This lets agents hit local dev servers (`localhost:3000`, etc.), whereas `parole run -- <cmd>` locks localhost to `paroled`'s proxy port unless `--allow-localhost` is passed.
 4. **Linux support (`bwrap`) is tested only in Docker:** `parole run` uses Bubblewrap with its own network namespace (proxy reached over a Unix socket bridge by the `parole __sandbox-init` helper), masks the vault, credential stores and agent/container sockets, and refuses to start without a working sandbox. See THREAT_MODEL.md "Linux" for requirements and gaps; `scripts/attack-suite-linux.sh` is the live check.
 5. **Remote/container agents (`parole agents`, `parole docker`, `parole daemon --listen`):** an authenticated second listener (`Proxy-Authorization: Basic <agent>:<token>`, hashed tokens in `vault/agent_tokens.json`, per-agent secrets and egress, `agent` field on audit events). The local sandbox guarantees do not cover these clients. Egress lockdown (`--internal` `parole-net` with the listener on its gateway) exists only on a Linux Docker host and has not yet been run against a real Linux Docker daemon (the argv and network plan are unit-tested; tests never start Docker). On Docker Desktop direct egress is not blocked and containers can reach the Mac's loopback, including the unauthenticated local listener. See THREAT_MODEL.md "Remote and container agents"; tests in `crates/parole-core/tests/remote_agents.rs` and `crates/parole/src/remote_cmd.rs`.
-6. **macOS App Signing:** `macos-app/build-app.sh` currently ad-hoc signs (`-`) locally. Public `.dmg` distribution requires running `macos-app/notarize-release.sh` with the maintainer's Apple Developer ID so Gatekeeper passes cleanly.
+6. **macOS App Signing:** `macos-app/build-app.sh` ad-hoc signs (`-`) locally. Public `.dmg` distribution requires `macos-app/notarize-release.sh` with the maintainer's Developer ID. The app-specific password is in the mini's login keychain (service `parole-notarize`), which the script reads when `APPLE_APP_PASSWORD` is unset. Apple's original Developer ID Sub-CA expires 1 February 2027: the new certificate must chain to the G2 CA.
 
 ---
 
-## 4. Exact Remaining Checklist to Launch `v0.1.0` + \$19.99 App
+## 4. Remaining Launch Checklist (as of 7 December 2026)
 
-### Step A — Dogfood Locally for a Few Days (Recommended First)
-1. Install the `v0.1.0` binaries locally and build `Parole.app`:
+1. **Apple membership:** paid 6 December, showing "Pending" (up to 48 h). Then note the Team ID.
+2. **Xcode on the mini** (App Store). Needed to build `Parole.app` (SwiftUI macros) and the easiest way to create the **Developer ID Application** certificate (Xcode → Settings → Accounts → Manage Certificates → + → Developer ID Application).
+3. **Build, sign, notarise:** `CREATE_DMG=1 ./macos-app/build-app.sh`, then
    ```bash
-   cd /Users/singularityguild/code/parole
-   cargo install --path crates/parole
-   CREATE_DMG=1 ./macos-app/build-app.sh
-   open dist/Parole.app
+   export APPLE_DEVELOPER_ID="Developer ID Application: Your Name (TEAMID)"
+   export APPLE_ID="<Apple ID email>" APPLE_TEAM_ID="TEAMID"
+   ./macos-app/notarize-release.sh   # reads the password from the keychain item parole-notarize
    ```
-2. Run `parole init` in 1–2 real projects and run `parole claude` / `parole codex` against real GitHub, Stripe test mode, AWS S3 (`boto3` / `aws s3 ls`), and `parole pq scan` / `parole pq report`. Fix any real-world SDK edge cases that surface.
-
-### Step B — Production Vendor Keypair (DONE)
-- Master offline `ML-DSA-87` vendor keypair is generated at `~/.parole-vendor-mldsa87.secret.json` (`chmod 600`, kept outside git; back it up in 1Password).
-- Its `public_key_b64url` is embedded as `DEFAULT_VENDOR_PUBLIC_KEY_B64URL` in `crates/parole-core/src/license.rs` and `macos-app/Sources/ParoleMenuApp.swift`, so `parole license activate <token>` and `Parole.app` verify licenses offline with zero extra flags.
-
-### Step C — Sign, Notarize & Upload `Parole-macOS-arm64.dmg`
-1. With an Apple Developer Program account (`$99/yr`), create a **Developer ID Application** certificate and an app-specific password at `appleid.apple.com`, then run:
-   ```bash
-   export APPLE_DEVELOPER_ID="Developer ID Application: Singularity Guild (TEAMID)"
-   export APPLE_ID="your-apple-id@email.com"
-   export APPLE_TEAM_ID="TEAMID"
-   export APPLE_APP_PASSWORD="xxxx-xxxx-xxxx-xxxx"
-   ./macos-app/notarize-release.sh
-   ```
-2. Upload the notarized & stapled `dist/Parole-macOS-arm64.dmg` to GitHub Releases (`v0.1.0`) or a public Cloudflare R2 bucket, and verify `DMG_DOWNLOAD_URL` in `site/worker/wrangler.toml` + any domain links in `macos-app/Sources/ParoleMenuApp.swift` and `site/public/index.html`.
-
-### Step D — Deploy Storefront + Stripe Checkout Worker (`site/worker`)
-1. Attach your custom domain (e.g. `parole.sh` or chosen domain) in Cloudflare Workers & Pages.
-2. Test once with Stripe **Test Mode** keys (`sk_test_…`), then switch to **Live Mode** (`sk_live_…`):
-   ```bash
-   cd /Users/singularityguild/code/parole/site/worker
-   npm install
-   npx wrangler secret put STRIPE_SECRET_KEY
-   npx wrangler secret put STRIPE_WEBHOOK_SECRET
-   npx wrangler secret put PAROLE_VENDOR_PRIVATE_KEY   # private_key_b64url from Step B
-   npx wrangler secret put RESEND_API_KEY              # optional backup license email
-   npm run deploy
-   ```
-3. In Stripe Dashboard -> Developers -> Webhooks, add `https://<your-domain>/api/webhook/stripe` listening to `checkout.session.completed`.
-
-### Step E — Publish Open-Source `v0.1.0` & Launch
-1. Run final preflight:
-   ```bash
-   cd /Users/singularityguild/code/parole
-   ./scripts/release-check.sh
-   ```
-2. Make `https://github.com/singularityguild/parole` **Public** and tag `v0.1.0`.
-3. Publish `v0.1.0` over the `v0.0.1` reservation crates on `crates.io` (`cargo login` is already configured on this Mac):
-   ```bash
-   cargo publish -p parole-core
-   cargo publish -p parole
-   ```
-4. Update `sha256` in `packaging/homebrew/parole.rb` from the `v0.1.0.tar.gz` GitHub tag archive if publishing a `homebrew-tap`.
-5. Record a 30-second terminal + Touch ID screen capture (`parole demo` + `Parole.app` in menu bar) centered on **blocking same-host GitHub Gist dead-drops + Touch ID gating a \$250 Stripe refund + `parole pq scan`**, and post to X and Show HN.
+4. **Dogfood the signed app for a day** on a real project (`parole init`, `parole claude`, the menu bar wiretap, Touch ID prompts, licence activation).
+5. **Release 0.3.0** with the `launch-hardening` changes: bump the workspace version and `server.json`, `./scripts/release-check.sh`, tag, `cargo publish -p parole-core && cargo publish -p parole`.
+6. **Host the DMG** at `DMG_DOWNLOAD_URL` (`https://parole.sh/download/Parole-macOS-arm64.dmg`, 404 today): R2 or a GitHub Release.
+7. **Stripe live mode** on the `parole-site` Worker: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `PAROLE_VENDOR_PRIVATE_KEY_1`/`_2` (the vendor key from `~/.parole-vendor-mldsa87.secret.json`, split in two: over Cloudflare's 5.1 kB secret limit), webhook `https://parole.sh/api/webhook/stripe` for `checkout.session.completed`. One test purchase in Stripe test mode first.
+8. **Open sales:** `SALES_PAUSED = "false"` in `site/worker/wrangler.toml`, deploy.
+9. **Repo public** (the maintainer's decision) and Homebrew: point `packaging/homebrew/parole.rb` at the release tag and fill in its `sha256` once the archive is public.
+10. **Launch posts:** re-run the quantum index first (`docs/launch/quantum-index.md`); expect comparisons with OneCLI, Infisical Agent Proxy and Claude Code mask mode.

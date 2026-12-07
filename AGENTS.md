@@ -1,6 +1,6 @@
 # AGENTS.md — Instructions for Coding Agents Working on `parole`
 
-`parole` is a security-critical Rust + macOS SwiftUI project located at `/Users/singularityguild/code/parole`.
+`parole` is a security-critical Rust + macOS SwiftUI project (Mac mini: `~/code/singularityguild/parole`; MacBook: `~/code/parole`). Building `Parole.app` needs full Xcode, not just the Command Line Tools.
 Read `docs/HANDOVER.md`, `docs/ARCHITECTURE.md`, and `THREAT_MODEL.md` before changing security boundaries, cryptography, sandboxing, or proxy behaviour.
 
 ---
