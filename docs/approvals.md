@@ -62,6 +62,44 @@ every factor your critical level uses that is still enrolled. If you lose your o
 `parole doctor` warns when a level needs a factor that is not enrolled: actions at that level are
 refused until you add one.
 
+## When you're away: the agent keeps working
+
+An approval no longer holds the agent's request until you come back. If nobody answers within
+`wait_secs` (10 seconds by default), the request gets **HTTP 423** with an approval id and a
+message telling the agent to carry on with other work and retry later. The prompt stays on screen.
+
+- **Approve when you're back.** Parole holds your answer for `retry_window_secs` (30 minutes).
+  The agent's retry of the same action, with the same scope and amount, goes through with no
+  second prompt. An approval held this way covers one retry, after which the normal lease applies.
+- **Refuse it.** Retries of that action get a clear 403 ("the user did not approve") for the same
+  window. The agent is told to say so in its summary instead of retrying.
+- **The agent can check.** Through its proxy, `GET http://approvals.parole.invalid/` lists its
+  pending approvals and `GET /<id>?wait=110` waits for an answer. It is read-only: nothing there
+  can approve anything, and each agent sees only its own.
+- **Missed the prompt, or the key timed out?** `parole approval pending` lists what's waiting, and
+  `parole approval retry <id>` shows the prompt again under the same id.
+- **Claude Code: no more "done" while stuck.** Add a Stop hook, and Claude can't end its turn while
+  an approval is waiting without being told, once, to finish other work, wait, or say which steps
+  are blocked. If you approved something while it was working, it's told to retry now:
+
+  ```json
+  { "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "parole approval agent-check --hook stop" } ] } ] } }
+  ```
+
+  (in `.claude/settings.json`; `parole setup claude` prints it).
+
+The same applies to MCP tool calls checked by `paroled` (`parole mcp`): the client gets a JSON-RPC
+error `parole_approval_pending` with the same message.
+
+```toml
+[approval]
+wait_secs = 10            # 0 = hold the request until you answer (the old behaviour)
+retry_window_secs = 1800  # how long a late answer is kept for the agent's retry
+```
+
+Both are global settings. A project `parole.toml` can shorten `retry_window_secs` but not lengthen
+it, and cannot change `wait_secs`.
+
 ## How it holds against the agent
 
 - `paroled` checks every factor, outside the sandbox. The agent's request only names an action;
@@ -78,6 +116,11 @@ refused until you add one.
   read nor write it.
 - A trusted project `parole.toml` can add factors or raise a scope's severity. It cannot remove
   factors, set a level to `none`, or lower a severity.
+- **Late answers** are bound to the exact scope the prompt showed (host, action, and amount or
+  target where the rule has one), held in `paroled`'s memory only, and used once. A retry for a
+  bigger refund or another repo asks again. Approving later is never broader than approving at
+  once. Pending approvals do not survive a `paroled` restart; the agent's retry then just asks
+  again.
 
 ## Limits
 

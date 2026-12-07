@@ -1082,6 +1082,7 @@ struct ParoleMenuApp: App {
             case "blocked_exfil": return ("EXFIL!", .red, .white)
             case "blocked_policy": return ("BLOCKED", .red.opacity(0.22), .red)
             case "denied_touch_id": return ("DENIED", .orange.opacity(0.25), .orange)
+            case "approval_pending": return ("PENDING", .yellow.opacity(0.25), .yellow)
             case "pq_downgrade": return ("PQ-DOWN", .yellow.opacity(0.3), .yellow)
             case "tripwire": return ("TRIPWIRE", .red, .white)
             case "config_changed": return ("CONFIG!", .red, .white)

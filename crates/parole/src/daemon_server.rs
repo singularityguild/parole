@@ -354,6 +354,26 @@ async fn handle_control_client(
                     .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
                     .await?;
             }
+            ControlRequest::ListApprovals => {
+                let resp = ControlResponse::Approvals {
+                    approvals: state.touchid.pending(None),
+                };
+                writer
+                    .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
+                    .await?;
+            }
+            ControlRequest::RetryApproval { id } => {
+                let pol = state.policy.read().clone();
+                let resp = match state.touchid.reprompt(&id, pol.lease_ttl_secs, &pol.approval) {
+                    Some(p) => ControlResponse::Approvals { approvals: vec![p] },
+                    None => ControlResponse::Error {
+                        message: format!("no pending approval {} (used by a retry, or expired)", id),
+                    },
+                };
+                writer
+                    .write_all(format!("{}\n", serde_json::to_string(&resp)?).as_bytes())
+                    .await?;
+            }
             ControlRequest::ListLeases => {
                 let resp = ControlResponse::Leases {
                     leases: state.leases.list_active(),
@@ -486,15 +506,40 @@ async fn handle_control_client(
                         } else {
                             match state
                                 .touchid
-                                .prompt(&scope_key, &human_prompt, pol.lease_ttl_secs, &pol.approval)
+                                .prompt_for_scope(
+                                    &scope_key,
+                                    &human_prompt,
+                                    pol.lease_ttl_secs,
+                                    &state.leases,
+                                    &pol.approval,
+                                )
                                 .await
                             {
-                                parole_core::touchid::TouchIdOutcome::Approved => {
-                                    let l = state.leases.grant(
-                                        scope_key,
-                                        human_prompt,
-                                        pol.lease_ttl_secs,
-                                    );
+                                parole_core::touchid::ScopedApproval::Pending(p) => {
+                                    state.emit(parole_core::events::WiretapEvent {
+                                        timestamp: chrono::Utc::now(),
+                                        verdict: parole_core::events::EventVerdict::ApprovalPending,
+                                        method: "MCP".into(),
+                                        host,
+                                        path,
+                                        status_code: 423,
+                                        latency_ms: started.elapsed().as_millis() as u64,
+                                        secrets_used: Vec::new(),
+                                        sigv4_signed: false,
+                                        response_scrubbed: false,
+                                        reason: format!("Approval pending ({}): {}", p.id, reason),
+                                        lease_id: None,
+                                        upstream_kx: None,
+                                        agent: None,
+                                    });
+                                    ControlResponse::McpVerdict {
+                                        allowed: false,
+                                        code_tag: "parole_approval_pending".into(),
+                                        reason: p.agent_message(),
+                                    }
+                                }
+                                parole_core::touchid::ScopedApproval::Existing(l)
+                                | parole_core::touchid::ScopedApproval::Granted(l) => {
                                     let msg = format!("Approved via TouchID (lease #{})", l.id);
                                     state.emit(parole_core::events::WiretapEvent {
                                         timestamp: chrono::Utc::now(),
@@ -518,8 +563,8 @@ async fn handle_control_client(
                                         reason: msg,
                                     }
                                 }
-                                parole_core::touchid::TouchIdOutcome::Denied
-                                | parole_core::touchid::TouchIdOutcome::Unavailable => {
+                                parole_core::touchid::ScopedApproval::Denied
+                                | parole_core::touchid::ScopedApproval::Unavailable => {
                                     state.emit(parole_core::events::WiretapEvent {
                                         timestamp: chrono::Utc::now(),
                                         verdict: parole_core::events::EventVerdict::DeniedTouchId,

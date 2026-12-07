@@ -3,7 +3,10 @@ use std::ffi::CString;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration as StdDuration, Instant};
-use tokio::sync::Mutex;
+use tokio::sync::{watch, Mutex};
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 
 use crate::approval::{
     self, ApprovalPolicy, CodeAsker, DialogCodeAsker, Factor, FactorStore, HidKeyDevice, KeyDevice,
@@ -19,12 +22,92 @@ const DENIAL_MEMORY: StdDuration = StdDuration::from_secs(30);
 pub enum ScopedApproval {
     /// An approval granted earlier (possibly while this request waited in line) still covers the scope.
     Existing(CapabilityLease),
-    /// The user approved just now; a lease was granted.
+    /// The user approved (just now, or while the agent was busy elsewhere); a lease was granted.
     Granted(CapabilityLease),
-    /// The user cancelled (now, or within the last few seconds for the same scope).
+    /// The user cancelled (now, earlier while the agent was away, or within the last few seconds).
     Denied,
     /// Touch ID could not be shown; callers fail closed.
     Unavailable,
+    /// Nobody answered within `[approval] wait_secs`. The prompt stays up; the request is refused
+    /// for now and the agent is told to carry on and retry. Approving later lets the retry through.
+    Pending(PendingApproval),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PendingStatus {
+    /// The prompt is still on screen (or queued behind another prompt).
+    Waiting,
+    /// Approved after the request was answered "pending": the next matching retry goes through.
+    Approved,
+    /// Cancelled (or the factor failed or timed out): retries are refused until `retry_until`.
+    Denied,
+    /// The prompt could not be shown; the next retry asks again.
+    Unavailable,
+}
+
+/// One approval that outlived the request that asked for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingApproval {
+    pub id: String,
+    pub scope_key: String,
+    pub summary: String,
+    pub severity: String,
+    pub status: PendingStatus,
+    pub created_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_at: Option<DateTime<Utc>>,
+    /// An answer is held for a retry until this time (`[approval] retry_window_secs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_until: Option<DateTime<Utc>>,
+}
+
+impl PendingApproval {
+    /// Whether this approval belongs to `agent` (`None` = the local agent). Remote agents' scopes
+    /// carry an `agent:<name>|` prefix, so one client never sees another's approvals.
+    pub fn belongs_to(&self, agent: Option<&str>) -> bool {
+        match agent {
+            Some(name) => self.scope_key.starts_with(&format!("agent:{}|", name)),
+            None => !self.scope_key.starts_with("agent:"),
+        }
+    }
+
+    /// What to tell the agent, in words a model acts on.
+    pub fn agent_message(&self) -> String {
+        match self.status {
+            PendingStatus::Waiting => format!(
+                "Waiting for the user to approve: {}. The user is not at the keyboard right now. Do not \
+                 stop or report the task as done: carry on with other work that does not need this call, \
+                 then retry this exact request later (approval id {}). If nothing else is left, wait with \
+                 `curl -s 'http://{}/{}?wait=110'` (repeat it until the status is no longer \
+                 \"waiting\") and retry when it says approved.",
+                self.summary, self.id, APPROVALS_HOST, self.id
+            ),
+            PendingStatus::Approved => format!(
+                "The user approved: {}. Retry this exact request now (approval id {}).",
+                self.summary, self.id
+            ),
+            PendingStatus::Denied => format!(
+                "The user did not approve: {} (approval id {}). Do not retry it; tell the user in your \
+                 summary that this step was refused.",
+                self.summary, self.id
+            ),
+            PendingStatus::Unavailable => format!(
+                "The approval prompt could not be shown: {} (approval id {}). Retry later; the user will \
+                 be asked again.",
+                self.summary, self.id
+            ),
+        }
+    }
+}
+
+/// Requests through the proxy to this host never leave the Mac: the agent reads its pending
+/// approvals there (`GET /`, `GET /<id>?wait=<secs>`). `.invalid` never resolves (RFC 2606).
+pub const APPROVALS_HOST: &str = "approvals.parole.invalid";
+
+struct PendingEntry {
+    info: PendingApproval,
+    done: watch::Receiver<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,40 +158,65 @@ impl Default for FactorBackends {
 
 /// Asks for approvals. Despite the name it handles every factor: what a prompt needs comes from
 /// the scope's severity and `[approval]` in the policy (see [`crate::approval`]).
+///
+/// Prompts run in the background. A request waits up to `[approval] wait_secs` for the answer;
+/// after that it gets [`ScopedApproval::Pending`] and the prompt stays up. An answer given later is
+/// held for `retry_window_secs`, so the agent's retry of the same scope goes through (or is refused)
+/// without a second prompt.
 pub struct TouchIdGate {
+    inner: Arc<GateInner>,
+}
+
+struct GateInner {
     mode: TouchIdMode,
     prompt_lock: Mutex<()>,
     recent_denials: parking_lot::Mutex<HashMap<String, Instant>>,
+    pending: parking_lot::Mutex<HashMap<String, PendingEntry>>,
     prompts_shown: std::sync::atomic::AtomicUsize,
     backends: FactorBackends,
+}
+
+/// What [`TouchIdGate::resolve`] found for a scope.
+enum Found {
+    Done(ScopedApproval),
+    Wait(watch::Receiver<bool>, PendingApproval),
+    Ask,
 }
 
 impl TouchIdGate {
     pub fn new(mode: TouchIdMode) -> Self {
         Self {
-            mode,
-            prompt_lock: Mutex::new(()),
-            recent_denials: parking_lot::Mutex::new(HashMap::new()),
-            prompts_shown: std::sync::atomic::AtomicUsize::new(0),
-            backends: FactorBackends::default(),
+            inner: Arc::new(GateInner {
+                mode,
+                prompt_lock: Mutex::new(()),
+                recent_denials: parking_lot::Mutex::new(HashMap::new()),
+                pending: parking_lot::Mutex::new(HashMap::new()),
+                prompts_shown: std::sync::atomic::AtomicUsize::new(0),
+                backends: FactorBackends::default(),
+            }),
         }
+    }
+
+    fn inner_mut(&mut self) -> &mut GateInner {
+        Arc::get_mut(&mut self.inner).expect("configure the approval gate before using it")
     }
 
     /// Reads enrolled security keys and the authenticator secret from `<parole_home>/vault/`.
     pub fn with_home(mut self, parole_home: impl Into<PathBuf>) -> Self {
-        self.backends.home = Some(parole_home.into());
+        self.inner_mut().backends.home = Some(parole_home.into());
         self
     }
 
     /// Replaces the factor backends (tests use a software key and a scripted code source).
     pub fn with_backends(mut self, backends: FactorBackends) -> Self {
-        self.backends = backends;
+        self.inner_mut().backends = backends;
         self
     }
 
-    /// Ask once per scope. Concurrent requests for the same scope wait in line; when their turn comes they
-    /// reuse an approval granted meanwhile, or a denial from the last [`DENIAL_MEMORY`], instead of
-    /// showing another prompt.
+    /// Ask once per scope. Concurrent requests for the same scope share one prompt; when it is
+    /// answered they reuse the approval, or a denial from the last [`DENIAL_MEMORY`], instead of
+    /// showing another. If nobody answers within `approval.wait_secs` (0 = wait as long as it
+    /// takes), the result is [`ScopedApproval::Pending`] and the prompt stays up.
     pub async fn prompt_for_scope(
         &self,
         scope_key: &str,
@@ -117,32 +225,198 @@ impl TouchIdGate {
         leases: &LeaseManager,
         approval: &ApprovalPolicy,
     ) -> ScopedApproval {
-        let _guard = self.prompt_lock.lock().await;
+        let wait = (approval.wait_secs > 0).then(|| StdDuration::from_secs(approval.wait_secs));
+        self.prompt_for_scope_waiting(scope_key, action_summary, lease_ttl_secs, leases, approval, wait)
+            .await
+    }
+
+    /// [`Self::prompt_for_scope`] with an explicit wait (`None` = until answered).
+    pub async fn prompt_for_scope_waiting(
+        &self,
+        scope_key: &str,
+        action_summary: &str,
+        lease_ttl_secs: u64,
+        leases: &LeaseManager,
+        approval: &ApprovalPolicy,
+        wait: Option<StdDuration>,
+    ) -> ScopedApproval {
+        let deadline = wait.map(|w| tokio::time::Instant::now() + w);
+        loop {
+            let (mut rx, info) = match self.resolve(scope_key, lease_ttl_secs, leases) {
+                Found::Done(r) => return r,
+                Found::Wait(rx, info) => (rx, info),
+                Found::Ask => self.start_prompt(scope_key, action_summary, lease_ttl_secs, approval),
+            };
+            let answered = async {
+                while !*rx.borrow_and_update() {
+                    if rx.changed().await.is_err() {
+                        break;
+                    }
+                }
+            };
+            match deadline {
+                None => answered.await,
+                Some(d) => {
+                    if tokio::time::timeout_at(d, answered).await.is_err() {
+                        return ScopedApproval::Pending(info);
+                    }
+                }
+            }
+            // Answered: loop to take the result under the lock (another waiter may have taken it).
+        }
+    }
+
+    /// Looks at leases, recent denials and pending prompts for `scope_key`, atomically, and takes a
+    /// held answer if there is one.
+    fn resolve(&self, scope_key: &str, lease_ttl_secs: u64, leases: &LeaseManager) -> Found {
+        let mut pending = self.inner.pending.lock();
         if let Some(existing) = leases.find_active(scope_key) {
-            return ScopedApproval::Existing(existing);
+            return Found::Done(ScopedApproval::Existing(existing));
         }
         {
-            let mut denials = self.recent_denials.lock();
+            let mut denials = self.inner.recent_denials.lock();
             denials.retain(|_, at| at.elapsed() < DENIAL_MEMORY);
             if denials.contains_key(scope_key) {
-                return ScopedApproval::Denied;
+                return Found::Done(ScopedApproval::Denied);
             }
         }
-        match self
-            .prompt_unlocked(scope_key, action_summary, lease_ttl_secs, approval)
-            .await
-        {
-            TouchIdOutcome::Approved => ScopedApproval::Granted(leases.grant(
-                scope_key.to_string(),
-                action_summary.to_string(),
-                lease_ttl_secs,
-            )),
-            TouchIdOutcome::Denied => {
-                self.recent_denials.lock().insert(scope_key.to_string(), Instant::now());
-                ScopedApproval::Denied
+        let now = Utc::now();
+        pending.retain(|_, e| e.info.retry_until.map_or(true, |u| u > now));
+        let Some(entry) = pending.get(scope_key) else {
+            return Found::Ask;
+        };
+        match entry.info.status {
+            PendingStatus::Waiting => Found::Wait(entry.done.clone(), entry.info.clone()),
+            PendingStatus::Approved => {
+                let e = pending.remove(scope_key).expect("present");
+                Found::Done(ScopedApproval::Granted(leases.grant(
+                    scope_key.to_string(),
+                    e.info.summary,
+                    lease_ttl_secs,
+                )))
             }
-            TouchIdOutcome::Unavailable => ScopedApproval::Unavailable,
+            PendingStatus::Denied => {
+                // Short denial memory for the burst; the entry itself answers later retries.
+                self.inner.recent_denials.lock().insert(scope_key.to_string(), Instant::now());
+                Found::Done(ScopedApproval::Denied)
+            }
+            PendingStatus::Unavailable => {
+                pending.remove(scope_key);
+                Found::Done(ScopedApproval::Unavailable)
+            }
         }
+    }
+
+    /// Records a waiting approval and shows its prompt in the background.
+    fn start_prompt(
+        &self,
+        scope_key: &str,
+        action_summary: &str,
+        lease_ttl_secs: u64,
+        approval: &ApprovalPolicy,
+    ) -> (watch::Receiver<bool>, PendingApproval) {
+        let (tx, rx) = watch::channel(false);
+        let info = PendingApproval {
+            id: uuid::Uuid::new_v4().simple().to_string()[..10].to_string(),
+            scope_key: scope_key.to_string(),
+            summary: action_summary.to_string(),
+            severity: approval.severity_for_scope(scope_key).as_str().to_string(),
+            status: PendingStatus::Waiting,
+            created_at: Utc::now(),
+            decided_at: None,
+            retry_until: None,
+        };
+        self.inner.pending.lock().insert(
+            scope_key.to_string(),
+            PendingEntry { info: info.clone(), done: rx.clone() },
+        );
+        let inner = self.inner.clone();
+        let (scope, summary, policy) = (scope_key.to_string(), action_summary.to_string(), approval.clone());
+        let window = chrono::Duration::seconds(approval.retry_window_secs.max(1) as i64);
+        tokio::spawn(async move {
+            let outcome = {
+                let _guard = inner.prompt_lock.lock().await;
+                inner.prompt_unlocked(&scope, &summary, lease_ttl_secs, &policy).await
+            };
+            {
+                let mut pending = inner.pending.lock();
+                if let Some(e) = pending.get_mut(&scope) {
+                    let now = Utc::now();
+                    e.info.status = match outcome {
+                        TouchIdOutcome::Approved => PendingStatus::Approved,
+                        TouchIdOutcome::Denied => PendingStatus::Denied,
+                        TouchIdOutcome::Unavailable => PendingStatus::Unavailable,
+                    };
+                    e.info.decided_at = Some(now);
+                    e.info.retry_until = Some(now + window);
+                    if outcome == TouchIdOutcome::Approved {
+                        approval::notify(
+                            "Parole: approved",
+                            &format!("{} — the agent's retry will go through", summary),
+                        );
+                    }
+                }
+            }
+            let _ = tx.send(true);
+        });
+        (rx, info)
+    }
+
+    /// Approvals that outlived their request, oldest first (`None` = every client's).
+    pub fn pending(&self, agent: Option<Option<&str>>) -> Vec<PendingApproval> {
+        let now = Utc::now();
+        let mut out: Vec<PendingApproval> = self
+            .inner
+            .pending
+            .lock()
+            .values()
+            .map(|e| e.info.clone())
+            .filter(|i| i.retry_until.map_or(true, |u| u > now))
+            .filter(|i| agent.map_or(true, |a| i.belongs_to(a)))
+            .collect();
+        out.sort_by_key(|i| i.created_at);
+        out
+    }
+
+    /// One pending approval by id, after waiting up to `wait` for it to be answered.
+    pub async fn pending_by_id(&self, id: &str, wait: Option<StdDuration>) -> Option<PendingApproval> {
+        let rx = {
+            let p = self.inner.pending.lock();
+            p.values().find(|e| e.info.id == id).map(|e| e.done.clone())
+        };
+        if let (Some(mut rx), Some(w)) = (rx, wait) {
+            let _ = tokio::time::timeout(w, async {
+                while !*rx.borrow_and_update() {
+                    if rx.changed().await.is_err() {
+                        break;
+                    }
+                }
+            })
+            .await;
+        }
+        self.pending(None).into_iter().find(|i| i.id == id)
+    }
+
+    /// Shows the prompt of a refused, failed or timed-out approval again (`parole approval retry`).
+    /// Returns the approval as it now stands, or `None` if the id is unknown or expired.
+    pub fn reprompt(&self, id: &str, lease_ttl_secs: u64, approval: &ApprovalPolicy) -> Option<PendingApproval> {
+        let (scope, summary, status) = {
+            let p = self.inner.pending.lock();
+            let e = p.values().find(|e| e.info.id == id)?;
+            (e.info.scope_key.clone(), e.info.summary.clone(), e.info.status)
+        };
+        if matches!(status, PendingStatus::Waiting | PendingStatus::Approved) {
+            return self.pending(None).into_iter().find(|i| i.id == id);
+        }
+        self.inner.pending.lock().remove(&scope);
+        self.inner.recent_denials.lock().remove(&scope);
+        let (_, mut info) = self.start_prompt(&scope, &summary, lease_ttl_secs, approval);
+        // Keep the id the agent was given.
+        if let Some(e) = self.inner.pending.lock().get_mut(&scope) {
+            e.info.id = id.to_string();
+            info.id = id.to_string();
+        }
+        Some(info)
     }
 
     /// One approval for `scope_key` without lease bookkeeping (callers keep their own leases).
@@ -154,20 +428,23 @@ impl TouchIdGate {
         approval: &ApprovalPolicy,
     ) -> TouchIdOutcome {
         // Serialize prompts so multiple concurrent tool calls never stack overlapping OS sheets
-        let _guard = self.prompt_lock.lock().await;
-        self.prompt_unlocked(scope_key, action_summary, lease_ttl_secs, approval)
+        let _guard = self.inner.prompt_lock.lock().await;
+        self.inner
+            .prompt_unlocked(scope_key, action_summary, lease_ttl_secs, approval)
             .await
     }
 
     pub fn mode(&self) -> TouchIdMode {
-        self.mode
+        self.inner.mode
     }
 
     /// How many prompts (or automatic answers) this gate has produced; for tests and the audit view.
     pub fn prompts_shown(&self) -> usize {
-        self.prompts_shown.load(std::sync::atomic::Ordering::SeqCst)
+        self.inner.prompts_shown.load(std::sync::atomic::Ordering::SeqCst)
     }
+}
 
+impl GateInner {
     async fn prompt_unlocked(
         &self,
         scope_key: &str,
@@ -591,6 +868,178 @@ mod tests {
             ScopedApproval::Unavailable
         ));
         assert!(leases.find_active("aws:iam:mutation").is_none());
+    }
+
+    /// A security key the user only touches after `delay` (or never: `refuse`).
+    struct SlowKey {
+        inner: approval::tests::SoftKey,
+        delay: std::time::Duration,
+        refuse: std::sync::atomic::AtomicBool,
+    }
+    impl KeyDevice for SlowKey {
+        fn register(&self, rp: &str, c: &[u8], pin: Option<&str>) -> anyhow::Result<approval::NewCredential> {
+            self.inner.register(rp, c, pin)
+        }
+        fn assert(&self, rp: &str, c: &[u8], ids: &[Vec<u8>]) -> anyhow::Result<approval::RawAssertion> {
+            std::thread::sleep(self.delay);
+            if self.refuse.load(std::sync::atomic::Ordering::SeqCst) {
+                anyhow::bail!("cancelled on the key");
+            }
+            self.inner.assert(rp, c, ids)
+        }
+    }
+
+    /// A gate whose high level needs a security key that takes `delay_ms` to be touched, and a
+    /// policy that gives up waiting after 40 ms.
+    fn away_gate(delay_ms: u64, refuse: bool) -> (TouchIdGate, ApprovalPolicy, Arc<SlowKey>) {
+        let tmp = tempdir();
+        let key = Arc::new(SlowKey {
+            inner: approval::tests::SoftKey::new(),
+            delay: std::time::Duration::from_millis(delay_ms),
+            refuse: std::sync::atomic::AtomicBool::new(refuse),
+        });
+        let cred = key.register(approval::RP_ID, &approval::challenge(), None).unwrap();
+        let mut store = FactorStore::default();
+        store.security_keys.push(approval::record_from_credential("slow", &cred));
+        store.save(&tmp).unwrap();
+        let gate = tiered_gate(&tmp, key.clone(), vec![]);
+        let mut p = policy(vec![Factor::SecurityKey], vec![Factor::SecurityKey]);
+        p.wait_secs = 0; // the tests pass explicit waits
+        (gate, p, key)
+    }
+
+    const AWAY: Option<std::time::Duration> = Some(std::time::Duration::from_millis(40));
+    const REFUND: &str = "stripe:/v1/refunds:4200";
+
+    async fn settle() {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    }
+
+    #[tokio::test]
+    async fn unanswered_prompt_returns_pending_and_a_later_approval_lets_the_retry_through() {
+        let (gate, p, _) = away_gate(150, false);
+        let leases = LeaseManager::new();
+        let r = gate.prompt_for_scope_waiting(REFUND, "refund $4,200", 60, &leases, &p, AWAY).await;
+        let ScopedApproval::Pending(info) = r else { panic!("expected pending, got {:?}", r) };
+        assert_eq!(info.status, PendingStatus::Waiting);
+        assert_eq!(info.severity, "high");
+        assert!(info.agent_message().contains("retry this exact request later"));
+        // A retry while the prompt is still up shares it instead of asking again.
+        let r = gate.prompt_for_scope_waiting(REFUND, "refund $4,200", 60, &leases, &p, AWAY).await;
+        assert!(matches!(&r, ScopedApproval::Pending(i) if i.id == info.id));
+        settle().await; // the user comes back and touches the key
+        assert_eq!(gate.pending(None)[0].status, PendingStatus::Approved);
+        let r = gate.prompt_for_scope_waiting(REFUND, "refund $4,200", 60, &leases, &p, AWAY).await;
+        assert!(matches!(r, ScopedApproval::Granted(_)), "the retry uses the held approval");
+        assert!(gate.pending(None).is_empty(), "a held approval is used once");
+        let r = gate.prompt_for_scope_waiting(REFUND, "refund $4,200", 60, &leases, &p, AWAY).await;
+        assert!(matches!(r, ScopedApproval::Existing(_)), "then the normal lease covers it");
+        assert_eq!(gate.prompts_shown(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_held_approval_covers_only_its_own_scope() {
+        let (gate, p, _) = away_gate(150, false);
+        let leases = LeaseManager::new();
+        gate.prompt_for_scope_waiting(REFUND, "refund", 60, &leases, &p, AWAY).await;
+        settle().await;
+        let r = gate.prompt_for_scope_waiting("stripe:/v1/refunds:99000", "bigger refund", 60, &leases, &p, AWAY).await;
+        assert!(matches!(r, ScopedApproval::Pending(_)), "a different amount asks again");
+        assert_eq!(gate.prompts_shown(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_later_refusal_is_remembered_for_retries() {
+        let (gate, p, _) = away_gate(150, true);
+        let leases = LeaseManager::new();
+        assert!(matches!(
+            gate.prompt_for_scope_waiting(REFUND, "refund", 60, &leases, &p, AWAY).await,
+            ScopedApproval::Pending(_)
+        ));
+        settle().await;
+        for _ in 0..3 {
+            assert!(matches!(
+                gate.prompt_for_scope_waiting(REFUND, "refund", 60, &leases, &p, AWAY).await,
+                ScopedApproval::Denied
+            ));
+        }
+        assert_eq!(gate.prompts_shown(), 1, "no new prompt for a refused call");
+        assert!(leases.find_active(REFUND).is_none());
+    }
+
+    #[tokio::test]
+    async fn retry_command_shows_a_refused_prompt_again() {
+        let (gate, p, key) = away_gate(100, true);
+        let leases = LeaseManager::new();
+        let ScopedApproval::Pending(info) =
+            gate.prompt_for_scope_waiting(REFUND, "refund", 60, &leases, &p, AWAY).await
+        else {
+            panic!()
+        };
+        settle().await;
+        key.refuse.store(false, std::sync::atomic::Ordering::SeqCst);
+        let again = gate.reprompt(&info.id, 60, &p).expect("known id");
+        assert_eq!(again.id, info.id, "the agent keeps the id it was given");
+        settle().await;
+        let r = gate.prompt_for_scope_waiting(REFUND, "refund", 60, &leases, &p, AWAY).await;
+        assert!(matches!(r, ScopedApproval::Granted(_)));
+        assert!(gate.reprompt("nope", 60, &p).is_none());
+    }
+
+    #[tokio::test]
+    async fn held_answers_expire_after_the_retry_window() {
+        let (gate, mut p, _) = away_gate(50, false);
+        p.retry_window_secs = 1;
+        let leases = LeaseManager::new();
+        gate.prompt_for_scope_waiting(REFUND, "refund", 60, &leases, &p, AWAY).await;
+        tokio::time::sleep(std::time::Duration::from_millis(1300)).await;
+        assert!(gate.pending(None).is_empty());
+        let r = gate.prompt_for_scope_waiting(REFUND, "refund", 60, &leases, &p, AWAY).await;
+        assert!(matches!(r, ScopedApproval::Pending(_)), "an expired approval is asked again");
+        assert_eq!(gate.prompts_shown(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_answer_within_the_wait_behaves_as_before() {
+        let (gate, p, _) = away_gate(20, false);
+        let leases = LeaseManager::new();
+        let r = gate
+            .prompt_for_scope_waiting(REFUND, "refund", 60, &leases, &p, Some(std::time::Duration::from_secs(5)))
+            .await;
+        assert!(matches!(r, ScopedApproval::Granted(_)));
+        assert!(gate.pending(None).is_empty());
+    }
+
+    #[tokio::test]
+    async fn agents_only_see_their_own_approvals() {
+        let (gate, p, _) = away_gate(300, false);
+        let leases = LeaseManager::new();
+        gate.prompt_for_scope_waiting(REFUND, "local", 60, &leases, &p, AWAY).await;
+        gate.prompt_for_scope_waiting(&format!("agent:ci|{}", REFUND), "remote", 60, &leases, &p, AWAY).await;
+        assert_eq!(gate.pending(None).len(), 2);
+        let local = gate.pending(Some(None));
+        assert_eq!(local.len(), 1);
+        assert_eq!(local[0].summary, "local");
+        let ci = gate.pending(Some(Some("ci")));
+        assert_eq!(ci.len(), 1);
+        assert_eq!(ci[0].summary, "remote");
+        assert!(gate.pending(Some(Some("other"))).is_empty());
+    }
+
+    #[tokio::test]
+    async fn status_long_poll_returns_once_answered() {
+        let (gate, p, _) = away_gate(150, false);
+        let leases = LeaseManager::new();
+        let ScopedApproval::Pending(info) =
+            gate.prompt_for_scope_waiting(REFUND, "refund", 60, &leases, &p, AWAY).await
+        else {
+            panic!()
+        };
+        let t0 = std::time::Instant::now();
+        let got = gate.pending_by_id(&info.id, Some(std::time::Duration::from_secs(5))).await.unwrap();
+        assert_eq!(got.status, PendingStatus::Approved);
+        assert!(t0.elapsed() < std::time::Duration::from_secs(2));
+        assert!(got.agent_message().contains("Retry this exact request now"));
     }
 
     fn tempdir() -> std::path::PathBuf {

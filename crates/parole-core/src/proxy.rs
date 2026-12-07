@@ -973,6 +973,10 @@ async fn process_l7_request(
         .map(|pq| pq.as_str().to_string())
         .unwrap_or_else(|| "/".to_string());
 
+    if authority_host(&host).eq_ignore_ascii_case(crate::touchid::APPROVALS_HOST) {
+        return approvals_endpoint(&method, &path_and_query, &state, &ctx).await;
+    }
+
     let is_websocket_upgrade = req
         .headers()
         .get(http::header::UPGRADE)
@@ -1629,6 +1633,26 @@ async fn process_l7_request(
                             &msg,
                         );
                     }
+                    ScopedApproval::Pending(p) => {
+                        let msg = format!("Approval pending ({}): {}", p.id, reason);
+                        state.emit(WiretapEvent {
+                            timestamp: Utc::now(),
+                            verdict: EventVerdict::ApprovalPending,
+                            method,
+                            host,
+                            path: path_only(&path_and_query),
+                            status_code: 423,
+                            latency_ms: started.elapsed().as_millis() as u64,
+                            secrets_used,
+                            sigv4_signed,
+                            response_scrubbed: false,
+                            reason: msg,
+                            lease_id: None,
+                            upstream_kx: None,
+                            agent: agent_name.clone(),
+                        });
+                        return approval_pending_response(&p);
+                    }
                     ScopedApproval::Unavailable => {
                         let msg = format!(
                             "TouchID hardware/session unavailable — failing closed for high-risk action: {}",
@@ -2231,6 +2255,81 @@ fn normalize_host_header(scheme: &str, host: &str) -> String {
     } else {
         host.to_string()
     }
+}
+
+/// HTTP 423 for a request whose approval nobody has answered yet. The body tells the agent, in
+/// plain words, to keep working and retry; `Retry-After` gives HTTP clients a hint.
+fn approval_pending_response(p: &crate::touchid::PendingApproval) -> Response<ProxyBody> {
+    let payload = serde_json::json!({
+        "error": {
+            "code": "parole_approval_pending",
+            "message": p.agent_message(),
+            "approval_id": p.id,
+            "status_url": format!("http://{}/{}", crate::touchid::APPROVALS_HOST, p.id),
+            "enforced_by": "parole"
+        }
+    });
+    let bytes = Bytes::from(serde_json::to_vec_pretty(&payload).unwrap_or_default());
+    Response::builder()
+        .status(StatusCode::LOCKED)
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .header(http::header::RETRY_AFTER, "60")
+        .header("x-parole-blocked", "parole_approval_pending")
+        .header("x-parole-approval-id", p.id.as_str())
+        .body(full_body(bytes))
+        .unwrap()
+}
+
+/// `http://approvals.parole.invalid/` answered by the proxy itself: the calling agent's pending
+/// approvals (`GET /`) or one of them (`GET /<id>?wait=<secs>`, waiting up to 600 s for an answer).
+/// Read-only: nothing here can approve anything.
+async fn approvals_endpoint(
+    method: &str,
+    path_and_query: &str,
+    state: &Arc<BrokerState>,
+    ctx: &ClientCtx,
+) -> Response<ProxyBody> {
+    if method != "GET" {
+        return json_error_response(
+            StatusCode::METHOD_NOT_ALLOWED,
+            "parole_approvals_read_only",
+            "Approvals can only be read here; the user answers them on the Mac.",
+        );
+    }
+    let agent = ctx.agent_name();
+    let (path, query) = path_and_query.split_once('?').unwrap_or((path_and_query, ""));
+    let id = path.trim_matches('/');
+    let body = if id.is_empty() {
+        let list = state.touchid.pending(Some(agent.as_deref()));
+        let items: Vec<_> = list
+            .iter()
+            .map(|p| serde_json::json!({"approval": p, "message": p.agent_message()}))
+            .collect();
+        serde_json::json!({ "pending": items })
+    } else {
+        let wait = query
+            .split('&')
+            .find_map(|kv| kv.strip_prefix("wait="))
+            .and_then(|v| v.parse::<u64>().ok())
+            .map(|w| std::time::Duration::from_secs(w.min(600)));
+        match state.touchid.pending_by_id(id, wait).await {
+            Some(p) if p.belongs_to(agent.as_deref()) => {
+                serde_json::json!({"approval": p, "message": p.agent_message()})
+            }
+            _ => {
+                return json_error_response(
+                    StatusCode::NOT_FOUND,
+                    "parole_approval_unknown",
+                    "No such approval for this agent: it was already used by a retry, or it expired. Retry the original request.",
+                )
+            }
+        }
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .body(full_body(Bytes::from(serde_json::to_vec_pretty(&body).unwrap_or_default())))
+        .unwrap()
 }
 
 fn json_error_response(status: StatusCode, code: &str, message: &str) -> Response<ProxyBody> {

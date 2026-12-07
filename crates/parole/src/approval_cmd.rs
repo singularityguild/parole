@@ -38,6 +38,17 @@ pub enum ApprovalAction {
         #[arg(long, default_value = "high")]
         level: String,
     },
+    /// Approvals an agent is waiting on, or that were answered after its request gave up
+    Pending,
+    /// Show the prompt of a refused or timed-out approval again, so the agent's retry can pass
+    Retry { id: String },
+    /// For agents and hooks (works inside the sandbox): the calling agent's pending approvals,
+    /// read through the proxy. `--hook stop` prints a Claude Code Stop-hook decision.
+    AgentCheck {
+        /// `stop`: block a Claude Code agent from stopping while approvals wait or were just granted
+        #[arg(long)]
+        hook: Option<String>,
+    },
 }
 
 pub async fn cmd_approval(home: &Path, action: ApprovalAction) -> Result<()> {
@@ -48,6 +59,158 @@ pub async fn cmd_approval(home: &Path, action: ApprovalAction) -> Result<()> {
         ApprovalAction::TotpSetup => totp_setup(home).await,
         ApprovalAction::TotpRemove => totp_remove(home).await,
         ApprovalAction::Test { level } => test_level(home, &level).await,
+        ApprovalAction::Pending => pending(home).await,
+        ApprovalAction::Retry { id } => retry(home, &id).await,
+        ApprovalAction::AgentCheck { hook } => agent_check(hook.as_deref()).await,
+    }
+}
+
+async fn pending(home: &Path) -> Result<()> {
+    use parole_core::events::{ControlRequest, ControlResponse};
+    let resp = crate::daemon_server::send_control_request(home, &ControlRequest::ListApprovals)
+        .await
+        .context("paroled is not running (pending approvals live in the daemon)")?;
+    let ControlResponse::Approvals { approvals } = resp else {
+        bail!("unexpected reply from paroled: {:?}", resp);
+    };
+    if approvals.is_empty() {
+        println!("No approvals are waiting on you.");
+        return Ok(());
+    }
+    for p in approvals {
+        println!(
+            "{}  {:<11} {:<8} {}",
+            p.id,
+            format!("{:?}", p.status).to_lowercase(),
+            p.severity,
+            p.summary
+        );
+    }
+    println!("\nWaiting ones are on screen; `parole approval retry <id>` shows a refused or timed-out one again.");
+    Ok(())
+}
+
+async fn retry(home: &Path, id: &str) -> Result<()> {
+    use parole_core::events::{ControlRequest, ControlResponse};
+    if std::env::var("PAROLE_ACTIVE").as_deref() == Ok("1") {
+        bail!("run `parole approval retry` from your own terminal, not from inside a Parole session");
+    }
+    match crate::daemon_server::send_control_request(home, &ControlRequest::RetryApproval { id: id.into() })
+        .await
+        .context("paroled is not running")?
+    {
+        ControlResponse::Approvals { approvals } if !approvals.is_empty() => {
+            println!("Prompt shown again for: {}. Once you approve it, the agent's next retry goes through.", approvals[0].summary);
+            Ok(())
+        }
+        ControlResponse::Error { message } => bail!(message),
+        other => bail!("unexpected reply from paroled: {:?}", other),
+    }
+}
+
+/// GET `http://approvals.parole.invalid/` through `HTTP_PROXY` (the only way out of the sandbox).
+async fn fetch_agent_approvals() -> Result<serde_json::Value> {
+    use base64::Engine;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let proxy = std::env::var("HTTP_PROXY")
+        .or_else(|_| std::env::var("http_proxy"))
+        .or_else(|_| std::env::var("HTTPS_PROXY"))
+        .context("no HTTP_PROXY: not running under Parole")?;
+    let url = reqwest_free_parse(&proxy)?;
+    let mut sock = tokio::net::TcpStream::connect(&url.addr).await.context("cannot reach paroled")?;
+    let mut req = format!(
+        "GET http://{h}/ HTTP/1.1\r\nHost: {h}\r\nConnection: close\r\n",
+        h = parole_core::touchid::APPROVALS_HOST
+    );
+    if let Some(cred) = url.userinfo {
+        req.push_str(&format!(
+            "Proxy-Authorization: Basic {}\r\n",
+            base64::engine::general_purpose::STANDARD.encode(cred)
+        ));
+    }
+    req.push_str("\r\n");
+    sock.write_all(req.as_bytes()).await?;
+    let mut buf = Vec::new();
+    tokio::time::timeout(std::time::Duration::from_secs(10), sock.read_to_end(&mut buf))
+        .await
+        .context("paroled did not answer")??;
+    let text = String::from_utf8_lossy(&buf);
+    let (head, body) = text.split_once("\r\n\r\n").context("bad reply from paroled")?;
+    if !head.starts_with("HTTP/1.1 200") {
+        bail!("paroled answered: {}", head.lines().next().unwrap_or(""));
+    }
+    // The reply is small and sent with a length; tolerate chunked framing just in case.
+    let body = if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
+        dechunk(body)
+    } else {
+        body.to_string()
+    };
+    Ok(serde_json::from_str(&body)?)
+}
+
+struct ProxyUrl {
+    addr: String,
+    userinfo: Option<String>,
+}
+
+fn reqwest_free_parse(url: &str) -> Result<ProxyUrl> {
+    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
+    let rest = rest.trim_end_matches('/');
+    let (userinfo, addr) = match rest.rsplit_once('@') {
+        Some((u, a)) => (Some(u.to_string()), a.to_string()),
+        None => (None, rest.to_string()),
+    };
+    Ok(ProxyUrl { addr, userinfo })
+}
+
+fn dechunk(body: &str) -> String {
+    let mut out = String::new();
+    let mut rest = body;
+    while let Some((size, after)) = rest.split_once("\r\n") {
+        let n = usize::from_str_radix(size.trim(), 16).unwrap_or(0);
+        if n == 0 || after.len() < n {
+            break;
+        }
+        out.push_str(&after[..n]);
+        rest = after[n..].trim_start_matches("\r\n");
+    }
+    out
+}
+
+async fn agent_check(hook: Option<&str>) -> Result<()> {
+    use parole_core::touchid::PendingApproval;
+    let v = match fetch_agent_approvals().await {
+        Ok(v) => v,
+        // A hook must never wedge the agent: with no proxy there is nothing to report.
+        Err(e) if hook.is_some() => {
+            tracing::debug!("agent-check: {:#}", e);
+            return Ok(());
+        }
+        Err(e) => return Err(e),
+    };
+    let list: Vec<PendingApproval> = v["pending"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|i| serde_json::from_value(i["approval"].clone()).ok()).collect())
+        .unwrap_or_default();
+    match hook {
+        None => {
+            println!("{}", serde_json::to_string_pretty(&v)?);
+            Ok(())
+        }
+        Some("stop") => {
+            let mut input = String::new();
+            let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input);
+            let already = serde_json::from_str::<serde_json::Value>(&input)
+                .ok()
+                .and_then(|j| j["stop_hook_active"].as_bool())
+                .unwrap_or(false);
+            let reason = stop_decision(&list, already);
+            if let Some(reason) = reason {
+                println!("{}", serde_json::json!({"decision": "block", "reason": reason}));
+            }
+            Ok(())
+        }
+        Some(other) => bail!("unknown hook {:?} (use stop)", other),
     }
 }
 
@@ -156,7 +319,7 @@ async fn approve_change(home: &Path, what: &str) -> Result<()> {
         medium: req.clone(),
         high: req.clone(),
         critical: req,
-        scopes: Default::default(),
+        ..ApprovalPolicy::default()
     };
     let gate = TouchIdGate::new(TouchIdMode::from_env()).with_home(home);
     match gate.prompt("approval:change", what, 0, &policy).await {
@@ -308,7 +471,7 @@ async fn test_level(home: &Path, level: &str) -> Result<()> {
         medium: req.clone(),
         high: req.clone(),
         critical: req,
-        scopes: Default::default(),
+        ..ApprovalPolicy::default()
     };
     let gate = TouchIdGate::new(TouchIdMode::from_env()).with_home(home);
     match gate
@@ -356,4 +519,70 @@ fn whoami() -> String {
         .filter(|h| !h.is_empty())
         .unwrap_or_else(|| "mac".into());
     format!("{}@{}", user, host)
+}
+
+/// What the Claude Code Stop hook says, if anything. Approved-while-busy always asks for the retry;
+/// still-waiting asks once (not again while `stop_hook_active`, so the agent can always stop).
+fn stop_decision(list: &[parole_core::touchid::PendingApproval], stop_hook_active: bool) -> Option<String> {
+    use parole_core::touchid::PendingStatus;
+    let approved: Vec<_> = list.iter().filter(|p| p.status == PendingStatus::Approved).collect();
+    let waiting: Vec<_> = list.iter().filter(|p| p.status == PendingStatus::Waiting).collect();
+    if !approved.is_empty() {
+        Some(format!(
+            "The user approved while you were working: {}. Retry those exact requests now, then finish.",
+            approved.iter().map(|p| p.summary.as_str()).collect::<Vec<_>>().join("; ")
+        ))
+    } else if !waiting.is_empty() && !stop_hook_active {
+        Some(format!(
+            "{} call(s) are still waiting for the user's approval: {}. Do not report the task as done. \
+             Finish any other work first. Then either wait with `curl -s 'http://{}/<id>?wait=110'` \
+             (repeat until it is no longer \"waiting\") and retry, or, if you stop, start your final \
+             message by saying exactly which steps are waiting for approval.",
+            waiting.len(),
+            waiting.iter().map(|p| format!("{} ({})", p.summary, p.id)).collect::<Vec<_>>().join("; "),
+            parole_core::touchid::APPROVALS_HOST
+        ))
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod stop_hook_tests {
+    use super::stop_decision;
+    use parole_core::touchid::{PendingApproval, PendingStatus};
+
+    fn p(id: &str, status: PendingStatus) -> PendingApproval {
+        PendingApproval {
+            id: id.into(),
+            scope_key: "stripe:/v1/refunds:420000".into(),
+            summary: format!("refund {}", id),
+            severity: "high".into(),
+            status,
+            created_at: chrono::Utc::now(),
+            decided_at: None,
+            retry_until: None,
+        }
+    }
+
+    #[test]
+    fn nothing_pending_lets_claude_stop() {
+        assert!(stop_decision(&[], false).is_none());
+        assert!(stop_decision(&[p("a", PendingStatus::Denied)], false).is_none());
+    }
+
+    #[test]
+    fn waiting_blocks_once_then_lets_it_stop() {
+        let r = stop_decision(&[p("a", PendingStatus::Waiting)], false).unwrap();
+        assert!(r.contains("Do not report the task as done") && r.contains("(a)"));
+        assert!(stop_decision(&[p("a", PendingStatus::Waiting)], true).is_none(), "no loop");
+    }
+
+    #[test]
+    fn approved_while_busy_always_asks_for_the_retry() {
+        for active in [false, true] {
+            let r = stop_decision(&[p("a", PendingStatus::Approved), p("b", PendingStatus::Waiting)], active).unwrap();
+            assert!(r.contains("Retry those exact requests now") && r.contains("refund a"));
+        }
+    }
 }

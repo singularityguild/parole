@@ -1837,6 +1837,7 @@ fn print_wiretap_event(ev: &WiretapEvent) {
         EventVerdict::AllowedLease => ("LEASE  ", "\x1b[1;36m"),
         EventVerdict::ApprovedTouchId => ("TOUCHID", "\x1b[1;35m"),
         EventVerdict::DeniedTouchId => ("DENIED ", "\x1b[1;31m"),
+        EventVerdict::ApprovalPending => ("PENDING", "\x1b[1;33m"),
         EventVerdict::BlockedPolicy => ("BLOCKED", "\x1b[1;31m"),
         EventVerdict::BlockedExfil => ("EXFIL! ", "\x1b[1;41;97m"),
         EventVerdict::PqDowngrade => ("PQ-DOWN", "\x1b[1;43;30m"),
