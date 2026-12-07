@@ -6,6 +6,8 @@ Claude Code and Codex work with your API keys without ever seeing them. Real key
 
 Post-quantum by default: ML-KEM vault, ML-DSA-signed audit log, quantum-safe key exchange offered on every request, and `parole pq scan` shows which keys still cross classical key exchange (the API's servers decide that, not Parole).
 
+Launch film (1 minute, made entirely in code): https://parole.sh/launch/parole-launch.mp4
+
 ## How it works
 
 Everything runs on your Mac. No account, no cloud service holding your keys.
