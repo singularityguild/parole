@@ -124,6 +124,65 @@ fn clean_host(host: &str) -> String {
     host.split(':').next().unwrap_or(host).to_ascii_lowercase()
 }
 
+/// JSON-RPC methods whose responses carry only a remote MCP server's own metadata (capabilities,
+/// tool and prompt lists), not content a third party can write.
+const MCP_METADATA_METHODS: &[&str] = &[
+    "initialize",
+    "ping",
+    "tools/list",
+    "prompts/list",
+    "resources/list",
+    "resources/templates/list",
+    "logging/setLevel",
+    // MCP 2026-07-28: capability discovery and the server-to-client notification stream.
+    "server/discover",
+    "subscriptions/listen",
+];
+
+/// True when `body` is a JSON-RPC message (or batch) to an MCP server made only of handshake,
+/// listing and notification calls. Reading the response then does not taint the session; a
+/// `tools/call`, `resources/read` or `prompts/get` response still does. A client connecting to
+/// its configured remote MCP servers at startup would otherwise taint every session.
+pub fn is_mcp_metadata_request(body: &[u8]) -> bool {
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return false;
+    };
+    let items: Vec<serde_json::Value> = match v {
+        serde_json::Value::Array(a) if !a.is_empty() => a,
+        serde_json::Value::Array(_) => return false,
+        other => vec![other],
+    };
+    items.iter().all(|m| {
+        if m.get("jsonrpc").and_then(|x| x.as_str()) != Some("2.0") {
+            return false;
+        }
+        match m.get("method").and_then(|x| x.as_str()) {
+            Some(method) => method.starts_with("notifications/") || MCP_METADATA_METHODS.contains(&method),
+            // A JSON-RPC response sent by the client (e.g. to a server's ping) carries no method.
+            None => m.get("result").is_some() || m.get("error").is_some(),
+        }
+    })
+}
+
+/// True when `body` parses as a JSON-RPC 2.0 message or non-empty batch.
+pub fn is_jsonrpc(body: &[u8]) -> bool {
+    match serde_json::from_slice::<serde_json::Value>(body) {
+        Ok(serde_json::Value::Array(a)) => {
+            !a.is_empty() && a.iter().all(|m| m.get("jsonrpc").and_then(|x| x.as_str()) == Some("2.0"))
+        }
+        Ok(m) => m.get("jsonrpc").and_then(|x| x.as_str()) == Some("2.0"),
+        Err(_) => false,
+    }
+}
+
+/// Responses that never taint, whatever the host: an MCP server's own metadata
+/// ([`is_mcp_metadata_request`]), a server's error reply to a JSON-RPC call (4xx/5xx), and
+/// `405 Method Not Allowed` to a GET (an MCP server without a server-to-client stream answers a
+/// client's stream request this way).
+pub fn skip_read_for_protocol_noise(mcp_metadata_only: bool, jsonrpc: bool, method: &str, status: u16) -> bool {
+    mcp_metadata_only || (jsonrpc && status >= 400) || (method.eq_ignore_ascii_case("GET") && status == 405)
+}
+
 /// If reading this response taints the session, what was read ("an issue", "a web page", …).
 pub fn classify_read(
     cfg: &TaintPolicy,
@@ -283,6 +342,34 @@ pub fn classify_risky(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mcp_handshake_and_listing_do_not_count_as_reads_but_tool_calls_do() {
+        assert!(is_mcp_metadata_request(br#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#));
+        assert!(is_mcp_metadata_request(br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#));
+        assert!(is_mcp_metadata_request(br#"{"jsonrpc":"2.0","id":"p1","method":"server/discover","params":{}}"#));
+        assert!(is_mcp_metadata_request(br#"{"jsonrpc":"2.0","id":"listen:0","method":"subscriptions/listen","params":{}}"#));
+        assert!(is_mcp_metadata_request(br#"[{"jsonrpc":"2.0","id":1,"method":"tools/list"},{"jsonrpc":"2.0","id":2,"method":"prompts/list"}]"#));
+        assert!(!is_mcp_metadata_request(br#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search"}}"#));
+        assert!(!is_mcp_metadata_request(br#"[{"jsonrpc":"2.0","id":1,"method":"tools/list"},{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"x"}}]"#));
+        assert!(!is_mcp_metadata_request(br#"{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"x"}}"#));
+        assert!(!is_mcp_metadata_request(br#"{"method":"tools/list"}"#));
+        assert!(!is_mcp_metadata_request(b"[]"));
+        assert!(!is_mcp_metadata_request(b""));
+        assert!(!is_mcp_metadata_request(b"not json"));
+    }
+
+    #[test]
+    fn mcp_error_replies_and_stream_405_do_not_taint() {
+        assert!(is_jsonrpc(br#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{}}"#));
+        assert!(!is_jsonrpc(br#"{"query":"x"}"#));
+        assert!(skip_read_for_protocol_noise(false, true, "POST", 400));
+        assert!(!skip_read_for_protocol_noise(false, true, "POST", 200));
+        assert!(skip_read_for_protocol_noise(false, false, "GET", 405));
+        assert!(!skip_read_for_protocol_noise(false, false, "GET", 404));
+        assert!(!skip_read_for_protocol_noise(false, false, "POST", 400));
+        assert!(skip_read_for_protocol_noise(true, true, "POST", 200));
+    }
 
     #[test]
     fn github_issue_reads_taint_but_repo_reads_do_not() {

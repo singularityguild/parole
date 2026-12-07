@@ -1,6 +1,6 @@
 # AGENTS.md — Instructions for Coding Agents Working on `parole`
 
-`parole` is a security-critical Rust + macOS SwiftUI project located at `/Users/singularityguild/code/parole`.
+`parole` is a security-critical Rust + macOS SwiftUI project (Mac mini: `~/code/singularityguild/parole`; MacBook: `~/code/parole`). Building `Parole.app` needs full Xcode, not just the Command Line Tools.
 Read `docs/HANDOVER.md`, `docs/ARCHITECTURE.md`, and `THREAT_MODEL.md` before changing security boundaries, cryptography, sandboxing, or proxy behaviour.
 
 ---
@@ -16,7 +16,7 @@ cargo test --release
 # 2. Rebuild release binaries + native SwiftUI Parole.app + DMG
 CREATE_DMG=1 ./macos-app/build-app.sh
 
-# 3. Live 30-check sandbox attack suite (uses isolated /tmp vault, never touches ~/.parole)
+# 3. Live 62-check sandbox attack suite (uses isolated /tmp vault, never touches ~/.parole)
 export PATH="/opt/homebrew/bin:$PATH"
 ./scripts/attack-suite.sh
 ```
@@ -44,7 +44,7 @@ For full pre-release verification (including `crates.io` tarball checks and secr
 
 ## 3. Repository Layout
 
-- `crates/parole-core/` — Library crate: vault, hybrid PQC (`pqc.rs`), PQ TLS exposure scanner (`pq.rs`), X.509 MITM CA (`tls.rs`), credential injector & multi-encoding exfil detector (`signer.rs`), AWS SigV4 signing oracle (`sigv4.rs`), L7 AST + egress policy & leases (`policy.rs`), MCP JSON-RPC guard (`mcp.rs`), Seatbelt/Bubblewrap generator (`sandbox.rs`), macOS Touch ID Objective-C bridge (`macos_touchid.m`, `touchid.rs`), hybrid-signed audit ledger (`audit.rs`), and offline `ML-DSA-87` Pro license verifier (`license.rs`).
+- `crates/parole-core/` — Library crate: vault, hybrid PQC (`pqc.rs`), PQ TLS exposure scanner (`pq.rs`), X.509 MITM CA (`tls.rs`), credential injector & multi-encoding exfil detector (`signer.rs`), AWS SigV4 signing oracle (`sigv4.rs`), L7 AST + egress policy & leases (`policy.rs`), MCP JSON-RPC guard (`mcp.rs`), Seatbelt/Bubblewrap generator (`sandbox.rs`), macOS Touch ID Objective-C bridge (`macos_touchid.m`, `touchid.rs`), approval levels with FIDO2 security keys and authenticator codes (`approval.rs`), hybrid-signed audit ledger (`audit.rs`), and offline `ML-DSA-87` Pro license verifier (`license.rs`).
 - `crates/parole/` — Binaries `parole` (`src/main.rs`) and `paroled` (`src/bin/paroled.rs`), Unix control socket server (`src/daemon_server.rs`), MCP `stdio` wrapper (`src/mcp_runner.rs`), PQ CLI (`src/pq_cmd.rs`), and 8-stage live showcase (`src/demo.rs`).
 - `macos-app/` — Native SwiftUI macOS Menu Bar app (`Sources/ParoleMenuApp.swift`), `build-app.sh`, and Apple Developer ID notarization script (`notarize-release.sh`).
 - `site/` — Static landing page (`public/index.html`, `public/success.html`) + stateless Cloudflare Worker (`worker/src/index.ts`) for \$19.99 Stripe Checkout & `@noble/post-quantum` `ML-DSA-87` license issuance.

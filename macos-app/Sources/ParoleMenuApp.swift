@@ -670,7 +670,7 @@ struct ParoleMenuApp: App {
                 set: { vm.setEgressMode($0) }
             )) {
                 Text("Keys Only").tag("open")
-                Text("Ask via Touch ID").tag("touchid_unknown")
+                Text("Ask First").tag("touchid_unknown")
                 Text("Strict Allowlist").tag("allowlist")
             }
             .pickerStyle(.segmented)
@@ -821,10 +821,10 @@ struct ParoleMenuApp: App {
                 Image(systemName: "touchid")
                     .font(.system(size: 30))
                     .foregroundColor(.secondary)
-                Text("Zero active Touch ID leases")
+                Text("No active approvals")
                     .font(.callout)
                     .foregroundColor(.secondary)
-                Text("Refunds, deletes, PR merges, SQL DROP & unknown hosts pause for Touch ID.")
+                Text("Refunds, deletes, PR merges, SQL DROP & unknown hosts wait for Touch ID, your Apple Watch or your Mac password.")
                     .font(.caption2)
                     .foregroundColor(.secondary)
                 Spacer()

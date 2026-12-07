@@ -50,3 +50,29 @@ int parole_touchid_authenticate(const char *reason_utf8) {
         return outcome;
     }
 }
+
+// Which way an approval prompt is answered on this Mac, without showing one:
+//   3 = Touch ID sensor (built in or a Magic Keyboard with Touch ID)
+//   2 = Apple Watch (no usable Touch ID sensor)
+//   1 = the Mac login password only
+//   0 = no prompt can be shown in this session (e.g. no GUI login)
+int parole_approval_method(void) {
+    @autoreleasepool {
+        LAContext *context = [[LAContext alloc] init];
+        NSError *error = nil;
+        if ([context canEvaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics error:&error]) {
+            return 3;
+        }
+        if (@available(macOS 10.15, *)) {
+            error = nil;
+            if ([context canEvaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithWatch error:&error]) {
+                return 2;
+            }
+        }
+        error = nil;
+        if ([context canEvaluatePolicy:LAPolicyDeviceOwnerAuthentication error:&error]) {
+            return 1;
+        }
+        return 0;
+    }
+}

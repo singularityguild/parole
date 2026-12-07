@@ -21,7 +21,7 @@ Pinning a key to a host isn't enough. A hijacked agent can do plenty of damage w
 - **Reading the key:** environment dumps, `cat .env`, the vault file. The agent only ever finds fakes.
 - **Theft on a trusted host:** posting your repo to a Gist, a foreign GitHub org or someone else's S3 bucket with your own credentials.
 - **Keys sent elsewhere:** requests carrying key-shaped data to hosts the key isn't pinned to.
-- **Risky actions:** deletes, merges and refunds wait for Touch ID, with the amount shown.
+- **Risky actions:** deletes, merges and refunds wait for Touch ID, with the amount shown. No Touch ID sensor? Your Apple Watch or Mac password answers instead.
 - **Sandbox escapes:** Docker and SSH-agent sockets, cloud credential files, and direct connections that skip the proxy.
 - **Covering tracks:** every request goes into a signed, hash-chained audit log. Edits and truncation are detected.
 
@@ -53,7 +53,7 @@ From each project's public documentation, 4 December 2026.
 - Encrypted vault and fake keys
 - macOS sandbox for any agent
 - Proxy rules, AWS re-signing, MCP guard
-- Touch ID prompts for risky calls
+- Approval prompts for risky calls (Touch ID, Apple Watch or your Mac password), with a security key or authenticator code for high and critical actions if you want
 - `parole watch` in the terminal, signed audit log
 
 **Parole for Mac: $19.99 once.** A menu-bar app on top of the CLI. Buy at https://parole.sh/#pricing

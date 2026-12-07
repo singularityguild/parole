@@ -53,5 +53,9 @@ zeroize.workspace = true
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# FIDO2 security keys (YubiKey etc.) for high-severity approvals; USB HID, no PIN.
+[target.'cfg(target_os = "macos")'.dependencies]
+ctap-hid-fido2 = { version = "3.6", default-features = false, features = ["ring"] }
+
 [build-dependencies]
 cc = "1.1"

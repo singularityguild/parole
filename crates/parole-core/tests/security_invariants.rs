@@ -302,6 +302,7 @@ fn sigv4_oracle_l7_policy_and_mcp_firewall_invariants() {
         aws: AwsPolicy {
             allowed_s3_buckets: vec!["prod-assets".into()],
             touchid_on_iam_and_delete: true,
+            ..Default::default()
         },
         ..Default::default()
     };

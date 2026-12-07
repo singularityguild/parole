@@ -33,7 +33,8 @@ This document describes the internal architecture, file formats, IPC protocol, a
 │     `allowlist` / `blocked_hosts`) + Mutation Rate Circuit Breaker      │
 │  5. Evaluates L7 AST Policy (GitHub orgs & Gists, Stripe $ threshold,   │
 │     S3 buckets, Slack channels, Supabase filterless writes, Resend)     │
-│  6. Prompts native macOS Touch ID (`LocalAuthentication`) when gated    │
+│  6. Asks for approval when gated: scope severity -> `[approval]` level  │
+│     (macOS prompt / FIDO2 key / authenticator code, `approval.rs`)      │
 │     -> mints revocable 60-second `CapabilityLease`                      │
 │  7. Connects upstream over TLS 1.3 offering `X25519MLKEM768` (`0x11ec`) │
 │     then `SecP384r1MLKEM1024` (`0x11ed`; first if `[tls] prefer_cnsa`), │
@@ -67,6 +68,7 @@ Note: macOS limits `AF_UNIX` `sun_path` to 104 bytes; keep custom `--home` paths
 ├── parole.toml             # Global L7 & egress policy (read-only inside sandbox)
 ├── pro_license.json        # Optional activated Parole.app lifetime license
 ├── vault/                  # 0700 — COMPLETELY HIDDEN FROM SANDBOX (file + socket deny)
+│   ├── approval_factors.json  # 0600 enrolled security keys (public keys, counters) + TOTP secret
 │   ├── master.key          # 0600 — 32-byte hex hardware/vault pepper
 │   ├── cnsa2_kem.json      # 0600 — ML-KEM-1024 + X25519 static keypair
 │   ├── vault.enc           # 0600 — Encrypted secrets envelope (v2)
@@ -110,7 +112,7 @@ Line-delimited UTF-8 JSON (`crates/parole-core/src/events.rs`), used by both the
 
 New event verdicts (all audited): `tripwire` (phantom where it should not be; also fires alerts), `config_changed` (post-session diff, recorded by `parole run` through `record_external_event`), `secret_minted` (a credential in a pinned host's response was vaulted), `tainted` (a client read untrusted content).
 
-Modules: `guard.rs` (protected sandbox-escape paths, snapshot/diff), `alerts.rs` (notification + webhook, de-duplication), `minted.rs` (minted-credential detection), `taint.rs` (taint tracker and classification), `outbound.rs` (unmanaged-secret check on message bodies, masked fingerprints). The proxy calls them from `process_l7_request`: the outgoing-message check right after the L7 verdict (it can turn an Allow into a Touch ID prompt or a denial, or add a note to the audited reason); tripwire on blocked exfiltration; taint escalation after the L7 verdict; after a buffered response is scrubbed, minted-credential vaulting (pinned hosts), phantom tripwires (hosts a phantom is not pinned to) and taint marking.
+Modules: `approval.rs` (severity per scope, `[approval]` levels, FIDO2 assertion and TOTP checks; `TouchIdGate` runs every factor a level needs, fail-closed), `guard.rs` (protected sandbox-escape paths, snapshot/diff), `alerts.rs` (notification + webhook, de-duplication), `minted.rs` (minted-credential detection), `taint.rs` (taint tracker and classification), `outbound.rs` (unmanaged-secret check on message bodies, masked fingerprints). The proxy calls them from `process_l7_request`: the outgoing-message check right after the L7 verdict (it can turn an Allow into a Touch ID prompt or a denial, or add a note to the audited reason); tripwire on blocked exfiltration; taint escalation after the L7 verdict; after a buffered response is scrubbed, minted-credential vaulting (pinned hosts), phantom tripwires (hosts a phantom is not pinned to) and taint marking.
 
 Remote listeners (`--listen`, `[remote] listen` in the global `parole.toml` only, or `ensure_remote_listener`) run the same proxy code with a `ClientCtx` carrying the authenticated agent: `Proxy-Authorization` is checked on every outer request (CONNECT tunnels inherit it), secrets are partitioned into permitted/denied per agent, the agent's egress mode can only tighten the policy, Touch ID scopes and prompts are prefixed with the agent, loopback/link-local destinations are refused, and every `WiretapEvent` gets `"agent"` (omitted when `None`, so pre-existing audit entries hash identically).
 

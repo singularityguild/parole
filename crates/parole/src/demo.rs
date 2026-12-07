@@ -116,6 +116,7 @@ pub async fn run_live_demo(headless: bool) -> Result<()> {
         aws: AwsPolicy {
             allowed_s3_buckets: vec!["acme-prod".into()],
             touchid_on_iam_and_delete: true,
+            ..Default::default()
         },
         ..Default::default()
     };

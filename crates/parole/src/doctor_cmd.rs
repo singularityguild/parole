@@ -133,12 +133,100 @@ fn check(id: &'static str, status: CheckStatus, summary: String, fix: Option<&st
     }
 }
 
+/// `approval`: what answers Parole's approval prompts here. Never affects the grade.
+pub fn approval_check(m: parole_core::touchid::ApprovalMethod) -> DoctorCheck {
+    use parole_core::touchid::ApprovalMethod::*;
+    use CheckStatus::*;
+    let (status, summary, fix) = match m {
+        TouchId => (Info, "approval prompts use Touch ID on this Mac".to_string(), None),
+        AppleWatch => (
+            Info,
+            "approval prompts use your Apple Watch on this Mac (no Touch ID sensor found)".to_string(),
+            None,
+        ),
+        Password => (
+            Info,
+            "approval prompts ask for your Mac login password on this Mac (no Touch ID sensor or \
+             paired Apple Watch found); a Magic Keyboard with Touch ID or an Apple Watch makes \
+             them one touch"
+                .to_string(),
+            None,
+        ),
+        Unavailable => (
+            Warn,
+            if cfg!(target_os = "macos") {
+                "approval prompts cannot be shown in this session (no logged-in desktop, e.g. over \
+                 SSH): requests that need approval are refused"
+                    .to_string()
+            } else {
+                "approval prompts are macOS only: requests that need approval are refused".to_string()
+            },
+            cfg!(target_os = "macos").then_some("run Parole from a logged-in desktop session"),
+        ),
+    };
+    check("approval", status, summary, fix)
+}
+
+/// `approval_levels`: does every factor `[approval]` asks for exist? A missing one refuses every
+/// action at that level.
+pub fn approval_levels_check(
+    p: &parole_core::approval::ApprovalPolicy,
+    store: &parole_core::approval::FactorStore,
+) -> DoctorCheck {
+    use parole_core::approval::{Factor, Severity};
+    use CheckStatus::*;
+    let missing = p.missing_factors(store);
+    if !missing.is_empty() {
+        let list: Vec<String> = missing
+            .iter()
+            .map(|(s, f)| format!("{} needs a {}", s.as_str(), f.describe()))
+            .collect();
+        let fix = if missing.iter().any(|(_, f)| *f == Factor::SecurityKey) {
+            "parole approval add-key"
+        } else {
+            "parole approval totp-setup"
+        };
+        return check(
+            "approval_levels",
+            Warn,
+            format!(
+                "{} but none is enrolled: those actions are refused",
+                list.join("; ")
+            ),
+            Some(fix),
+        );
+    }
+    let strong: Vec<String> = Severity::ALL
+        .iter()
+        .filter(|s| {
+            let r = p.requirement(**s);
+            r.needs(Factor::SecurityKey) || r.needs(Factor::Totp)
+        })
+        .map(|s| format!("{}: {}", s.as_str(), p.requirement(*s).describe()))
+        .collect();
+    if strong.is_empty() {
+        check(
+            "approval_levels",
+            Info,
+            "every approval level uses Touch ID / Apple Watch / password; a security key can guard \
+             high and critical actions"
+                .into(),
+            Some("parole approval add-key"),
+        )
+    } else {
+        check("approval_levels", Pass, strong.join("; "), None)
+    }
+}
+
 /// `claude_mask`: is Claude Code's `sandbox.credentials` mask mode on? Never affects the grade.
 pub fn claude_mask_check(st: &crate::claude_mask::MaskStatus) -> DoctorCheck {
     use CheckStatus::*;
     let mut summary = if st.is_on() {
         format!(
-            "Claude Code mask mode is on in {} ({} masked: {})",
+            "Claude Code mask mode is on in {} ({} masked: {}). Under `parole run` its \
+             TLS-terminating proxy sends masked requests straight to the API, not through Parole, \
+             so they fail (tested with Claude Code 2.1.337). Remove it and keep Claude Code's \
+             sandbox on without mask mode",
             st.settings_path.display(),
             st.masked.len(),
             st.masked.join(", ")
@@ -157,7 +245,9 @@ pub fn claude_mask_check(st: &crate::claude_mask::MaskStatus) -> DoctorCheck {
             missing.join(" and ")
         )
     } else {
-        "Claude Code mask mode is off (optional second layer for Claude's sandboxed shell commands)".into()
+        "Claude Code mask mode is off (keep it off under `parole run`; Claude Code's own sandbox \
+         without mask mode works through Parole)"
+            .into()
     };
     for f in &st.ignored_project_files {
         summary.push_str(&format!(
@@ -169,7 +259,7 @@ pub fn claude_mask_check(st: &crate::claude_mask::MaskStatus) -> DoctorCheck {
         "claude_mask",
         Info,
         summary,
-        (!st.is_on()).then_some("parole setup claude --native-mask"),
+        (!st.masked.is_empty()).then_some("parole setup claude --native-mask --remove"),
     )
 }
 
@@ -481,6 +571,16 @@ pub async fn run_doctor(home: &Path, opts: &DoctorOptions) -> DoctorReport {
         },
         (!egress_hardened).then_some("parole egress mode touchid    # or: parole egress mode allowlist"),
     ));
+
+    // 4b. How approval prompts are answered on this machine (informational).
+    checks.push(approval_check(parole_core::touchid::ApprovalMethod::detect()));
+    {
+        let proj = opts.cwd.join("parole.toml");
+        let pol = ParolePolicyConfig::load_merged(home, proj.is_file().then_some(proj.as_path()));
+        if let Ok(store) = parole_core::approval::FactorStore::load(home) {
+            checks.push(approval_levels_check(&pol.approval, &store));
+        }
+    }
 
     // 5. Sandbox
     let (sb_ok, sb_desc) = sandbox_available();
@@ -821,7 +921,7 @@ mod tests {
         let m = r.checks.iter().find(|c| c.id == "claude_mask").unwrap();
         assert_eq!(m.status, CheckStatus::Info);
         assert!(m.summary.contains("off"), "{}", m.summary);
-        assert_eq!(m.fix.as_deref(), Some("parole setup claude --native-mask"));
+        assert!(m.fix.is_none(), "{:?}", m.fix);
         if !inside_parole_run() {
             let v = r.checks.iter().find(|c| c.id == "vault").unwrap();
             assert_eq!(v.status, CheckStatus::Fail);
@@ -829,6 +929,38 @@ mod tests {
             assert_eq!(r.grade, Grade::Unsafe);
         }
         assert!(!home.join("vault").exists(), "doctor must not create a vault");
+    }
+
+    #[test]
+    fn approval_levels_flag_missing_factors() {
+        use parole_core::approval::*;
+        let mut p = ApprovalPolicy::default();
+        let store = FactorStore::default();
+        assert_eq!(approval_levels_check(&p, &store).status, CheckStatus::Info);
+        p.high = Requirement::new(vec![Factor::SecurityKey]);
+        let c = approval_levels_check(&p, &store);
+        assert_eq!(c.status, CheckStatus::Warn);
+        assert!(c.summary.contains("high needs a security key"), "{}", c.summary);
+        let mut store = FactorStore::default();
+        store.security_keys.push(SecurityKeyRecord {
+            name: "k".into(),
+            credential_id: "AA==".into(),
+            alg: KeyAlg::Es256,
+            public_key: "AA==".into(),
+            sign_count: 0,
+            added_at: chrono::Utc::now(),
+        });
+        assert_eq!(approval_levels_check(&p, &store).status, CheckStatus::Pass);
+    }
+
+    #[test]
+    fn approval_check_names_the_method() {
+        use parole_core::touchid::ApprovalMethod;
+        assert!(approval_check(ApprovalMethod::TouchId).summary.contains("Touch ID"));
+        assert!(approval_check(ApprovalMethod::AppleWatch).summary.contains("Apple Watch"));
+        let p = approval_check(ApprovalMethod::Password);
+        assert!(p.summary.contains("password") && p.status == CheckStatus::Info, "{}", p.summary);
+        assert_eq!(approval_check(ApprovalMethod::Unavailable).status, CheckStatus::Warn);
     }
 
     #[tokio::test]
@@ -849,7 +981,8 @@ mod tests {
         .await;
         let m = r.checks.iter().find(|c| c.id == "claude_mask").unwrap();
         assert!(m.summary.contains("mask mode is on") && m.summary.contains("OPENAI_API_KEY"), "{}", m.summary);
-        assert!(m.fix.is_none());
+        assert!(m.summary.contains("not through Parole"), "{}", m.summary);
+        assert_eq!(m.fix.as_deref(), Some("parole setup claude --native-mask --remove"));
     }
 
     #[tokio::test]
