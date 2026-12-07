@@ -1,0 +1,37 @@
+{
+  "name": "parole",
+  "displayName": "Parole",
+  "version": "0.4.0",
+  "description": "Keep your real API keys away from Claude Code. Adds Parole's read-only MCP tools (status, keys list, doctor, leak check, masked read, explain a block), warns when a session isn't protected by Parole, blocks commands that would print secrets, and teaches Claude to work with Parole's fake keys, proxy and approval prompts.",
+  "author": {
+    "name": "Parole",
+    "email": "support@parole.sh",
+    "url": "https://parole.sh"
+  },
+  "homepage": "https://parole.sh",
+  "repository": "https://github.com/singularityguild/parole",
+  "license": "MIT-0",
+  "icon": "./.claude-plugin/icon.png",
+  "documentationUrl": "https://parole.sh",
+  "supportUrl": "mailto:support@parole.sh",
+  "keywords": [
+    "api-keys",
+    "dotenv",
+    "mcp",
+    "post-quantum",
+    "sandbox",
+    "secrets",
+    "security"
+  ],
+  "mcpServers": {
+    "parole": {
+      "command": "parole",
+      "args": [
+        "mcp-serve"
+      ]
+    }
+  },
+  "network": {
+    "hosts": []
+  }
+}
