@@ -447,6 +447,13 @@ fn print_guide(c: Client, env: &SetupEnv) {
              \x1b[1;97m/plugin marketplace add singularityguild/parole-plugin\x1b[0m"
         );
         println!(
+            "\nKeep Claude from reporting \"done\" while an approval waits for you (add to \
+             .claude/settings.json):\n  \x1b[1;97m{{\"hooks\": {{\"Stop\": [{{\"hooks\": [{{\"type\": \"command\", \
+             \"command\": \"parole approval agent-check --hook stop\"}}]}}]}}}}\x1b[0m\n  \
+             Unanswered approvals return HTTP 423 after [approval] wait_secs; Claude carries on and \
+             retries, and the hook tells it when you've approved."
+        );
+        println!(
             "\nClaude Code's own sandbox (sandbox.enabled) works under Parole: its proxy forwards \
              to Parole. Leave its credential mask mode (`sandbox.credentials`, `tlsTerminate`) off: \
              masked requests skip Parole and fail (tested with Claude Code 2.1.337)."

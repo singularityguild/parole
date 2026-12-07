@@ -10,6 +10,9 @@ pub enum EventVerdict {
     AllowedLease,
     ApprovedTouchId,
     DeniedTouchId,
+    /// Nobody answered the approval prompt in time: the agent was told to carry on and retry
+    /// (HTTP 423). The prompt stays up.
+    ApprovalPending,
     BlockedPolicy,
     BlockedExfil,
     /// A host that used to negotiate post-quantum key exchange no longer does
@@ -96,6 +99,10 @@ pub enum ControlRequest {
         all: bool,
     },
     TaintStatus,
+    /// Approvals whose request already got "pending" (`parole approval pending`).
+    ListApprovals,
+    /// Show a refused, failed or timed-out approval's prompt again (`parole approval retry`).
+    RetryApproval { id: String },
     Shutdown,
 }
 
@@ -139,6 +146,9 @@ pub enum ControlResponse {
     },
     Taint {
         entries: Vec<TaintEntry>,
+    },
+    Approvals {
+        approvals: Vec<crate::touchid::PendingApproval>,
     },
     Ok,
     Error {

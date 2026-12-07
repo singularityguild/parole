@@ -261,7 +261,15 @@ pub struct ApprovalPolicy {
     pub critical: Requirement,
     /// Scope prefix → severity. Raises the built-in level of matching scopes; never lowers it.
     pub scopes: BTreeMap<String, Severity>,
+    /// How long a request waits for an answer before the agent is told "pending, carry on and
+    /// retry later" (HTTP 423). The prompt stays up. 0 = hold the request until answered.
+    pub wait_secs: u64,
+    /// How long an answer given after the request gave up is kept for the agent's retry.
+    pub retry_window_secs: u64,
 }
+
+pub const DEFAULT_APPROVAL_WAIT_SECS: u64 = 10;
+pub const DEFAULT_RETRY_WINDOW_SECS: u64 = 30 * 60;
 
 impl Default for ApprovalPolicy {
     fn default() -> Self {
@@ -271,6 +279,8 @@ impl Default for ApprovalPolicy {
             high: Requirement::local(),
             critical: Requirement::local(),
             scopes: BTreeMap::new(),
+            wait_secs: DEFAULT_APPROVAL_WAIT_SECS,
+            retry_window_secs: DEFAULT_RETRY_WINDOW_SECS,
         }
     }
 }
@@ -337,6 +347,14 @@ impl ApprovalPolicy {
             high: pick(&self.high, &project.high),
             critical: pick(&self.critical, &project.critical),
             scopes,
+            // Global only: a project file cannot make prompts hold requests longer, and can only
+            // shorten how long a late answer is kept.
+            wait_secs: self.wait_secs,
+            retry_window_secs: if project.retry_window_secs == DEFAULT_RETRY_WINDOW_SECS {
+                self.retry_window_secs
+            } else {
+                self.retry_window_secs.min(project.retry_window_secs)
+            },
         }
     }
 

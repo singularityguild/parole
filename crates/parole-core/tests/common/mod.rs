@@ -160,6 +160,17 @@ pub async fn harness(
     mode: TouchIdMode,
     policy: ParolePolicyConfig,
 ) -> Harness {
+    harness_with_gate(tag, secrets, hosts, move |_| TouchIdGate::new(mode), policy).await
+}
+
+/// [`harness`] with an approval gate built for the test's Parole home (enrolled factors live there).
+pub async fn harness_with_gate(
+    tag: &str,
+    secrets: &[(&str, &str, &[&str])],
+    hosts: &[&str],
+    gate: impl FnOnce(&std::path::Path) -> TouchIdGate,
+    policy: ParolePolicyConfig,
+) -> Harness {
     std::env::set_var("PAROLE_DISABLE_KEYCHAIN", "1");
     let home = tmp_home(tag);
     let vault = VaultStore::open(&home).unwrap();
@@ -171,7 +182,7 @@ pub async fn harness(
     let all = vault.list_secrets().unwrap();
     let ca = MitmCertificateAuthority::load_or_init(&home).unwrap();
     let state = Arc::new(
-        BrokerState::new(home.clone(), ca, all.clone(), policy, TouchIdGate::new(mode), Vec::new())
+        BrokerState::new(home.clone(), ca, all.clone(), policy, gate(&home), Vec::new())
             .unwrap(),
     );
     let routes: Routes = Arc::new(Mutex::new(HashMap::new()));
