@@ -259,6 +259,12 @@ pub fn run_native_mask(
         print_skipped(&p);
         bail!("no vaulted secret can be masked (see above); nothing written");
     }
+    eprintln!(
+        "\x1b[1;33mWarning:\x1b[0m under `parole run`, Claude Code's mask mode sends masked requests \
+         straight to the API instead of through Parole (its TLS-terminating proxy ignores the \
+         upstream proxy; tested with Claude Code 2.1.337), so those requests fail. Use this only \
+         for Claude Code sessions started outside `parole run`. Undo: parole setup claude --native-mask --remove"
+    );
     let (ch, notes) = merge(&path, &p)?;
     crate::setup_cmd::report(ch, "enabled Claude Code mask mode in", &path);
     let names: Vec<&str> = p.entries.iter().filter_map(|e| e["name"].as_str()).collect();

@@ -8,7 +8,7 @@ Source for every Claude Code claim below: the Claude Code sandboxing docs, <http
 
 - **Mask mode protects sandboxed shell commands, inside Claude Code only.** It is built in, free, and needs no extra daemon. Per the docs, `sandbox.credentials` "affects sandboxed Bash commands only": hooks, local MCP servers, plugin monitors, LSP servers, the status line, `apiKeyHelper` and mods "run with your full access", and WebFetch/WebSearch follow permission rules instead.
 - **Parole keeps the real key out of the agent's process altogether**, for any agent (Claude Code, Codex, Antigravity, Grok Build, scripts, MCP servers, containers), and adds request-level policy, Touch ID approvals, AWS SigV4 signing and a signed audit log.
-- **Recommended: use both, with Parole upstream.** Run `parole run -- claude` and then `parole setup claude --native-mask`. Claude Code's environment then holds Parole *phantoms*, and mask mode hides even the phantom from sandboxed commands. No real key is ever in Claude Code's process, so the parts mask mode does not cover (MCP servers, hooks, WebFetch) also see only phantoms.
+- **Recommended: Claude Code's sandbox under Parole, with mask mode off.** Run `parole run -- claude` with Claude Code's `sandbox.enabled` on. Claude Code's environment holds Parole *phantoms*, its sandbox proxy forwards sandboxed commands' requests to Parole, and Parole adds the real key on the pinned hosts. **Do not turn on mask mode under Parole:** tested on 7 December 2026 with Claude Code 2.1.337, its TLS-terminating proxy sends masked requests straight to the API instead of through Parole, so they fail (nothing leaks: the most Claude Code holds is a phantom).
 
 ## What each covers
 
@@ -54,50 +54,28 @@ Source for every Claude Code claim below: the Claude Code sandboxing docs, <http
 
 ## How they fit together
 
-**Recommended: Parole upstream, mask mode inside.**
+**Recommended: Parole upstream, Claude Code's sandbox inside, mask mode off.**
 
 ```text
-sandboxed shell command ── sentinel ──▶ Claude Code sandbox proxy ── phantom ──▶ paroled ── real key ──▶ API
-                                         (mask: sentinel→phantom        (phantom→real, pinned hosts,
-                                          only for injectHosts)           policy, Touch ID, audit)
+sandboxed shell command ── phantom ──▶ Claude Code sandbox proxy ── phantom ──▶ paroled ── real key ──▶ API
+                                        (domain allowlist; forwards       (phantom→real, pinned hosts,
+                                         to the upstream HTTPS_PROXY)      policy, Touch ID, audit)
 ```
 
 1. `parole run -- claude` (or `parole setup claude --shell` once). Claude Code starts with phantoms in its environment, `HTTPS_PROXY` pointing at `paroled` and Parole's CA in `NODE_EXTRA_CA_CERTS` / `SSL_CERT_FILE`.
-2. `parole setup claude --native-mask` writes `~/.claude/settings.json` (user settings, because Claude Code ignores mask entries in project settings): `sandbox.enabled`, `network.tlsTerminate`, the pinned hosts in `network.allowedDomains`, and one `mask` entry per vaulted variable with `injectHosts` set to that secret's exact pinned hosts. The file is backed up to `settings.json.parole-bak` first and re-running it changes nothing. `--print` shows the JSON without writing; `--remove` takes Parole's entries out again.
-3. `parole doctor` reports whether mask mode is on, and flags mask entries placed in a project `.claude/settings.json` (where Claude Code ignores them).
+2. Keep Claude Code's sandbox on (`sandbox.enabled`), with the pinned hosts in `network.allowedDomains`. Its proxy enforces the domain list and then tunnels to the upstream proxy, which is Parole.
+3. Leave `sandbox.credentials` mask entries and `network.tlsTerminate` off. `parole doctor` warns if they are on; `parole setup claude --native-mask --remove` takes Parole's entries out.
 
-Example of what step 2 writes for an OpenAI and a GitHub key:
+**What we tested (7 December 2026, Claude Code 2.1.337, macOS 27.2, a throwaway vault with a fake GitHub key, `claude -p` running a sandboxed `curl https://api.github.com/user` with `Authorization: Bearer $GITHUB_TOKEN`):**
 
-```json
-{
-  "sandbox": {
-    "enabled": true,
-    "network": {
-      "tlsTerminate": {},
-      "allowedDomains": ["api.openai.com", "api.github.com"]
-    },
-    "credentials": {
-      "envVars": [
-        { "name": "OPENAI_API_KEY", "mode": "mask", "injectHosts": ["api.openai.com"] },
-        { "name": "GITHUB_TOKEN", "mode": "mask", "injectHosts": ["api.github.com"] }
-      ]
-    }
-  }
-}
-```
+| Claude Code settings | What the sandboxed command saw | Reached Parole? | Result |
+|---|---|---|---|
+| `sandbox.enabled`, no mask | the phantom | yes; Parole added the (fake) real key for `api.github.com` | GitHub answered 401 for the fake key, as expected |
+| mask mode + `tlsTerminate` (what `--native-mask` writes), `HTTPS_PROXY` in the environment | Claude Code's own sentinel | **no** | Claude Code swapped the sentinel for the phantom and sent it straight to GitHub: 401 |
+| the same, with `HTTPS_PROXY` also in the settings `env` block | the sentinel | **no** | same: 401 |
 
-What Parole leaves out on purpose:
+So with mask mode on, requests from sandboxed commands bypass Parole: Parole's policy, Touch ID and audit log never see them, and they fail because the API only gets a phantom. Nothing leaks, but nothing works either.
 
-- **AWS keys** are not masked: Parole already re-signs SigV4, and Claude Code's re-signing would first sign with the phantom.
-- **Secrets pinned only to wildcard hosts** (`*.example.com`) are not masked: the docs show `injectHosts` with exact names only, and a mask entry without `injectHosts` would substitute on every allowed domain. Sandboxed commands still see only the phantom for these.
-- A `deny` entry you already wrote for the same variable is kept (deny wins in Claude Code anyway).
+**Alternative: mask mode alone, without Parole, for Claude Code.** Reasonable if you use Claude Code only for code that never needs your keys, and other agents (under Parole) for the rest. Mask mode does not cover hooks or MCP servers, so keep real keys out of Claude Code's environment in that case. `parole setup claude --native-mask` still writes the entries for this, with a warning.
 
-Why this order and not the reverse: with mask mode alone, the real key sits in Claude Code's environment and every unsandboxed component can read it. Putting Parole underneath means the most a mask-mode gap can leak is a phantom.
-
-**Alternative: mask mode alone for Claude Code, Parole for everything else.** Reasonable if you use Claude Code only for code that never needs your keys, and other agents for the rest. Keep real keys out of Claude Code's environment entirely in that case (start it from a shell without them), because mask mode does not cover hooks or MCP servers.
-
-## Not verified
-
-- The full chain (Claude Code's `tlsTerminate` proxy forwarding to `paroled` as its upstream `HTTPS_PROXY`, trusting Parole's CA through `NODE_EXTRA_CA_CERTS`) has not been run end to end with a Claude Code build that has mask mode. The docs say Claude Code "tunnels allowed connections through that upstream proxy" for a corporate `HTTPS_PROXY`; whether that also holds after TLS termination is not stated. If it does not, mask entries make requests fail (the sentinel reaches the server), they do not expose the key.
-- Whether `injectHosts` accepts wildcards. Parole writes exact names only.
-- The settings reference page (<https://code.claude.com/docs/en/settings-reference#sandbox-credentials>) was not read in full; field types come from the sandboxing page's examples.
+The same test turned up a second problem, now fixed: Claude Code's startup traffic (its remote MCP connectors' handshake and its log upload) used to taint the session, so the first use of every key asked for Touch ID. MCP handshake, listing and error replies and the log upload no longer count as untrusted reads; tool results still do.

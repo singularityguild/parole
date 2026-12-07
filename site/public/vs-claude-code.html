@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Parole vs Claude Code mask mode</title>
-  <meta name="description" content="Claude Code's mask mode hides keys from sandboxed shell commands. Hooks, MCP servers and WebFetch aren't covered. Parole keeps the real key out of the agent entirely; use both, with Parole underneath." />
+  <meta name="description" content="Claude Code's mask mode hides keys from sandboxed shell commands. Hooks, MCP servers and WebFetch aren't covered. Parole keeps the real key out of the agent entirely. Run Claude Code&#39;s sandbox under Parole, with mask mode off." />
   <meta name="color-scheme" content="light dark" />
   <meta property="og:title" content="Parole vs Claude Code mask mode" />
   <meta property="og:description" content="Mask mode covers sandboxed shell commands. Parole covers the rest: hooks, MCP servers, WebFetch, every other agent." />
@@ -74,15 +74,14 @@
     <section class="block" id="together">
       <div class="head">
         <div>
-          <p class="eyebrow"><span class="n">02</span> Best of both</p>
-          <h2>Parole underneath. <em>Mask mode on top.</em></h2>
+          <p class="eyebrow"><span class="n">02</span> Together</p>
+          <h2>Parole underneath. <em>Claude&#39;s sandbox on top.</em></h2>
         </div>
-        <p class="sub">Run Claude Code inside Parole, then switch mask mode on. Claude Code only ever holds fake keys, and mask mode hides even those from its shell. Whatever mask mode misses can leak, at most, a fake key.</p>
+        <p class="sub">Run Claude Code inside Parole with its own sandbox switched on. Claude Code only ever holds fake keys, its sandbox still limits what shell commands can touch, and every request still passes Parole&#39;s rules. Leave mask mode off: we tested it, and masked requests skip Parole.</p>
       </div>
-<pre class="term qterm"><span class="p">$</span> parole setup claude --native-mask   <span class="c"># mask mode in ~/.claude/settings.json, pinned hosts filled in</span>
-<span class="p">$</span> parole run -- claude                 <span class="c"># Claude Code starts with fake keys only</span>
-<span class="p">$</span> parole doctor                        <span class="c"># checks both are on</span></pre>
-      <p class="also">We haven't yet tested the full chain end to end against a Claude Code build with mask mode. If Claude Code's proxy doesn't forward to Parole's, requests fail; no key is exposed. <a href="./vs-claude-code.md">Full comparison, including what Parole misses.</a></p>
+<pre class="term qterm"><span class="p">$</span> parole run -- claude                 <span class="c"># Claude Code starts with fake keys only</span>
+<span class="p">$</span> parole doctor                        <span class="c"># warns if mask mode is on</span></pre>
+      <p class="also">Tested on 7 December 2026 with Claude Code 2.1.337: with <code>sandbox.enabled</code>, sandboxed commands reach Parole and the real key is added there. With mask mode (<code>tlsTerminate</code>) on, Claude Code sends masked requests straight to the API instead, so they fail; no real key is exposed, because Claude Code only holds the fake one. <a href="./vs-claude-code.md">Full comparison, including what Parole misses.</a></p>
     </section>
 
     <footer>

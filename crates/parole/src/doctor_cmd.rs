@@ -138,7 +138,10 @@ pub fn claude_mask_check(st: &crate::claude_mask::MaskStatus) -> DoctorCheck {
     use CheckStatus::*;
     let mut summary = if st.is_on() {
         format!(
-            "Claude Code mask mode is on in {} ({} masked: {})",
+            "Claude Code mask mode is on in {} ({} masked: {}). Under `parole run` its \
+             TLS-terminating proxy sends masked requests straight to the API, not through Parole, \
+             so they fail (tested with Claude Code 2.1.337). Remove it and keep Claude Code's \
+             sandbox on without mask mode",
             st.settings_path.display(),
             st.masked.len(),
             st.masked.join(", ")
@@ -157,7 +160,9 @@ pub fn claude_mask_check(st: &crate::claude_mask::MaskStatus) -> DoctorCheck {
             missing.join(" and ")
         )
     } else {
-        "Claude Code mask mode is off (optional second layer for Claude's sandboxed shell commands)".into()
+        "Claude Code mask mode is off (keep it off under `parole run`; Claude Code's own sandbox \
+         without mask mode works through Parole)"
+            .into()
     };
     for f in &st.ignored_project_files {
         summary.push_str(&format!(
@@ -169,7 +174,7 @@ pub fn claude_mask_check(st: &crate::claude_mask::MaskStatus) -> DoctorCheck {
         "claude_mask",
         Info,
         summary,
-        (!st.is_on()).then_some("parole setup claude --native-mask"),
+        (!st.masked.is_empty()).then_some("parole setup claude --native-mask --remove"),
     )
 }
 
@@ -821,7 +826,7 @@ mod tests {
         let m = r.checks.iter().find(|c| c.id == "claude_mask").unwrap();
         assert_eq!(m.status, CheckStatus::Info);
         assert!(m.summary.contains("off"), "{}", m.summary);
-        assert_eq!(m.fix.as_deref(), Some("parole setup claude --native-mask"));
+        assert!(m.fix.is_none(), "{:?}", m.fix);
         if !inside_parole_run() {
             let v = r.checks.iter().find(|c| c.id == "vault").unwrap();
             assert_eq!(v.status, CheckStatus::Fail);
@@ -849,7 +854,8 @@ mod tests {
         .await;
         let m = r.checks.iter().find(|c| c.id == "claude_mask").unwrap();
         assert!(m.summary.contains("mask mode is on") && m.summary.contains("OPENAI_API_KEY"), "{}", m.summary);
-        assert!(m.fix.is_none());
+        assert!(m.summary.contains("not through Parole"), "{}", m.summary);
+        assert_eq!(m.fix.as_deref(), Some("parole setup claude --native-mask --remove"));
     }
 
     #[tokio::test]

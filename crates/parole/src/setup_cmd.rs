@@ -447,8 +447,9 @@ fn print_guide(c: Client, env: &SetupEnv) {
              \x1b[1;97m/plugin marketplace add singularityguild/parole-plugin\x1b[0m"
         );
         println!(
-            "\nAlso turn on Claude Code's own credential mask mode for your phantoms (writes \
-             ~/.claude/settings.json; backup kept):\n  \x1b[1;97mparole setup claude --native-mask\x1b[0m   (preview with --print)"
+            "\nClaude Code's own sandbox (sandbox.enabled) works under Parole: its proxy forwards \
+             to Parole. Leave its credential mask mode (`sandbox.credentials`, `tlsTerminate`) off: \
+             masked requests skip Parole and fail (tested with Claude Code 2.1.337)."
         );
     }
     println!("\nUndo: parole setup {} --remove   (parole binary: {})", c.name(), exe);
