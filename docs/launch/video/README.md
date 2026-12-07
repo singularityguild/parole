@@ -16,10 +16,11 @@ Needs Node with Playwright (`PLAYWRIGHT_DIR` points at a folder whose `node_modu
 | --- | --- |
 | 0–5 s | An agent reads `.env` and posts the keys to an attacker |
 | 5–6.6 s | The Parole mark: bars slam down |
-| 6.6–12.5 s | `parole claude`: the agent sees a phantom; `paroled` swaps in the real key for api.github.com only |
-| 12.5–17 s | The phantom sent elsewhere is blocked (403); a direct escape hits the sandbox wall |
-| 17–23 s | A $4,200 refund waits for a security-key touch; the severity ladder |
-| 23–26.5 s | 77/77 attacks blocked, 62/62 sandbox checks, ML-KEM-1024 vault |
+| 6.6–9.7 s | `parole claude`: the agent holds a phantom; `paroled` swaps in the real key outside the sandbox |
+| 9.7–14.1 s | Right host, wrong request: a hostname proxy forwards a public-Gist upload, Parole reads method, path, tenant and body and blocks it; then a foreign S3 bucket, a foreign GitHub org, an unfiltered Supabase delete, a $50,000 refund |
+| 14.1–17.6 s | Taint mode: after reading an untrusted issue, a $4,200 refund waits for a FIDO2 touch; the severity ladder |
+| 17.6–22.6 s | Harvest now, decrypt later: `parole pq scan` shows which APIs are still classical; ML-KEM-1024 vault, ML-DSA-87 audit chain, SecP384r1MLKEM1024 TLS, P-384 CA |
+| 22.6–26.5 s | Hostname proxies vs Parole; 77/77 attacks blocked, 62/62 sandbox checks |
 | 26.5–30 s | "Trust your agent with the work. Not the keys." parole.sh |
 
 The music runs at 120 BPM from 6.6 s; every hit in the picture lands on that grid. Change a time in one file and change it in the other.

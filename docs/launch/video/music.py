@@ -273,30 +273,46 @@ def groove(t0, t1, drums_on=True):
         step += 1  # counts beats; beat_pos = step % 4
 
 
-groove(6.6, 17.1)
-# breakdown: ticking, held pad, no kick
-pad(17.1, [45, 52, 57, 60, 64], 3.6, gain=0.07, cutoff=900, a=0.4, rel=0.4)
-for k in range(14):
-    tick(17.1 + k * 0.25, 0.10 if k % 2 else 0.16)
-for k in range(7):
-    bass(17.1 + k * 0.5, 33, 0.4, 0.2)
-riser(19.4, 20.6, 0.14)
-bell(20.6, 76, 0.18)
-bell(20.6, 81, 0.12, -0.3)
-bell(20.68, 88, 0.08, 0.4)
-groove(20.6, 26.1)
-# stat stabs
-for tt, m in [(23.1, 0), (24.1, 2), (25.1, 4)]:
-    pad(tt, [69 + m, 72 + m, 76 + m], 0.5, gain=0.07, cutoff=5000, a=0.005, rel=0.45)
-    bell(tt, 81 + m, 0.09)
+groove(6.6, 14.1)
+# approval: groove drops out, ticking while it waits for the key
+pad(14.1, [45, 52, 57, 60, 64], 2.2, gain=0.07, cutoff=900, a=0.3, rel=0.3)
+for k in range(8):
+    tick(14.1 + k * 0.25, 0.10 if k % 2 else 0.16)
+for k in range(4):
+    bass(14.1 + k * 0.5, 33, 0.4, 0.2)
+riser(15.3, 16.1, 0.12)
+bell(16.1, 76, 0.18)
+bell(16.1, 81, 0.12, -0.3)
+bell(16.18, 88, 0.08, 0.4)
+groove(16.1, 17.6)
+# harvest now, decrypt later: dark, wrong-sounding, then build
+boom(17.6, 0.7)
+zap(17.6, 1400, 50, 0.7, 0.07)
+pad(17.6, [45, 46, 52, 57], 2.6, gain=0.08, cutoff=700, a=0.05, rel=0.6)
+pad(17.6, [33], 2.6, gain=0.07, cutoff=300, a=0.05, rel=0.6)
+for k in range(10):
+    tick(18.2 + k * 0.22, 0.09)   # one per scanned host and then some
+riser(19.1, 20.1, 0.2)
+groove(20.1, 26.1)
+# crypto chips, then the comparison rows
+for tt, m in [(20.6, 0), (21.1, 3), (21.6, 5), (22.1, 7)]:
+    zap(tt, 2400, 300, 0.18, 0.04)
+    bell(tt, 81 + m, 0.08)
+for tt, m in [(23.1, 0), (23.6, 2), (24.1, 4), (24.6, 5), (25.1, 7)]:
+    pad(tt, [69 + m, 72 + m, 76 + m], 0.45, gain=0.06, cutoff=5000, a=0.005, rel=0.4)
 riser(25.6, 26.6, 0.24)
-# swap zap, chime, blocks
-zap(10.1, 300, 2400, 0.45, 0.07)
-bell(11.6, 88, 0.14, 0.4)
-bell(11.7, 93, 0.08, 0.5)
-hit(13.6, 0.7)
-zap(13.6, 600, 60, 0.4, 0.08)
-hit(15.1, 0.5)
+# swap, chime, wrong-forward, blocks
+zap(8.6, 300, 2400, 0.3, 0.07)
+bell(9.1, 88, 0.14, 0.4)
+bell(9.2, 93, 0.08, 0.5)
+pad(10.6, [58, 64], 0.5, gain=0.05, cutoff=2000, a=0.01, rel=0.4)  # forwarded: sounds wrong
+zap(11.1, 200, 3000, 0.5, 0.04)                                     # scan beam
+hit(11.6, 0.7)
+zap(11.6, 600, 60, 0.4, 0.08)
+hit(12.1, 0.45)
+hit(12.6, 0.45)
+bell(13.1, 76, 0.08)
+bell(13.6, 76, 0.08)
 # finale
 boom(26.6, 1.1)
 kick(26.6, 1.0)
@@ -310,7 +326,7 @@ bell(28.3, 88, 0.08, 0.4)
 # kick sidechain on the synth bus
 duck = array("d", [1.0]) * N
 for t in [x * BEAT + BPM_T0 for x in range(int((DUR - BPM_T0) / BEAT) + 1)]:
-    if 6.6 <= t < 17.1 or 20.6 <= t < 26.1:
+    if 6.6 <= t < 14.1 or 16.1 <= t < 17.6 or 20.1 <= t < 26.1:
         i0 = int(t * SR)
         for k in range(int(0.3 * SR)):
             if i0 + k < N:
