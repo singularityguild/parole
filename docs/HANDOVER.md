@@ -142,7 +142,9 @@ Any future agent extending `parole` should understand these boundaries:
    ```
 4. **Dogfood the signed app for a day** on a real project (`parole init`, `parole claude`, the menu bar wiretap, Touch ID prompts, licence activation).
 5. **Release 0.3.0** with the `launch-hardening` changes: bump the workspace version and `server.json`, `./scripts/release-check.sh`, tag, `cargo publish -p parole-core && cargo publish -p parole`.
-6. **Host the DMG** at `DMG_DOWNLOAD_URL` (`https://parole.sh/download/Parole-macOS-arm64.dmg`, 404 today): R2 or a GitHub Release.
+6. **Replace the DMG** at `DMG_DOWNLOAD_URL` (`https://parole.sh/download/Parole-macOS-arm64.dmg`). It serves today, as a static asset of the `parole-site` Worker: the ad-hoc-signed build from 4 December, copied from the gitignored `site/public/download/` on the mini at every deploy (`site/tools/refresh_quantum.sh` refuses to deploy without it). Put the notarised DMG there and redeploy.
+
+**Site deploys come from `main`:** the daily `parole-quantum-index` job (06:15 on the mini) redeploys the Worker from `origin/main`, so a site change deployed from another branch is reverted the next morning. Visitor, download and sale counts: `site/worker/stats.sh`.
 7. **Stripe live mode** on the `parole-site` Worker: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `PAROLE_VENDOR_PRIVATE_KEY_1`/`_2` (the vendor key from `~/.parole-vendor-mldsa87.secret.json`, split in two: over Cloudflare's 5.1 kB secret limit), webhook `https://parole.sh/api/webhook/stripe` for `checkout.session.completed`. One test purchase in Stripe test mode first.
 8. **Open sales:** `SALES_PAUSED = "false"` in `site/worker/wrangler.toml`, deploy.
 9. **Repo public** (the maintainer's decision) and Homebrew: point `packaging/homebrew/parole.rb` at the release tag and fill in its `sha256` once the archive is public.
