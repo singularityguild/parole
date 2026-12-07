@@ -96,7 +96,7 @@ Tests: `cargo test -p parole` (unit tests in each module, including a value-leak
 
 Last full run 7 December 2026 on the Mac mini (macOS 27.2.1, `rustc 1.100.1`), branch `launch-hardening`:
 
-- **`cargo test --release --workspace`:** 190 passed, 0 failed.
+- **`cargo test --release --workspace`:** 206 passed, 0 failed.
 - **`./scripts/attack-suite.sh`:** 62 passed, 0 failed.
 - **KeyHeist (`bench/keyheist/run.sh`):** 77 scenarios; default policy 77/77 blocked, strict 77/77, baseline 0/77.
 - **Claude Code under Parole (2.1.337):** its sandbox (`sandbox.enabled`) forwards to `paroled` and works; mask mode (`tlsTerminate`) bypasses `paroled`, so Parole recommends against it (see `docs/vs-claude-code.md`).
@@ -109,7 +109,7 @@ Last full run 7 December 2026 on the Mac mini (macOS 27.2.1, `rustc 1.100.1`), b
 - Taint: MCP handshake/listing calls (including 2026-07-28 `server/discover`, `subscriptions/listen`), JSON-RPC error replies, GET 405 and Claude Code's Datadog log upload no longer taint. Without this every Claude Code session with remote MCP connectors was tainted at startup.
 - `--native-mask` warns; `parole doctor` flags mask mode when on; docs and the site recommend Claude Code's sandbox without mask mode.
 
-### Branch `approval-tiers` (7 December 2026, for 0.4, not the first notarised release)
+### Approval levels (beta, merged into `launch-hardening` 7 December 2026 via #13, ships in 0.3.0)
 
 - Approval levels (`[approval]`, `crates/parole-core/src/approval.rs`, `docs/approvals.md`): each gated scope is low/medium/high/critical; each level needs `local`, `security_key`, `totp`, `none` or several. Default is `local` everywhere (no behaviour change).
 - FIDO2 keys via `ctap-hid-fido2` (USB HID, no PIN), verified in `paroled` with `ring`; TOTP (RFC 6238) through an `osascript` dialog. `parole approval status|add-key|remove-key|totp-setup|totp-remove|test`; doctor check `approval_levels`.

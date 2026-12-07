@@ -97,6 +97,8 @@ parole setup claude          # print how to wire a client to Parole (claude, cod
 parole setup claude --shell  # typing `claude` now starts it under `parole run` (undo: --remove)
 parole setup cursor --mcp    # register Parole's MCP server in the client's config (merged, backup kept)
 parole setup claude --native-mask  # Claude Code's mask mode, for sessions *outside* parole run (it bypasses Parole)
+parole approval status       # approval levels (beta): what low/medium/high/critical actions need
+parole approval add-key      # enrol a FIDO2 security key; `totp-setup` for an authenticator app
 ```
 
 - **`parole check [PATHS…] [--agents] [--json]`** looks for every vaulted key in every encoding the proxy blocks (raw, hex, percent-encoded, base64/base64url at all three alignments) and for provider key shapes (Anthropic, OpenAI, GitHub, AWS access key + nearby secret, Stripe live, Slack, Google, PEM private keys, high-entropy `*_KEY`/`*_TOKEN`/`*_SECRET` assignments). It reports file, line (and commit for `--git-history`), secret name or key shape, encoding and a **masked fingerprint**: at most 4 public prefix characters, the length and the first 8 hex digits of the SHA-256, such as `sk-a…(108 chars) sha256:1f2e3d4c`, **never the value**. Each finding names where to rotate that provider's keys (GitHub, OpenAI, Anthropic, Stripe, AWS, Slack, Google, Linear, Resend, Supabase, GitLab, …) and the order: create the new key, switch to it, confirm it works, then revoke the old one. Phantoms are ignored. It skips `.git`, `target`, `node_modules` and files over 50 MB, and exits 1 if anything is found. `--git-history` streams `git log -p` (all refs, or `--since <ref>`), `--staged` reads `git diff --cached`, `--history` reads shell and REPL history. Inside `parole run` the vault is hidden, so only key shapes are checked.
@@ -126,7 +128,7 @@ Read [THREAT_MODEL.md](THREAT_MODEL.md) before relying on `parole`. Every claim 
 
 ```bash
 cargo test --release
-scripts/attack-suite.sh            # 30+ live sandbox checks on macOS (OFFLINE=1 to skip network tests)
+scripts/attack-suite.sh            # 62 live sandbox checks on macOS (OFFLINE=1 to skip network tests)
 scripts/attack-suite-linux.sh      # 40+ live checks on Linux (CONTROL=1 reruns them unsandboxed)
 parole demo                        # 8-stage interactive attack + Touch ID showcase
 ```
