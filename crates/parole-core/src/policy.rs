@@ -124,10 +124,13 @@ impl Default for ResponsePolicy {
     }
 }
 
-/// Model APIs and package registries: reading from them does not taint a session.
+/// Model APIs, agent telemetry and package registries: reading from them does not taint a
+/// session.
 pub const DEFAULT_TRUSTED_READ_HOSTS: &[&str] = &[
     "api.anthropic.com",
     "statsig.anthropic.com",
+    // Claude Code's log upload; the response is an acknowledgement.
+    "http-intake.logs.us5.datadoghq.com",
     "api.openai.com",
     "chatgpt.com",
     "generativelanguage.googleapis.com",

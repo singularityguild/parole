@@ -1295,6 +1295,11 @@ async fn process_l7_request(
         } => (secret_names, providers, sigv4_signed),
     };
 
+    // MCP handshake and listing calls: their responses are the server's own metadata, so reading
+    // them does not taint the session (tool results still do).
+    let mcp_metadata_only = crate::taint::is_mcp_metadata_request(&body);
+    let mcp_jsonrpc = crate::taint::is_jsonrpc(&body);
+
     // Step 1b: MCP tool policy on JSON-RPC bodies sent to a remote MCP server's OAuth origin
     // (Streamable HTTP), the same rules `parole mcp` applies to stdio servers.
     let mut mcp_touch: Option<PolicyVerdict> = None;
@@ -1770,16 +1775,18 @@ async fn process_l7_request(
 
             // Handle WebSocket 101 Switching Protocols bidirectional bridge
             if status == StatusCode::SWITCHING_PROTOCOLS && is_websocket_upgrade {
-                state.note_read(
-                    &agent_name,
-                    &policy_snapshot,
-                    &method,
-                    &host,
-                    &path_and_query,
-                    status.as_u16(),
-                    &resp_ct,
-                    pinned,
-                );
+                if !crate::taint::skip_read_for_protocol_noise(mcp_metadata_only, mcp_jsonrpc, method.as_str(), status.as_u16()) {
+                    state.note_read(
+                        &agent_name,
+                        &policy_snapshot,
+                        &method,
+                        &host,
+                        &path_and_query,
+                        status.as_u16(),
+                        &resp_ct,
+                        pinned,
+                    );
+                }
                 let mut resp_headers = resp.headers().clone();
                 let mut empty = Bytes::new();
                 let scrubbed = scrub_response(&mut resp_headers, &mut empty, &all_secrets);
@@ -1831,16 +1838,18 @@ async fn process_l7_request(
 
             // Step 4A: Zero-stall line-by-line streaming scrubber for SSE (`text/event-stream`)
             if is_sse && !has_compression {
-                state.note_read(
-                    &agent_name,
-                    &policy_snapshot,
-                    &method,
-                    &host,
-                    &path_and_query,
-                    status.as_u16(),
-                    &resp_ct,
-                    pinned,
-                );
+                if !crate::taint::skip_read_for_protocol_noise(mcp_metadata_only, mcp_jsonrpc, method.as_str(), status.as_u16()) {
+                    state.note_read(
+                        &agent_name,
+                        &policy_snapshot,
+                        &method,
+                        &host,
+                        &path_and_query,
+                        status.as_u16(),
+                        &resp_ct,
+                        pinned,
+                    );
+                }
                 let mut empty = Bytes::new();
                 let hdr_scrubbed =
                     scrub_response(&mut resp_headers, &mut empty, &all_secrets);
@@ -1932,16 +1941,18 @@ async fn process_l7_request(
                 }
             }
             if !resp_body.is_empty() {
-                state.note_read(
-                    &agent_name,
-                    &policy_snapshot,
-                    &method,
-                    &host,
-                    &path_and_query,
-                    status.as_u16(),
-                    &resp_ct,
-                    pinned,
-                );
+                if !crate::taint::skip_read_for_protocol_noise(mcp_metadata_only, mcp_jsonrpc, method.as_str(), status.as_u16()) {
+                    state.note_read(
+                        &agent_name,
+                        &policy_snapshot,
+                        &method,
+                        &host,
+                        &path_and_query,
+                        status.as_u16(),
+                        &resp_ct,
+                        pinned,
+                    );
+                }
             }
 
             state.emit(WiretapEvent {
