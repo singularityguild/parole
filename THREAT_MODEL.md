@@ -43,6 +43,8 @@ Each line is checked by `scripts/attack-suite.sh` (real tools inside a real sand
 
 "Touch ID" throughout means macOS's own approval prompt (LocalAuthentication). It is answered with Touch ID where the Mac has a sensor (built in or a Magic Keyboard with Touch ID), otherwise a paired Apple Watch, otherwise the Mac login password. The prompt is system UI that needs a person at the Mac (the sandbox also blocks AppleEvents automation). With no logged-in desktop (e.g. over SSH) no prompt can be shown and gated requests are refused. `parole doctor` says which method this Mac uses.
 
+Each level (low, medium, high, critical) can, in beta, instead or also need a FIDO2 security key or an authenticator-app code (`[approval]`, [docs/approvals.md](docs/approvals.md)). `paroled` checks them outside the sandbox: a key signs a fresh challenge and must report a physical touch and a forward-moving counter; a code is typed into a dialog `paroled` shows and works once. The sandbox denies raw USB HID, so the agent cannot drive the key itself. Enrolled factors sit in `vault/`, which the sandbox cannot read or write, and a project policy can only add factors or raise a severity.
+
 ## What does not hold
 
 Read these before relying on Parole.

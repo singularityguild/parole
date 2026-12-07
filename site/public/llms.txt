@@ -22,7 +22,7 @@ parole run -- claude   # run any agent inside the sandbox and proxy
 
 ## Pricing
 
-- Parole CLI: free and open source. Vault, sandbox, proxy rules, AWS SigV4 re-signing, MCP server guard, approval prompts (Touch ID, Apple Watch or the Mac password), `parole watch`, signed audit log.
+- Parole CLI: free and open source. Vault, sandbox, proxy rules, AWS SigV4 re-signing, MCP server guard, approval prompts (Touch ID, Apple Watch or the Mac password; per severity level, a FIDO2 security key or an authenticator code too), `parole watch`, signed audit log.
 - Parole for Mac: free for 48 hours, then $19.99 once for a lifetime licence, 14-day money-back guarantee. A menu-bar app on top of the CLI: live request view, one-click allow or block, modes, Touch ID grant control. Apple silicon, macOS 13 or later. Buy at https://parole.sh/#pricing.
 
 ## More commands

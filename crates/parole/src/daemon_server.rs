@@ -151,7 +151,7 @@ pub async fn run_daemon(
     let secrets = vault.list_secrets()?;
     let ca = MitmCertificateAuthority::load_or_init(&parole_home)?;
     let policy = ParolePolicyConfig::load_merged(&parole_home, project_config.as_deref());
-    let touchid = TouchIdGate::new(touchid_mode);
+    let touchid = TouchIdGate::new(touchid_mode).with_home(parole_home.clone());
     // `--listen` wins over the global `[remote] listen` key (never a project policy).
     let listen_addr = match listen.or_else(|| policy.remote.listen.clone()) {
         Some(l) => Some(parse_listen_addr(&l)?),
@@ -486,7 +486,7 @@ async fn handle_control_client(
                         } else {
                             match state
                                 .touchid
-                                .prompt(&human_prompt, pol.lease_ttl_secs)
+                                .prompt(&scope_key, &human_prompt, pol.lease_ttl_secs, &pol.approval)
                                 .await
                             {
                                 parole_core::touchid::TouchIdOutcome::Approved => {

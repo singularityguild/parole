@@ -1,0 +1,359 @@
+//! `parole approval`: what each severity level needs, and enrolling security keys and an
+//! authenticator app. See `parole_core::approval`.
+
+use anyhow::{anyhow, bail, Context, Result};
+use clap::Subcommand;
+use parole_core::approval::{
+    self, ApprovalPolicy, Factor, FactorStore, HidKeyDevice, KeyDevice, Requirement, Severity,
+    TotpRecord,
+};
+use parole_core::policy::ParolePolicyConfig;
+use parole_core::touchid::{ApprovalMethod, TouchIdGate, TouchIdMode, TouchIdOutcome};
+use std::io::{self, Write};
+use std::path::Path;
+
+#[derive(Subcommand, Debug)]
+pub enum ApprovalAction {
+    /// What each severity needs, which factors are enrolled, and what is missing
+    Status {
+        /// Also show the severity of this scope key (e.g. `github:push:acme`)
+        #[arg(long)]
+        scope: Option<String>,
+    },
+    /// Enrol a FIDO2 security key (YubiKey, SoloKey, Titan…). Touch it when it blinks.
+    AddKey {
+        /// A name for the key
+        #[arg(long, default_value = "security key")]
+        name: String,
+    },
+    /// Remove an enrolled security key (needs approval)
+    RemoveKey { name: String },
+    /// Set up an authenticator app (1Password, Google Authenticator, Authy…) for approval codes
+    TotpSetup,
+    /// Remove the authenticator app (needs approval)
+    TotpRemove,
+    /// Run the prompts a level needs, to check they work
+    Test {
+        /// low, medium, high or critical
+        #[arg(long, default_value = "high")]
+        level: String,
+    },
+}
+
+pub async fn cmd_approval(home: &Path, action: ApprovalAction) -> Result<()> {
+    match action {
+        ApprovalAction::Status { scope } => status(home, scope.as_deref()),
+        ApprovalAction::AddKey { name } => add_key(home, &name).await,
+        ApprovalAction::RemoveKey { name } => remove_key(home, &name).await,
+        ApprovalAction::TotpSetup => totp_setup(home).await,
+        ApprovalAction::TotpRemove => totp_remove(home).await,
+        ApprovalAction::Test { level } => test_level(home, &level).await,
+    }
+}
+
+fn effective_policy(home: &Path) -> ApprovalPolicy {
+    let project = Path::new("parole.toml");
+    ParolePolicyConfig::load_merged(home, project.exists().then_some(project)).approval
+}
+
+fn load_store(home: &Path) -> Result<FactorStore> {
+    FactorStore::load(home).with_context(|| {
+        if std::env::var("PAROLE_ACTIVE").as_deref() == Ok("1") {
+            "this shell is inside `parole run`, which cannot read the vault: run this in your own terminal".to_string()
+        } else {
+            "reading enrolled approval factors".to_string()
+        }
+    })
+}
+
+/// Enrolment prints or creates secrets: never from inside an agent session.
+fn refuse_inside_sandbox() -> Result<()> {
+    if std::env::var("PAROLE_ACTIVE").as_deref() == Ok("1") {
+        bail!("run this in your own terminal, not inside `parole run` (an agent could read the output)");
+    }
+    Ok(())
+}
+
+fn status(home: &Path, scope: Option<&str>) -> Result<()> {
+    let p = effective_policy(home);
+    let store = load_store(home)?;
+    println!("\x1b[1mApproval levels\x1b[0m");
+    for sev in Severity::ALL {
+        println!("  {:<9} {}", sev.as_str(), p.requirement(sev).describe());
+    }
+    if !p.scopes.is_empty() {
+        println!("\n\x1b[1mRaised scopes\x1b[0m");
+        for (k, v) in &p.scopes {
+            println!("  {:<28} {}", k, v.as_str());
+        }
+    }
+    println!("\n\x1b[1mFactors\x1b[0m");
+    let local = match ApprovalMethod::detect() {
+        ApprovalMethod::TouchId => "Touch ID",
+        ApprovalMethod::AppleWatch => "Apple Watch",
+        ApprovalMethod::Password => "login password (no Touch ID sensor or paired Apple Watch)",
+        ApprovalMethod::Unavailable => "unavailable (no desktop session)",
+    };
+    println!("  local         {}", local);
+    if store.security_keys.is_empty() {
+        println!("  security key  none (`parole approval add-key`)");
+    }
+    for k in &store.security_keys {
+        println!(
+            "  security key  {} ({}, added {})",
+            k.name,
+            match k.alg {
+                approval::KeyAlg::Es256 => "ES256",
+                approval::KeyAlg::Ed25519 => "Ed25519",
+            },
+            k.added_at.format("%Y-%m-%d")
+        );
+    }
+    match &store.totp {
+        Some(t) => println!("  authenticator set up {}", t.added_at.format("%Y-%m-%d")),
+        None => println!("  authenticator none (`parole approval totp-setup`)"),
+    }
+    let missing = p.missing_factors(&store);
+    if !missing.is_empty() {
+        println!();
+        for (sev, f) in missing {
+            println!(
+                "\x1b[1;33m!\x1b[0m {} approvals need a {} but none is enrolled: they are refused until you add one",
+                sev.as_str(),
+                f.describe()
+            );
+        }
+    }
+    if let Some(s) = scope {
+        let (sev, req) = p.requirement_for_scope(s);
+        println!("\n{} → {} ({})", s, sev.as_str(), req.describe());
+    }
+    println!(
+        "\nSet levels in ~/.parole/parole.toml under [approval]; restart paroled (`parole stop`) to apply."
+    );
+    Ok(())
+}
+
+/// Changing factors needs Touch ID/password plus every factor the critical level needs that is
+/// enrolled now (so removing a key needs that key, or another one).
+async fn approve_change(home: &Path, what: &str) -> Result<()> {
+    let p = effective_policy(home);
+    let store = load_store(home)?;
+    let mut factors = vec![Factor::Local];
+    for f in p.critical.factors() {
+        let enrolled = match f {
+            Factor::SecurityKey => !store.security_keys.is_empty(),
+            Factor::Totp => store.totp.is_some(),
+            _ => false,
+        };
+        if enrolled {
+            factors.push(*f);
+        }
+    }
+    let req = Requirement::new(factors);
+    let policy = ApprovalPolicy {
+        low: req.clone(),
+        medium: req.clone(),
+        high: req.clone(),
+        critical: req,
+        scopes: Default::default(),
+    };
+    let gate = TouchIdGate::new(TouchIdMode::from_env()).with_home(home);
+    match gate.prompt("approval:change", what, 0, &policy).await {
+        TouchIdOutcome::Approved => Ok(()),
+        TouchIdOutcome::Denied => Err(anyhow!("not approved")),
+        TouchIdOutcome::Unavailable => Err(anyhow!(
+            "could not show the approval prompt (run this from a logged-in desktop session)"
+        )),
+    }
+}
+
+async fn add_key(home: &Path, name: &str) -> Result<()> {
+    refuse_inside_sandbox()?;
+    let mut store = load_store(home)?;
+    if store.security_keys.iter().any(|k| k.name == name) {
+        bail!("a key named '{}' is already enrolled: pick another --name", name);
+    }
+    if !store.security_keys.is_empty() || store.totp.is_some() {
+        approve_change(home, &format!("enrol security key '{}'", name)).await?;
+    }
+    println!("Touch your security key when it blinks…");
+    let ch = approval::challenge();
+    let dev = HidKeyDevice;
+    let cred = match tokio::task::spawn_blocking(move || dev.register(approval::RP_ID, &ch, None)).await? {
+        Ok(c) => c,
+        Err(e) if format!("{:#}", e).to_ascii_uppercase().contains("PIN") => {
+            let pin = zeroize::Zeroizing::new(crate::read_hidden_line("Security key PIN: ")?);
+            println!("Touch your security key when it blinks…");
+            let ch = approval::challenge();
+            tokio::task::spawn_blocking(move || HidKeyDevice.register(approval::RP_ID, &ch, Some(pin.as_str())))
+                .await??
+        }
+        Err(e) => return Err(e),
+    };
+    // Prove the new credential signs before relying on it.
+    println!("Touch it once more to check it…");
+    let mut probe = vec![approval::record_from_credential(name, &cred)];
+    let ch = approval::challenge();
+    let ids = vec![cred.credential_id.clone()];
+    let a = tokio::task::spawn_blocking(move || HidKeyDevice.assert(approval::RP_ID, &ch, &ids).map(|a| (a, ch)))
+        .await??;
+    approval::verify_assertion(&mut probe, &a.1, &a.0).map_err(|e| anyhow!(e))?;
+    store.security_keys.push(probe.remove(0));
+    store.save(home)?;
+    println!("\x1b[1;32m✓\x1b[0m enrolled security key '{}'", name);
+    hint_levels(home, Factor::SecurityKey);
+    Ok(())
+}
+
+async fn remove_key(home: &Path, name: &str) -> Result<()> {
+    refuse_inside_sandbox()?;
+    let store = load_store(home)?;
+    if !store.security_keys.iter().any(|k| k.name == name) {
+        bail!("no enrolled key named '{}' (see `parole approval status`)", name);
+    }
+    approve_change(home, &format!("remove security key '{}'", name)).await?;
+    let mut store = load_store(home)?;
+    store.security_keys.retain(|k| k.name != name);
+    store.save(home)?;
+    println!("\x1b[1;32m✓\x1b[0m removed security key '{}'", name);
+    warn_missing(home, &store);
+    Ok(())
+}
+
+async fn totp_setup(home: &Path) -> Result<()> {
+    refuse_inside_sandbox()?;
+    let store = load_store(home)?;
+    if store.totp.is_some() {
+        approve_change(home, "replace the authenticator app").await?;
+    } else if !store.security_keys.is_empty() {
+        approve_change(home, "add an authenticator app").await?;
+    }
+    let secret = approval::new_totp_secret();
+    let b32 = approval::base32_encode(&secret);
+    let account = whoami();
+    let uri = approval::totp_uri(&b32, &account);
+    println!("Scan this with your authenticator app:\n");
+    match qrcode::QrCode::new(uri.as_bytes()) {
+        Ok(qr) => println!(
+            "{}",
+            qr.render::<qrcode::render::unicode::Dense1x2>()
+                .dark_color(qrcode::render::unicode::Dense1x2::Light)
+                .light_color(qrcode::render::unicode::Dense1x2::Dark)
+                .quiet_zone(true)
+                .build()
+        ),
+        Err(_) => {}
+    }
+    let grouped: Vec<String> = b32
+        .as_bytes()
+        .chunks(4)
+        .map(|c| String::from_utf8_lossy(c).to_string())
+        .collect();
+    println!("Or enter this key by hand: {}\n", grouped.join(" "));
+    let mut rec = TotpRecord {
+        secret: b32,
+        digits: 6,
+        period: 30,
+        last_step: 0,
+        added_at: chrono::Utc::now(),
+    };
+    for attempt in 0..3 {
+        print!("Code shown in the app: ");
+        io::stdout().flush()?;
+        let mut line = String::new();
+        io::stdin().read_line(&mut line)?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs();
+        if approval::verify_totp(&mut rec, line.trim(), now) {
+            let mut store = load_store(home)?;
+            store.totp = Some(rec);
+            store.save(home)?;
+            // Clear the QR code and key from the screen.
+            print!("\x1b[2J\x1b[H");
+            println!("\x1b[1;32m✓\x1b[0m authenticator app set up");
+            hint_levels(home, Factor::Totp);
+            return Ok(());
+        }
+        if attempt < 2 {
+            println!("That code did not match; try the next one.");
+        }
+    }
+    bail!("no matching code: nothing saved")
+}
+
+async fn totp_remove(home: &Path) -> Result<()> {
+    refuse_inside_sandbox()?;
+    if load_store(home)?.totp.is_none() {
+        println!("No authenticator app is set up.");
+        return Ok(());
+    }
+    approve_change(home, "remove the authenticator app").await?;
+    let mut store = load_store(home)?;
+    store.totp = None;
+    store.save(home)?;
+    println!("\x1b[1;32m✓\x1b[0m authenticator app removed");
+    warn_missing(home, &store);
+    Ok(())
+}
+
+async fn test_level(home: &Path, level: &str) -> Result<()> {
+    let sev = Severity::parse(level).ok_or_else(|| anyhow!("level must be low, medium, high or critical"))?;
+    let p = effective_policy(home);
+    let req = p.requirement(sev).clone();
+    println!("{} approvals need: {}", sev.as_str(), req.describe());
+    let one = ApprovalPolicy {
+        low: req.clone(),
+        medium: req.clone(),
+        high: req.clone(),
+        critical: req,
+        scopes: Default::default(),
+    };
+    let gate = TouchIdGate::new(TouchIdMode::from_env()).with_home(home);
+    match gate
+        .prompt("approval:test", &format!("test a {} approval", sev.as_str()), 60, &one)
+        .await
+    {
+        TouchIdOutcome::Approved => println!("\x1b[1;32m✓ approved\x1b[0m"),
+        TouchIdOutcome::Denied => println!("\x1b[1;31m✗ denied\x1b[0m"),
+        TouchIdOutcome::Unavailable => println!(
+            "\x1b[1;33m! unavailable\x1b[0m: a factor is not enrolled, no key is plugged in, or there is no desktop session"
+        ),
+    }
+    Ok(())
+}
+
+fn hint_levels(home: &Path, f: Factor) {
+    let p = effective_policy(home);
+    if Severity::ALL.iter().any(|s| p.requirement(*s).needs(f)) {
+        return;
+    }
+    println!(
+        "\nNo level uses it yet. For example, in ~/.parole/parole.toml:\n\n  [approval]\n  high = \"{}\"\n  critical = [\"{}\", \"local\"]\n\nthen `parole stop` so paroled restarts with it.",
+        f.as_str(),
+        f.as_str()
+    );
+}
+
+fn warn_missing(home: &Path, store: &FactorStore) {
+    for (sev, f) in effective_policy(home).missing_factors(store) {
+        println!(
+            "\x1b[1;33m!\x1b[0m {} approvals need a {}: they are refused until you add one",
+            sev.as_str(),
+            f.describe()
+        );
+    }
+}
+
+fn whoami() -> String {
+    let user = std::env::var("USER").unwrap_or_else(|_| "me".into());
+    let host = std::process::Command::new("/bin/hostname")
+        .arg("-s")
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| "mac".into());
+    format!("{}@{}", user, host)
+}

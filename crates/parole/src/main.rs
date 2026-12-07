@@ -1,3 +1,4 @@
+mod approval_cmd;
 mod ca_cmd;
 mod check_cmd;
 mod claude_mask;
@@ -427,6 +428,13 @@ enum Commands {
         action: TaintAction,
     },
 
+    /// Approval levels (beta): what low/medium/high/critical actions need (Touch ID or password, a
+    /// security key, an authenticator code), and enrolling keys and authenticator apps
+    Approval {
+        #[command(subcommand)]
+        action: approval_cmd::ApprovalAction,
+    },
+
     /// Shorthand: `parole claude` -> `parole run -- claude`
     #[command(external_subcommand)]
     External(Vec<String>),
@@ -699,6 +707,7 @@ async fn main() -> Result<()> {
         }
         Commands::Tripwire { action } => cmd_tripwire(&home, action).await,
         Commands::Taint { action } => cmd_taint(&home, action).await,
+        Commands::Approval { action } => approval_cmd::cmd_approval(&home, action).await,
         Commands::Mcp { no_sandbox, argv } => {
             mcp_runner::run_mcp_stdio_firewall(&home, no_sandbox, &argv).await
         }

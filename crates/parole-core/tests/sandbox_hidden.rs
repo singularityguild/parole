@@ -119,6 +119,8 @@ fn seatbelt_profile_has_keychain_scheduler_and_history_rules_and_keychain_opt_ou
     assert!(p.contains("(require-not (subpath \"/Library/Keychains\"))"));
     assert!(!p.contains("com.apple.SecurityServer"), "denying SecurityServer breaks TLS");
     assert!(p.contains("(literal \"/usr/bin/crontab\")"));
+    // Security keys are driven by paroled only: no raw HID from the agent.
+    assert!(p.contains(r#"(deny iokit-open (iokit-user-client-class "IOHIDLibUserClient"))"#));
     assert!(p.contains(&format!("(subpath \"{}\")", home.join(".zsh_history").display())));
     assert!(p.contains(&format!("(subpath \"{}\")", home.join(".pgpass").display())));
 
@@ -295,6 +297,27 @@ mod seatbelt {
         let (_, out) = run(&profile, "/usr/bin/crontab -l");
         assert!(out.contains("Operation not permitted"), "crontab ran: {out}");
         assert!(!home.join("Library/LaunchAgents/x.plist").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The agent cannot open USB HID devices (security keys, keyboards): only paroled drives an
+    /// approval key. Counts devices that open with and without the profile.
+    #[test]
+    fn seatbelt_blocks_raw_hid_access() {
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/hid_open.py");
+        let outside = Command::new("python3").arg("-I").arg(script).output();
+        let Ok(outside) = outside else { return };
+        let outside = String::from_utf8_lossy(&outside.stdout).to_string();
+        if !outside.contains("'0x0'") {
+            eprintln!("no HID device opens here even unsandboxed ({outside}); skipping");
+            return;
+        }
+        let root = tmp_dir("hid");
+        let ph = root.join("ph");
+        fs::create_dir_all(ph.join("vault")).unwrap();
+        let profile = generate_macos_seatbelt_profile_with(&ph, 1, false, &SandboxExtras::default());
+        let (_, inside) = run(&profile, &format!("python3 -I '{}'", script));
+        assert!(!inside.contains("'0x0'"), "a HID device opened inside the sandbox: {inside}");
         let _ = fs::remove_dir_all(&root);
     }
 }

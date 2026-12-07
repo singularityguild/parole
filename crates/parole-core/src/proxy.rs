@@ -1583,7 +1583,13 @@ async fn process_l7_request(
             {
                 match state
                     .touchid
-                    .prompt_for_scope(&scope_key, &human_prompt, ttl, &state.leases)
+                    .prompt_for_scope(
+                        &scope_key,
+                        &human_prompt,
+                        ttl,
+                        &state.leases,
+                        &policy_snapshot.approval,
+                    )
                     .await
                 {
                     ScopedApproval::Existing(existing) => {
