@@ -133,6 +133,40 @@ fn check(id: &'static str, status: CheckStatus, summary: String, fix: Option<&st
     }
 }
 
+/// `approval`: what answers Parole's approval prompts here. Never affects the grade.
+pub fn approval_check(m: parole_core::touchid::ApprovalMethod) -> DoctorCheck {
+    use parole_core::touchid::ApprovalMethod::*;
+    use CheckStatus::*;
+    let (status, summary, fix) = match m {
+        TouchId => (Info, "approval prompts use Touch ID on this Mac".to_string(), None),
+        AppleWatch => (
+            Info,
+            "approval prompts use your Apple Watch on this Mac (no Touch ID sensor found)".to_string(),
+            None,
+        ),
+        Password => (
+            Info,
+            "approval prompts ask for your Mac login password on this Mac (no Touch ID sensor or \
+             paired Apple Watch found); a Magic Keyboard with Touch ID or an Apple Watch makes \
+             them one touch"
+                .to_string(),
+            None,
+        ),
+        Unavailable => (
+            Warn,
+            if cfg!(target_os = "macos") {
+                "approval prompts cannot be shown in this session (no logged-in desktop, e.g. over \
+                 SSH): requests that need approval are refused"
+                    .to_string()
+            } else {
+                "approval prompts are macOS only: requests that need approval are refused".to_string()
+            },
+            cfg!(target_os = "macos").then_some("run Parole from a logged-in desktop session"),
+        ),
+    };
+    check("approval", status, summary, fix)
+}
+
 /// `claude_mask`: is Claude Code's `sandbox.credentials` mask mode on? Never affects the grade.
 pub fn claude_mask_check(st: &crate::claude_mask::MaskStatus) -> DoctorCheck {
     use CheckStatus::*;
@@ -487,6 +521,9 @@ pub async fn run_doctor(home: &Path, opts: &DoctorOptions) -> DoctorReport {
         (!egress_hardened).then_some("parole egress mode touchid    # or: parole egress mode allowlist"),
     ));
 
+    // 4b. How approval prompts are answered on this machine (informational).
+    checks.push(approval_check(parole_core::touchid::ApprovalMethod::detect()));
+
     // 5. Sandbox
     let (sb_ok, sb_desc) = sandbox_available();
     checks.push(check(
@@ -834,6 +871,16 @@ mod tests {
             assert_eq!(r.grade, Grade::Unsafe);
         }
         assert!(!home.join("vault").exists(), "doctor must not create a vault");
+    }
+
+    #[test]
+    fn approval_check_names_the_method() {
+        use parole_core::touchid::ApprovalMethod;
+        assert!(approval_check(ApprovalMethod::TouchId).summary.contains("Touch ID"));
+        assert!(approval_check(ApprovalMethod::AppleWatch).summary.contains("Apple Watch"));
+        let p = approval_check(ApprovalMethod::Password);
+        assert!(p.summary.contains("password") && p.status == CheckStatus::Info, "{}", p.summary);
+        assert_eq!(approval_check(ApprovalMethod::Unavailable).status, CheckStatus::Warn);
     }
 
     #[tokio::test]

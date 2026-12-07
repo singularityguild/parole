@@ -163,6 +163,47 @@ impl TouchIdGate {
 #[cfg(target_os = "macos")]
 extern "C" {
     fn parole_touchid_authenticate(reason_utf8: *const std::os::raw::c_char) -> std::os::raw::c_int;
+    fn parole_approval_method() -> std::os::raw::c_int;
+}
+
+/// How approval prompts are answered on this Mac. Prompts always use the best one available:
+/// Touch ID, then a paired Apple Watch, then the login password.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalMethod {
+    TouchId,
+    AppleWatch,
+    Password,
+    /// No prompt can be shown (no GUI session, or not macOS): gated requests are refused.
+    Unavailable,
+}
+
+impl ApprovalMethod {
+    /// Asks LocalAuthentication without showing anything.
+    pub fn detect() -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            // SAFETY: takes no arguments and only queries LocalAuthentication.
+            match unsafe { parole_approval_method() } {
+                3 => Self::TouchId,
+                2 => Self::AppleWatch,
+                1 => Self::Password,
+                _ => Self::Unavailable,
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Self::Unavailable
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::TouchId => "touch_id",
+            Self::AppleWatch => "apple_watch",
+            Self::Password => "password",
+            Self::Unavailable => "unavailable",
+        }
+    }
 }
 
 /// "60 seconds", "5 minutes", "8 hours".

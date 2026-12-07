@@ -41,6 +41,8 @@ Each line is checked by `scripts/attack-suite.sh` (real tools inside a real sand
 | See a credential an API mints during the session | Pinned hosts' responses are scanned; new keys are vaulted and replaced with phantoms before the agent reads them; see [Minted credentials](#minted-credentials) |
 | Act on a prompt injection without you noticing | After untrusted content is read, risky calls need Touch ID even with a lease, and the prompt names what was read; see [Taint mode](#taint-mode) |
 
+"Touch ID" throughout means macOS's own approval prompt (LocalAuthentication). It is answered with Touch ID where the Mac has a sensor (built in or a Magic Keyboard with Touch ID), otherwise a paired Apple Watch, otherwise the Mac login password. The prompt is system UI that needs a person at the Mac (the sandbox also blocks AppleEvents automation). With no logged-in desktop (e.g. over SSH) no prompt can be shown and gated requests are refused. `parole doctor` says which method this Mac uses.
+
 ## What does not hold
 
 Read these before relying on Parole.
