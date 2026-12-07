@@ -174,6 +174,10 @@ struct GateInner {
     pending: parking_lot::Mutex<HashMap<String, PendingEntry>>,
     prompts_shown: std::sync::atomic::AtomicUsize,
     backends: FactorBackends,
+    /// HTTP for the remote approver (`[approval] approver = "remote"`); tests replace it.
+    remote_transport: Arc<dyn crate::remote_approver::ApprovalTransport>,
+    /// Where remote-approval audit events go (the daemon points it at the signed audit log).
+    audit_sink: parking_lot::Mutex<Option<Arc<dyn Fn(crate::events::WiretapEvent) + Send + Sync>>>,
 }
 
 /// What [`TouchIdGate::resolve`] found for a scope.
@@ -193,8 +197,21 @@ impl TouchIdGate {
                 pending: parking_lot::Mutex::new(HashMap::new()),
                 prompts_shown: std::sync::atomic::AtomicUsize::new(0),
                 backends: FactorBackends::default(),
+                remote_transport: Arc::new(crate::remote_approver::HttpTransport),
+                audit_sink: parking_lot::Mutex::new(None),
             }),
         }
+    }
+
+    /// Replaces the HTTP transport of the remote approver (tests).
+    pub fn with_remote_transport(mut self, t: Arc<dyn crate::remote_approver::ApprovalTransport>) -> Self {
+        self.inner_mut().remote_transport = t;
+        self
+    }
+
+    /// Where the remote approver records its request and outcome (the signed audit log).
+    pub fn set_audit_sink(&self, sink: Arc<dyn Fn(crate::events::WiretapEvent) + Send + Sync>) {
+        *self.inner.audit_sink.lock() = Some(sink);
     }
 
     fn inner_mut(&mut self) -> &mut GateInner {
@@ -473,6 +490,9 @@ impl GateInner {
         for factor in req.factors() {
             let outcome = match factor {
                 Factor::None => TouchIdOutcome::Approved,
+                Factor::Local if approval.approver == crate::remote_approver::ApproverKind::Remote => {
+                    self.remote_prompt(approval, scope_key, action_summary, severity, &lasts).await
+                }
                 Factor::Local => self.local_prompt(action_summary, &lasts).await,
                 Factor::SecurityKey => self.security_key_prompt(action_summary, severity).await,
                 Factor::Totp => self.totp_prompt(action_summary, severity, &lasts).await,
@@ -482,6 +502,59 @@ impl GateInner {
             }
         }
         TouchIdOutcome::Approved
+    }
+
+    /// The `local` factor answered by the remote approval service. Fails closed: only an
+    /// authentic, hash-bound "approved" approves. After a missing answer (not after a denial)
+    /// it asks Touch ID instead if, and only if, `[approval.remote] fallback = "touchid"`.
+    async fn remote_prompt(
+        &self,
+        approval: &ApprovalPolicy,
+        scope_key: &str,
+        action_summary: &str,
+        severity: approval::Severity,
+        lasts: &str,
+    ) -> TouchIdOutcome {
+        use crate::remote_approver as ra;
+        let cfg = &approval.remote;
+        let sink = self.audit_sink.lock().clone();
+        let emit = move |e: crate::events::WiretapEvent| {
+            if let Some(s) = &sink {
+                s(e);
+            }
+        };
+        let outcome = match (self.backends.home.as_deref(), cfg.credential.as_deref()) {
+            (Some(home), Some(name)) => match ra::load_credential(home, name) {
+                Ok((token, secrets)) => {
+                    let ask = ra::ask_for_scope(cfg, action_summary, scope_key, severity.as_str(), &secrets);
+                    ra::request_approval(
+                        cfg,
+                        &token,
+                        self.remote_transport.as_ref(),
+                        &ask,
+                        ra::Timing::from_config(cfg),
+                        &emit,
+                    )
+                    .await
+                }
+                Err(e) => ra::RemoteOutcome::Failed(e),
+            },
+            _ => ra::RemoteOutcome::Failed("remote approver is not configured".into()),
+        };
+        match outcome {
+            ra::RemoteOutcome::Approved { .. } => TouchIdOutcome::Approved,
+            ra::RemoteOutcome::Denied => TouchIdOutcome::Denied,
+            other => {
+                tracing::warn!("remote approver gave no usable answer: {:?}", other);
+                if cfg.fallback == ra::Fallback::Touchid {
+                    return self.local_prompt(action_summary, lasts).await;
+                }
+                match other {
+                    ra::RemoteOutcome::Expired => TouchIdOutcome::Denied,
+                    _ => TouchIdOutcome::Unavailable,
+                }
+            }
+        }
     }
 
     async fn security_key_prompt(

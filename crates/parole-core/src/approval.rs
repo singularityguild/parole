@@ -266,6 +266,11 @@ pub struct ApprovalPolicy {
     pub wait_secs: u64,
     /// How long an answer given after the request gave up is kept for the agent's retry.
     pub retry_window_secs: u64,
+    /// Who answers the `local` factor: `touchid` (default) or `remote` (an HTTPS approval
+    /// service, `[approval.remote]`). Global policy only.
+    pub approver: crate::remote_approver::ApproverKind,
+    /// The remote approval service. Global policy only: a project file cannot redirect approvals.
+    pub remote: crate::remote_approver::RemoteApproverConfig,
 }
 
 pub const DEFAULT_APPROVAL_WAIT_SECS: u64 = 10;
@@ -281,6 +286,8 @@ impl Default for ApprovalPolicy {
             scopes: BTreeMap::new(),
             wait_secs: DEFAULT_APPROVAL_WAIT_SECS,
             retry_window_secs: DEFAULT_RETRY_WINDOW_SECS,
+            approver: Default::default(),
+            remote: Default::default(),
         }
     }
 }
@@ -355,6 +362,9 @@ impl ApprovalPolicy {
             } else {
                 self.retry_window_secs.min(project.retry_window_secs)
             },
+            // Global only: where approvals go is the user's decision, never a project's.
+            approver: self.approver,
+            remote: self.remote.clone(),
         }
     }
 

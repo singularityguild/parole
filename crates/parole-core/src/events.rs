@@ -13,6 +13,13 @@ pub enum EventVerdict {
     /// Nobody answered the approval prompt in time: the agent was told to carry on and retry
     /// (HTTP 423). The prompt stays up.
     ApprovalPending,
+    /// A question went to the remote approval service (`[approval] approver = "remote"`).
+    RemoteApprovalRequested,
+    /// The remote approver said yes and its reply was bound to the exact action.
+    RemoteApproved,
+    /// The remote approver said no, or no trustworthy answer arrived (expired, unreachable,
+    /// malformed): the action is blocked.
+    RemoteDenied,
     BlockedPolicy,
     BlockedExfil,
     /// A host that used to negotiate post-quantum key exchange no longer does

@@ -6,6 +6,8 @@ Every action Parole pauses has a **severity**, and you choose what an approval n
 The default is unchanged from earlier releases: every level uses the macOS prompt (Touch ID, then
 Apple Watch, then your login password).
 
+> **Remote approver.** `[approval] approver = "remote"` answers the `local` factor through an HTTPS approval service (for example a phone biometric) instead of the macOS prompt: [remote-approval-spec.md](remote-approval-spec.md).
+
 ## Severities
 
 | Severity | Built-in examples (scope prefix) |

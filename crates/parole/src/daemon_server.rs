@@ -166,6 +166,11 @@ pub async fn run_daemon(
         touchid,
         Vec::new(),
     )?);
+    // The remote approver's request and outcome go in the signed audit log.
+    {
+        let st = state.clone();
+        state.touchid.set_audit_sink(Arc::new(move |ev| st.emit(ev)));
+    }
 
     // The default port may be held by another parole home's daemon (or anything else): fall
     // back to a free port. Clients read the real port from runtime info, and the sandbox

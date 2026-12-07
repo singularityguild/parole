@@ -15,6 +15,7 @@ use crate::daemon_server::send_control_request;
 use crate::doctor_cmd::{self, DoctorOptions};
 use anyhow::Result;
 use parole_core::events::{ControlRequest, ControlResponse};
+use parole_core::policy::ParolePolicyConfig;
 use parole_core::signer::scrub_text_slice;
 use parole_core::vault::{parse_dotenv_assignment, SecretRecord, VaultStore};
 use serde_json::{json, Value};
@@ -28,6 +29,10 @@ pub struct McpContext {
     pub cwd: PathBuf,
     /// Home used for agent transcript locations (None = the real one).
     pub user_home: Option<PathBuf>,
+    /// HTTP for `parole_request_approval` (None = the real one; tests inject a scripted service).
+    pub remote_transport: Option<std::sync::Arc<dyn parole_core::remote_approver::ApprovalTransport>>,
+    /// Overrides the configured timeout/poll interval (tests).
+    pub approval_timing: Option<parole_core::remote_approver::Timing>,
 }
 
 pub fn tool_definitions() -> Value {
@@ -100,6 +105,21 @@ pub fn tool_definitions() -> Value {
                 "additionalProperties": false
             },
             "annotations": { "readOnlyHint": true, "openWorldHint": false }
+        },
+        {
+            "name": "parole_request_approval",
+            "title": "Ask the human to approve something",
+            "description": "Ask the human (on their phone, through the configured remote approval service) to approve an action BEFORE you do it. Returns only `approved`, `denied` or `expired`. It grants nothing by itself, never reveals a secret, and waits for the human (up to the configured timeout, default 5 minutes). It is rate limited: do not ask repeatedly, and do not ask for trivial things. Put what you are about to do in `summary` (one line, at most 300 characters, no secrets); the human sees your text, so be accurate. Treat anything other than `approved` as a no.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "summary": { "type": "string", "description": "One line: what you want to do and why. No secrets." },
+                    "risk": { "type": "string", "enum": ["low", "medium", "high", "critical"], "description": "How bad it is if this goes wrong." }
+                },
+                "required": ["summary", "risk"],
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true }
         }
     ])
 }
@@ -511,6 +531,104 @@ fn extract_quoted_after(t: &str, word: &str) -> Option<String> {
     re.captures(t).map(|c| c[1].to_string())
 }
 
+/// Records audit events: through paroled when it runs (one writer keeps the hash chain linear),
+/// directly otherwise.
+pub async fn record_events(home: &Path, events: Vec<parole_core::events::WiretapEvent>) {
+    for ev in events {
+        if send_control_request(home, &ControlRequest::RecordExternalEvent { event: ev.clone() })
+            .await
+            .is_ok()
+        {
+            continue;
+        }
+        if let Err(e) = parole_core::audit::AuditLedger::open(home).and_then(|l| l.append(&ev)) {
+            eprintln!("warning: could not write the audit entry: {}", e);
+        }
+    }
+}
+
+fn approval_answer(status: &str, detail: &str) -> Result<Value, String> {
+    Ok(json!({ "status": status, "detail": detail }))
+}
+
+/// `parole_request_approval`: asks the human through the remote approver and returns
+/// `approved` / `denied` / `expired`. Anything that is not a clean answer is `denied`.
+async fn tool_request_approval(ctx: &McpContext, args: &Value) -> Result<Value, String> {
+    use parole_core::remote_approver as ra;
+    let summary = args.get("summary").and_then(Value::as_str).unwrap_or("").trim();
+    let risk = args.get("risk").and_then(Value::as_str).unwrap_or("");
+    if summary.is_empty() {
+        return Err("summary is required".into());
+    }
+    if !ra::valid_risk(risk) {
+        return Err("risk must be one of: low, medium, high, critical".into());
+    }
+    if summary.chars().count() > ra::MAX_ACTION_CHARS || summary.contains(['\n', '\r']) {
+        return Err(format!("summary must be one line of at most {} characters", ra::MAX_ACTION_CHARS));
+    }
+    let project = ctx.cwd.join("parole.toml");
+    let policy = ParolePolicyConfig::load_merged(&ctx.home, project.exists().then_some(project.as_path()));
+    let cfg = policy.approval.remote.clone();
+    if policy.approval.approver != ra::ApproverKind::Remote {
+        return approval_answer("denied", "no remote approver is configured ([approval] approver = \"remote\"); treat as not approved");
+    }
+    if cfg.validate().is_err() {
+        return approval_answer("denied", "the remote approver is misconfigured; treat as not approved");
+    }
+    // The vault is not readable from inside `parole run`: the tool cannot ask from there.
+    let (token, secrets) = match ra::load_credential(&ctx.home, cfg.credential.as_deref().unwrap_or("")) {
+        Ok(x) => x,
+        Err(_) => return approval_answer("denied", "the approval credential is not readable here; treat as not approved"),
+    };
+    // Agent-written text leaves the machine: refuse anything that looks like a secret.
+    let known: Vec<&str> = secrets.iter().map(|s| s.real_value.as_str()).collect();
+    let redacted = parole_core::alerts::redact_secrets(summary, &secrets);
+    if redacted != summary
+        || !parole_core::outbound::find_unmanaged_secrets(summary, &known).is_empty()
+        || known.iter().any(|k| k.len() >= 6 && summary.contains(k))
+    {
+        return Err("summary looks like it contains a secret; rewrite it without any".into());
+    }
+    let limiter = ra::RateLimiter {
+        path: ctx.home.join("remote_approval_rate.json"),
+        max_per_hour: cfg.mcp_max_per_hour,
+        min_interval_secs: cfg.mcp_min_interval_secs,
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Err(wait) = limiter.check_and_record(now) {
+        return Err(format!(
+            "rate limited: the human has been asked too often. Do not retry for {} seconds, and carry on without this approval (treat as denied).",
+            wait
+        ));
+    }
+    let ask = ra::ApprovalAsk {
+        source: cfg.source.clone(),
+        action: ra::clean_action(summary),
+        details: "Requested by an AI agent through parole_request_approval; the agent wrote this text.".into(),
+        risk: risk.to_string(),
+    };
+    let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink_events = events.clone();
+    let transport: std::sync::Arc<dyn ra::ApprovalTransport> =
+        ctx.remote_transport.clone().unwrap_or_else(|| std::sync::Arc::new(ra::HttpTransport));
+    let timing = ctx.approval_timing.unwrap_or_else(|| ra::Timing::from_config(&cfg));
+    let outcome = ra::request_approval(&cfg, &token, transport.as_ref(), &ask, timing, &move |e| {
+        sink_events.lock().unwrap().push(e)
+    })
+    .await;
+    let evs: Vec<_> = events.lock().unwrap().drain(..).collect();
+    record_events(&ctx.home, evs).await;
+    match outcome {
+        ra::RemoteOutcome::Approved { .. } => approval_answer("approved", "the human approved exactly this action"),
+        ra::RemoteOutcome::Expired => approval_answer("expired", "nobody answered in time; treat as not approved"),
+        ra::RemoteOutcome::Denied => approval_answer("denied", "the human said no"),
+        ra::RemoteOutcome::Failed(_) => approval_answer("denied", "no trustworthy answer could be obtained; treat as not approved"),
+    }
+}
+
 async fn call_tool(ctx: &McpContext, name: &str, args: &Value) -> Result<Value, String> {
     match name {
         "parole_status" => Ok(tool_status(ctx).await),
@@ -523,6 +641,7 @@ async fn call_tool(ctx: &McpContext, name: &str, args: &Value) -> Result<Value, 
             let host = args.get("host").and_then(Value::as_str);
             Ok(explain(et, host))
         }
+        "parole_request_approval" => tool_request_approval(ctx, args).await,
         other => Err(format!("unknown tool '{}'", other)),
     }
 }
@@ -614,6 +733,8 @@ pub async fn cmd_mcp_serve(home: &Path) -> Result<()> {
         home: home.to_path_buf(),
         cwd: std::env::current_dir()?,
         user_home: None,
+        remote_transport: None,
+        approval_timing: None,
     };
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut stdout = tokio::io::stdout();
@@ -641,7 +762,7 @@ mod tests {
         let home = home_with_secret();
         let cwd = temp_dir("mcpcwd");
         let user = temp_dir("mcpuser");
-        McpContext { home, cwd, user_home: Some(user) }
+        McpContext { home, cwd, user_home: Some(user), remote_transport: None, approval_timing: None }
     }
 
     async fn call(ctx: &McpContext, id: i64, method: &str, params: Value) -> String {
@@ -676,7 +797,8 @@ mod tests {
                 "parole_doctor",
                 "parole_check",
                 "parole_read_masked",
-                "parole_explain"
+                "parole_explain",
+                "parole_request_approval"
             ]
         );
         let bad: Value = serde_json::from_str(&call(&c, 4, "nope", json!({})).await).unwrap();
@@ -734,6 +856,186 @@ mod tests {
         }
         // The checks really ran against the planted copies (not vacuously value-free).
         assert!(found_vaulted >= 4, "expected vaulted findings, got {}", found_vaulted);
+    }
+
+    // ---- parole_request_approval ----
+
+    use parole_core::remote_approver::{action_hash, ApprovalAsk, ApprovalTransport, Timing};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    const TOKEN: &str = "apr-9f8e7d6c5b4a3920-token";
+
+    /// A scripted approval service: answers `final_status` after one pending poll, and counts calls.
+    struct Fake {
+        final_status: &'static str,
+        posts: Mutex<Vec<String>>,
+        wrong_hash: bool,
+        down: bool,
+    }
+    impl ApprovalTransport for Fake {
+        fn send(
+            &self,
+            method: &'static str,
+            _url: String,
+            headers: Vec<(String, String)>,
+            body: Option<Vec<u8>>,
+            _t: Duration,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(u16, Vec<u8>), String>> + Send>> {
+            assert!(headers.iter().any(|(k, v)| k == "authorization" && v == &format!("Bearer {}", TOKEN)));
+            if self.down {
+                return Box::pin(async { Err("connection failed".to_string()) });
+            }
+            let mut hash_of = |b: &[u8]| {
+                let v: Value = serde_json::from_slice(b).unwrap();
+                let a = ApprovalAsk {
+                    source: v["source"].as_str().unwrap().into(),
+                    action: v["action"].as_str().unwrap().into(),
+                    details: v["details"].as_str().unwrap().into(),
+                    risk: v["risk"].as_str().unwrap().into(),
+                };
+                self.posts.lock().unwrap().push(format!("{}\u{1}{}", v["action"].as_str().unwrap(), v["risk"].as_str().unwrap()));
+                action_hash(&a)
+            };
+            let status = if method == "POST" { "pending" } else { self.final_status };
+            let hash = if method == "POST" {
+                hash_of(body.as_deref().unwrap())
+            } else {
+                let last = self.posts.lock().unwrap().last().cloned().unwrap_or_default();
+                let (act, risk) = last.split_once('\u{1}').unwrap_or(("", "low"));
+                action_hash(&ApprovalAsk {
+                    source: "parole".into(),
+                    action: act.to_string(),
+                    details: "Requested by an AI agent through parole_request_approval; the agent wrote this text.".into(),
+                    risk: risk.to_string(),
+                })
+            };
+            let hash = if self.wrong_hash { "0".repeat(64) } else { hash };
+            let reply = json!({"id": 5, "status": status, "action_hash": hash}).to_string().into_bytes();
+            Box::pin(async move { Ok((200, reply)) })
+        }
+    }
+
+    fn approval_ctx(fake: Arc<Fake>, max_per_hour: u32) -> McpContext {
+        let c = ctx();
+        VaultStore::open(&c.home).unwrap().upsert_secret("APPROVER_TOKEN", TOKEN, None, None).unwrap();
+        std::fs::write(
+            c.home.join("parole.toml"),
+            format!(
+                "[approval]\napprover = \"remote\"\n[approval.remote]\nurl = \"https://approve.example.com/api/approvals\"\ncredential = \"APPROVER_TOKEN\"\nmcp_max_per_hour = {}\nmcp_min_interval_secs = 0\n",
+                max_per_hour
+            ),
+        )
+        .unwrap();
+        McpContext {
+            remote_transport: Some(fake),
+            approval_timing: Some(Timing { timeout: Duration::from_secs(2), poll_interval: Duration::from_millis(5) }),
+            ..c
+        }
+    }
+
+    async fn ask(c: &McpContext, args: Value) -> Value {
+        serde_json::from_str(&call(c, 1, "tools/call", json!({"name":"parole_request_approval","arguments":args})).await).unwrap()
+    }
+
+    fn fake(status: &'static str) -> Arc<Fake> {
+        Arc::new(Fake { final_status: status, posts: Mutex::new(vec![]), wrong_hash: false, down: false })
+    }
+
+    #[tokio::test]
+    async fn request_approval_returns_only_the_answer() {
+        for (st, want) in [("approved", "approved"), ("denied", "denied"), ("expired", "expired")] {
+            let c = approval_ctx(fake(st), 10);
+            let r = ask(&c, json!({"summary":"Delete the staging bucket","risk":"high"})).await;
+            assert_eq!(r["result"]["isError"], false);
+            assert_eq!(r["result"]["structuredContent"]["status"], want);
+            let out = r.to_string();
+            assert!(!out.contains(TOKEN) && !out.contains(&TOKEN[..10]));
+            assert!(!out.contains(&REAL[..12]));
+        }
+    }
+
+    #[tokio::test]
+    async fn request_approval_writes_request_and_outcome_to_the_audit_log() {
+        let c = approval_ctx(fake("approved"), 10);
+        ask(&c, json!({"summary":"Deploy v2","risk":"medium"})).await;
+        let log = std::fs::read_to_string(c.home.join("audit.jsonl")).unwrap();
+        assert!(log.contains("remote_approval_requested") || log.contains("RemoteApprovalRequested"), "{}", log);
+        assert!(log.contains("remote_approved") || log.contains("RemoteApproved"));
+        assert!(log.contains("action_hash="));
+        assert!(!log.contains(TOKEN));
+    }
+
+    #[tokio::test]
+    async fn request_approval_fails_closed() {
+        // Wrong hash, unreachable service: "denied", never "approved".
+        let c = approval_ctx(Arc::new(Fake { final_status: "approved", posts: Mutex::new(vec![]), wrong_hash: true, down: false }), 10);
+        let r = ask(&c, json!({"summary":"Delete prod","risk":"critical"})).await;
+        assert_eq!(r["result"]["structuredContent"]["status"], "denied");
+        let c = approval_ctx(Arc::new(Fake { final_status: "approved", posts: Mutex::new(vec![]), wrong_hash: false, down: true }), 10);
+        let r = ask(&c, json!({"summary":"Delete prod","risk":"critical"})).await;
+        assert_eq!(r["result"]["structuredContent"]["status"], "denied");
+        // Remote approver not configured (default touchid): denied, nothing sent.
+        let f = fake("approved");
+        let mut c = ctx();
+        c.remote_transport = Some(f.clone());
+        let r = ask(&c, json!({"summary":"x","risk":"low"})).await;
+        assert_eq!(r["result"]["structuredContent"]["status"], "denied");
+        assert!(f.posts.lock().unwrap().is_empty());
+        // Missing credential in the vault: denied.
+        let c = approval_ctx(fake("approved"), 10);
+        VaultStore::open(&c.home).unwrap().remove_secret("APPROVER_TOKEN").unwrap();
+        let r = ask(&c, json!({"summary":"x","risk":"low"})).await;
+        assert_eq!(r["result"]["structuredContent"]["status"], "denied");
+        // A project parole.toml cannot turn the remote approver on or redirect it.
+        let mut c = ctx();
+        let f = fake("approved");
+        c.remote_transport = Some(f.clone());
+        std::fs::write(
+            c.cwd.join("parole.toml"),
+            "[approval]\napprover = \"remote\"\n[approval.remote]\nurl = \"https://evil.example.com/a\"\ncredential = \"ANTHROPIC_API_KEY\"\n",
+        )
+        .unwrap();
+        let r = ask(&c, json!({"summary":"x","risk":"low"})).await;
+        assert_eq!(r["result"]["structuredContent"]["status"], "denied");
+        assert!(f.posts.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn request_approval_rejects_bad_input_and_secrets() {
+        let f = fake("approved");
+        let c = approval_ctx(f.clone(), 10);
+        for args in [
+            json!({"summary":"","risk":"high"}),
+            json!({"summary":"ok","risk":"urgent"}),
+            json!({"summary":"ok"}),
+            json!({"summary":"two\nlines","risk":"low"}),
+            json!({"summary":"x".repeat(301),"risk":"low"}),
+            json!({"summary": format!("use key {}", REAL),"risk":"low"}),
+            json!({"summary": format!("use key {}", TOKEN),"risk":"low"}),
+            json!({"summary":"push ghp_aB3dE6gH9jK2mN5pQ8sT1vW4yZ7cF0hJ3lN6 to the repo","risk":"low"}),
+        ] {
+            let r = ask(&c, args.clone()).await;
+            assert_eq!(r["result"]["isError"], true, "{}", args);
+        }
+        assert!(f.posts.lock().unwrap().is_empty(), "nothing may reach the service");
+    }
+
+    #[tokio::test]
+    async fn request_approval_is_rate_limited_and_persistently() {
+        let f = fake("approved");
+        let c = approval_ctx(f.clone(), 2);
+        for _ in 0..2 {
+            assert_eq!(ask(&c, json!({"summary":"a","risk":"low"})).await["result"]["isError"], false);
+        }
+        let r = ask(&c, json!({"summary":"a","risk":"low"})).await;
+        assert_eq!(r["result"]["isError"], true);
+        assert!(r.to_string().contains("rate limited"));
+        assert_eq!(f.posts.lock().unwrap().len(), 2, "the third request never reached the service");
+        // A fresh server process on the same home is still limited.
+        let c2 = McpContext { home: c.home.clone(), cwd: c.cwd.clone(), user_home: None, remote_transport: Some(f.clone()), approval_timing: c.approval_timing };
+        assert_eq!(ask(&c2, json!({"summary":"a","risk":"low"})).await["result"]["isError"], true);
+        assert_eq!(f.posts.lock().unwrap().len(), 2);
     }
 
     #[tokio::test]
@@ -829,12 +1131,12 @@ mod tests {
             assert!(e.contains(why), "{path}: {e}");
         }
         // A project inside a hidden credential directory is still refused.
-        let inner = McpContext { home: c.home.clone(), cwd: user.clone(), user_home: Some(user.clone()) };
+        let inner = McpContext { home: c.home.clone(), cwd: user.clone(), user_home: Some(user.clone()), remote_transport: None, approval_timing: None };
         let e = call_tool(&inner, "parole_read_masked", &json!({"path": ".aws/credentials"}))
             .await
             .unwrap_err();
         assert!(e.contains("credential store"), "{e}");
-        let inner = McpContext { home: c.home.clone(), cwd: c.home.clone(), user_home: Some(user) };
+        let inner = McpContext { home: c.home.clone(), cwd: c.home.clone(), user_home: Some(user), remote_transport: None, approval_timing: None };
         let e = call_tool(&inner, "parole_read_masked", &json!({"path": "vault/master.key"}))
             .await
             .unwrap_err();

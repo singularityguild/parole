@@ -42,6 +42,13 @@ pub async fn run_mcp_stdio_firewall(
     ));
     let leases = Arc::new(LeaseManager::new());
     let touchid = Arc::new(TouchIdGate::new(TouchIdMode::from_env()).with_home(home));
+    {
+        let h = home.to_path_buf();
+        touchid.set_audit_sink(Arc::new(move |ev| {
+            let h = h.clone();
+            tokio::spawn(async move { crate::mcp_serve::record_events(&h, vec![ev]).await });
+        }));
+    }
 
     let prepared = crate::launch::prepare_child(
         home,

@@ -13,6 +13,7 @@ pub mod policy;
 pub mod pq;
 pub mod pqc;
 pub mod proxy;
+pub mod remote_approver;
 pub mod sandbox;
 #[cfg(unix)]
 pub mod sandbox_linux;
