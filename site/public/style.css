@@ -141,8 +141,6 @@ h2 { font-size: clamp(36px, 5vw, 58px); line-height: 1.02; letter-spacing: -0.01
 .pq-band strong::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--glow); box-shadow: 0 0 0 4px rgba(217,191,255,.18); }
 .film { margin: 56px 0 0; padding-bottom: 72px; }
 .film video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 18px; background: #0a071d; border: 1px solid var(--night-line); box-shadow: 0 30px 80px rgba(0,0,0,.45), 0 0 0 1px rgba(217,191,255,.06); }
-.film figcaption { margin-top: 14px; font-size: 14px; color: var(--night-muted); text-align: center; }
-.film figcaption a { color: var(--glow); }
 .pq-band a { color: var(--night-ink); }
 
 /* The live log */
