@@ -12,7 +12,17 @@ from array import array
 
 SR = 44100
 SCALE = 2.0
-DUR = 60.0
+DUR = 66.0
+# The async-approval scene is spliced in at story 17.6 (see INS in video.js): score times written
+# before it shift by INS when they fall after the splice, unless NEW[0] is set while writing.
+INS_AT, INS = 17.6, 3.0
+NEW = [False]
+KICKS = []  # real start times, for the sidechain
+
+
+def later(t):
+    return t if NEW[0] or t < INS_AT else t + INS
+
 N = int(SR * DUR)
 TAU = 2 * math.pi
 rnd = random.Random(7)
@@ -27,7 +37,7 @@ def hz(midi):
 
 
 def put(bus, t, sig, gain=1.0, pan=0.0, rev=0.0):
-    i0 = int(t * SCALE * SR)
+    i0 = int(later(t) * SCALE * SR)
     gl, gr = gain * math.cos((pan + 1) * math.pi / 4) * 1.414, gain * math.sin((pan + 1) * math.pi / 4) * 1.414
     L, R = bus
     for k, v in enumerate(sig):
@@ -98,6 +108,7 @@ def mul(a, b):
 
 # ---------------- instruments ----------------
 def kick(t, gain=1.0):
+    KICKS.append(later(t) * SCALE)
     n = int(0.45 * SR)
     ph, out = 0.0, []
     for k in range(n):
@@ -287,6 +298,16 @@ bell(16.1, 76, 0.18)
 bell(16.1, 81, 0.12, -0.3)
 bell(16.18, 88, 0.08, 0.4)
 groove(16.1, 17.6)
+# --- spliced scene, written in its own story time (17.6-20.6): agent keeps working, you approve later
+NEW[0] = True
+groove(17.6, 20.6)
+for k, tt in enumerate([17.95, 18.35, 18.6, 18.85]):
+    bell(tt, [76, 79, 81, 83][k], 0.06, 0.3 * (-1) ** k)  # each finished step
+bell(19.35, 81, 0.16)
+bell(19.35, 88, 0.10, 0.4)                      # approved
+pad(19.85, [69, 73, 76], 0.5, gain=0.06, cutoff=5000, a=0.005, rel=0.4)  # retry: 200 OK
+zap(19.85, 400, 2400, 0.25, 0.05)
+NEW[0] = False
 # harvest now, decrypt later: dark, wrong-sounding, then build
 boom(17.6, 0.7)
 zap(17.6, 1400, 50, 0.7, 0.07)
@@ -327,9 +348,8 @@ bell(28.3, 88, 0.08, 0.4)
 # ---------------- mix ----------------
 # kick sidechain on the synth bus
 duck = array("d", [1.0]) * N
-for tr in [BPM_T0 * SCALE + x * BEAT_R for x in range(int((DUR - BPM_T0 * SCALE) / BEAT_R) + 1)]:
-    t = tr / SCALE
-    if 6.6 <= t < 14.1 or 16.1 <= t < 17.6 or 20.1 <= t < 26.1:
+for tr in KICKS:
+    if tr >= BPM_T0 * SCALE:
         i0 = int(tr * SR)
         for k in range(int(0.3 * SR)):
             if i0 + k < N:

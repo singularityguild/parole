@@ -3,7 +3,7 @@
 // through it frame by frame. Open index.html?play to watch in real time, ?t=12.5 for one frame.
 // Times in the scenes are story times; the real time is twice that (see SLOW). Music: 120 BPM from 13.2 s.
 
-const W = 1920, H = 1080, DUR = 60;
+const W = 1920, H = 1080, DUR = 66;
 const cv = document.getElementById("c");
 const ctx = cv.getContext("2d");
 
@@ -520,6 +520,67 @@ function sceneApprove(t) {
   caption(t, 16.1, 17.6, [[["Touch ID, FIDO2 or TOTP, ", ""], ["per severity.", "i"]]], 175, 70);
 }
 
+// 17.6-20.6 (spliced in): you're away, the agent keeps working, the retry goes through
+function sceneAway(t) {
+  if (t < 17.5 || t > 20.7) return;
+  const out = 1 - seg(t, 20.25, 20.6);
+  const inA = eOut(seg(t, 17.6, 17.95));
+  const APPROVE = 19.35, RETRY = 19.85;
+  ctx.save(); ctx.globalAlpha = out;
+  // the agent's transcript
+  const x = 150, y = 300 + (1 - inA) * 40, w = 1040, h = 560;
+  ctx.save(); ctx.globalAlpha *= inA;
+  glowOn("rgba(0,0,0,.6)", 50); ctx.fillStyle = "rgba(14,10,36,0.93)"; rr(x, y, w, h, 20); ctx.fill(); glowOff();
+  ctx.strokeStyle = C.line; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = "rgba(255,255,255,0.04)"; rr(x, y, w, 52, [20, 20, 0, 0]); ctx.fill();
+  [["#ff5f57", 0], ["#febc2e", 1], ["#28c840", 2]].forEach(([c, i]) => { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x + 30 + i * 26, y + 26, 8, 0, 6.283); ctx.fill(); });
+  text("~/projects/acme — parole claude", x + w / 2, y + 34, `400 20px ${MONO}`, C.faint, "center");
+  const L = [
+    [17.7, "● Bash(curl -X POST api.stripe.com/v1/refunds …)", C.glow],
+    [17.95, "  423 · approval pending · id 7f3a9c0e21", C.touch],
+    [18.1, "  → carry on, retry later", C.muted],
+    [18.35, "● Edit(src/billing/refunds.ts)        ✓", C.ink],
+    [18.6, "● Bash(npm test)        ✓ 48 passed", C.ink],
+    [18.85, "● Write(docs/refunds.md)        ✓", C.ink],
+    [RETRY, "● Retry: POST /v1/refunds  →  200 OK", C.allow],
+  ];
+  L.forEach(([t0, s, col], i) => {
+    const a = seg(t, t0, t0 + 0.12);
+    if (a <= 0) return;
+    const ly = y + 110 + i * 62;
+    ctx.save(); ctx.globalAlpha *= a;
+    if (i === 6) { glowOn(C.allow, 18); }
+    text(s, x + 34 + (1 - a) * -20, ly, `400 27px ${MONO}`, col); glowOff();
+    ctx.restore();
+  });
+  ctx.restore();
+  // the waiting approval, on your Mac
+  const nA = eOut(seg(t, 17.95, 18.3));
+  const nx = 1260, ny = 360 + (1 - nA) * 40, nw = 520, nh = 300;
+  const approved = t > APPROVE;
+  ctx.save(); ctx.globalAlpha *= nA;
+  const col = approved ? C.allow : C.touch;
+  glowOn(hexA(col, 0.5), 50); ctx.fillStyle = "rgba(30,24,64,0.96)"; rr(nx, ny, nw, nh, 28); ctx.fill(); glowOff();
+  ctx.strokeStyle = hexA(col, 0.45); ctx.lineWidth = 2; ctx.stroke();
+  mark(nx + 62, ny + 62, 2.1, 1);
+  text("Parole", nx + 100, ny + 73, `700 28px ${SANS}`, C.ink);
+  text(approved ? "approved" : "waiting for you", nx + nw - 36, ny + 73, `500 22px ${MONO}`, col, "right");
+  text("Refund $4,200.00", nx + 40, ny + 160, `400 56px ${SERIF}`, C.ink);
+  text("held for the agent's retry · 30 min", nx + 40, ny + 210, `400 21px ${MONO}`, C.muted);
+  if (!approved) {
+    // a clock ticking while you're away
+    const cx = nx + nw - 70, cy = ny + 245, a = t * 3.2;
+    ctx.strokeStyle = C.touch; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(cx, cy, 20, 0, 6.283); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.sin(a) * 13, cy - Math.cos(a) * 13); ctx.stroke();
+  } else {
+    checkBadge(nx + nw - 70, ny + 245, 24, eBack(seg(t, APPROVE, APPROVE + 0.2)));
+  }
+  ctx.restore();
+  ctx.restore();
+  caption(t, 17.7, 19.3, [[["Not at your desk? Your agent ", ""], ["doesn't wait.", "i"]]]);
+  caption(t, 19.3, 20.6, [[["Approve when you're back. ", ""], ["The retry just works.", "i"]]], 175, 72);
+}
+
 // 17.6-22.7: harvest now, decrypt later
 function lattice(t, a) {
   if (a <= 0) return;
@@ -652,9 +713,16 @@ function sceneEnd(t) {
 // The story runs at half speed so the 60 s cut has time to read; S(x) maps a story time
 // to the real time it lands on. Impacts (shake, glitch, flash, warp) and the ambient background
 // run on real time T so they stay snappy.
-const SLOW = 2, S = (x) => x * SLOW;
+const SLOW = 2;
+// The async-approval scene is spliced in at story 17.6 for INS story seconds; scene times after it
+// are written as before and shifted here. S() maps those times to real time.
+const INS_AT = 17.6, INS = 3.0;
+const later = (x) => (x < INS_AT ? x : x + INS);
+const S = (x) => later(x) * SLOW;
 function renderFrame(T) {
   const t = T / SLOW;
+  // story time for the scenes written before the splice (held still while the new scene plays)
+  const tl = t < INS_AT ? t : t < INS_AT + INS ? INS_AT : t - INS;
   const frame = Math.round(T * 30);
   ctx.save();
   ctx.clearRect(0, 0, W, H);
@@ -663,7 +731,7 @@ function renderFrame(T) {
   const zoom = 1 + 0.025 * Math.sin(T * 0.12);
   ctx.translate(W / 2 + (hash(frame) - 0.5) * sh, H / 2 + (hash(frame + 99) - 0.5) * sh); ctx.scale(zoom, zoom); ctx.translate(-W / 2, -H / 2);
 
-  const bright = 0.4 + 0.6 * seg(t, 26.5, 27.2) + 0.25 * Math.max(0, 1 - Math.abs(t - 5.7));
+  const bright = 0.4 + 0.6 * seg(tl, 26.5, 27.2) + 0.25 * Math.max(0, 1 - Math.abs(t - 5.7));
   background(T * 0.6, bright);
   const pk = (x, w) => Math.max(0, 1 - Math.abs(T - S(x)) / w);
   stars(T * 0.7, pk(5.15, 0.45) + pk(26.55, 0.4));
@@ -673,14 +741,15 @@ function renderFrame(T) {
   sceneProxy(t);
   sceneL7(t);
   sceneApprove(t);
-  sceneQuantum(t);
-  sceneCompare(t);
-  sceneEnd(t);
-  brandCorner(t);
+  sceneAway(t);
+  sceneQuantum(tl);
+  sceneCompare(tl);
+  sceneEnd(tl);
+  brandCorner(tl);
   ctx.restore();
 
   glitch(T, pk(5.05, 0.25) + 0.7 * pk(11.62, 0.12) + 0.8 * pk(17.62, 0.18) + pk(26.5, 0.18), frame);
-  flash(T, S(5.6), 0.4); flash(T, S(16.1), 0.35, "#f6e3b0", 0.35); flash(T, S(26.6), 0.5);
+  flash(T, S(5.6), 0.4); flash(T, S(16.1), 0.35, "#f6e3b0", 0.35); flash(T, SLOW * 19.35, 0.3, "#bff0d4", 0.25); flash(T, S(26.6), 0.5);
   post(T, frame);
   const fi = 1 - seg(T, 0, 0.6);
   if (fi > 0) { ctx.fillStyle = `rgba(0,0,0,${fi})`; ctx.fillRect(0, 0, W, H); }
@@ -693,5 +762,5 @@ document.fonts.ready.then(() => {
   const q = new URLSearchParams(location.search);
   if (q.has("t")) renderFrame(parseFloat(q.get("t")));
   else if (q.has("play")) { const t0 = performance.now(); const loop = () => { const t = ((performance.now() - t0) / 1000) % DUR; renderFrame(t); requestAnimationFrame(loop); }; loop(); }
-  else renderFrame(57);
+  else renderFrame(63);
 });
