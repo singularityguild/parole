@@ -3,7 +3,7 @@
 **Last updated:** 7 December 2026
 **Local paths:** Mac mini `~/code/singularityguild/parole` (builds and signs releases), MacBook `~/code/parole`
 **Git remote:** `https://github.com/singularityguild/parole.git` (still **private**)
-**`crates.io`:** `parole` and `parole-core` `0.2.0` published 4 December 2026.
+**`crates.io`:** `parole` and `parole-core` `0.3.0` published 7 December 2026 (0.2.0 on 4 December).
 **Price:** Parole for Mac is \$19.99 one-time (confirmed 6 December 2026).
 
 ---

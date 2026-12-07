@@ -1222,7 +1222,7 @@ dependencies = [
 
 [[package]]
 name = "keyheist-paroled"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1503,7 +1503,7 @@ dependencies = [
 
 [[package]]
 name = "parole"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1541,7 +1541,7 @@ dependencies = [
 
 [[package]]
 name = "parole-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
