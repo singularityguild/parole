@@ -484,7 +484,11 @@ pub fn generate_macos_seatbelt_profile_with(
 (deny appleevent-send)
 (deny mach-lookup (global-name "com.apple.coreservices.appleevents"))
 
-;; 4. No direct outbound IP sockets: only paroled's proxy
+;; 4. No raw USB HID: the agent cannot talk to a security key (or read keyboards) directly.
+;;    Approval keys are driven by paroled only.
+(deny iokit-open (iokit-user-client-class "IOHIDLibUserClient"))
+
+;; 5. No direct outbound IP sockets: only paroled's proxy
 (deny network-outbound (remote ip "*:*"))
 {localhost_rule}
 "#

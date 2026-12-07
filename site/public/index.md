@@ -53,7 +53,7 @@ From each project's public documentation, 4 December 2026.
 - Encrypted vault and fake keys
 - macOS sandbox for any agent
 - Proxy rules, AWS re-signing, MCP guard
-- Approval prompts for risky calls (Touch ID, Apple Watch or your Mac password)
+- Approval prompts for risky calls (Touch ID, Apple Watch or your Mac password), with a security key or authenticator code for high and critical actions if you want
 - `parole watch` in the terminal, signed audit log
 
 **Parole for Mac: $19.99 once.** A menu-bar app on top of the CLI. Buy at https://parole.sh/#pricing

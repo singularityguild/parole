@@ -51,6 +51,10 @@ pub struct ParolePolicyConfig {
     pub responses: ResponsePolicy,
     /// Escalate risky calls to Touch ID after the agent read untrusted content. Global only.
     pub taint: TaintPolicy,
+    /// What an approval needs at each severity (`[approval]`): Touch ID/password, a security
+    /// key, an authenticator code, or several. A project policy may only add requirements.
+    #[serde(default, skip_serializing_if = "crate::approval::ApprovalPolicy::is_default")]
+    pub approval: crate::approval::ApprovalPolicy,
 }
 
 /// `[tls]` in `parole.toml`.
@@ -373,6 +377,7 @@ impl Default for ParolePolicyConfig {
             alerts: AlertPolicy::default(),
             responses: ResponsePolicy::default(),
             taint: TaintPolicy::default(),
+            approval: crate::approval::ApprovalPolicy::default(),
         }
     }
 }
@@ -406,6 +411,9 @@ impl ParolePolicyConfig {
                         proj_cfg.alerts = global_cfg.alerts.clone();
                         proj_cfg.responses = global_cfg.responses.clone();
                         proj_cfg.taint = global_cfg.taint.clone();
+                        // Approval requirements: a project may add factors or raise a scope's
+                        // severity, never remove or lower.
+                        proj_cfg.approval = global_cfg.approval.merged_with_project(&proj_cfg.approval);
                         // Protected paths: a project may add, never remove.
                         let mut protect = global_cfg.sandbox.protect_paths.clone();
                         for p in &proj_cfg.sandbox.protect_paths {

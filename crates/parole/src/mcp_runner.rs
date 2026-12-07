@@ -41,7 +41,7 @@ pub async fn run_mcp_stdio_firewall(
         },
     ));
     let leases = Arc::new(LeaseManager::new());
-    let touchid = Arc::new(TouchIdGate::new(TouchIdMode::from_env()));
+    let touchid = Arc::new(TouchIdGate::new(TouchIdMode::from_env()).with_home(home));
 
     let prepared = crate::launch::prepare_child(
         home,
@@ -195,7 +195,9 @@ pub async fn run_mcp_stdio_firewall(
                             reason,
                         } => {
                             if check_or_record_mcp_lease(&leases, &scope_key).is_none() {
-                                match touchid.prompt(&human_prompt, policy.lease_ttl_secs).await {
+                                match touchid
+                                    .prompt(&scope_key, &human_prompt, policy.lease_ttl_secs, &policy.approval)
+                                    .await {
                                     TouchIdOutcome::Approved => {
                                         let _ = leases.grant(
                                             scope_key,

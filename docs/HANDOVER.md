@@ -109,6 +109,13 @@ Last full run 7 December 2026 on the Mac mini (macOS 27.2.1, `rustc 1.100.1`), b
 - Taint: MCP handshake/listing calls (including 2026-07-28 `server/discover`, `subscriptions/listen`), JSON-RPC error replies, GET 405 and Claude Code's Datadog log upload no longer taint. Without this every Claude Code session with remote MCP connectors was tainted at startup.
 - `--native-mask` warns; `parole doctor` flags mask mode when on; docs and the site recommend Claude Code's sandbox without mask mode.
 
+### Branch `approval-tiers` (7 December 2026, for 0.4, not the first notarised release)
+
+- Approval levels (`[approval]`, `crates/parole-core/src/approval.rs`, `docs/approvals.md`): each gated scope is low/medium/high/critical; each level needs `local`, `security_key`, `totp`, `none` or several. Default is `local` everywhere (no behaviour change).
+- FIDO2 keys via `ctap-hid-fido2` (USB HID, no PIN), verified in `paroled` with `ring`; TOTP (RFC 6238) through an `osascript` dialog. `parole approval status|add-key|remove-key|totp-setup|totp-remove|test`; doctor check `approval_levels`.
+- Seatbelt denies `IOHIDLibUserClient` (no raw HID from the agent).
+- `cargo test --release`: 206 passed; attack suite 62/62; app builds. **Not yet tried with a real security key** (none on the mini).
+
 ---
 
 ## 3. Known Limitations & Honest Non-Goals (See `THREAT_MODEL.md`)

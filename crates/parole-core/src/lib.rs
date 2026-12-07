@@ -1,4 +1,5 @@
 pub mod agents;
+pub mod approval;
 pub mod alerts;
 pub mod audit;
 pub mod events;

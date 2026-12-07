@@ -167,6 +167,57 @@ pub fn approval_check(m: parole_core::touchid::ApprovalMethod) -> DoctorCheck {
     check("approval", status, summary, fix)
 }
 
+/// `approval_levels`: does every factor `[approval]` asks for exist? A missing one refuses every
+/// action at that level.
+pub fn approval_levels_check(
+    p: &parole_core::approval::ApprovalPolicy,
+    store: &parole_core::approval::FactorStore,
+) -> DoctorCheck {
+    use parole_core::approval::{Factor, Severity};
+    use CheckStatus::*;
+    let missing = p.missing_factors(store);
+    if !missing.is_empty() {
+        let list: Vec<String> = missing
+            .iter()
+            .map(|(s, f)| format!("{} needs a {}", s.as_str(), f.describe()))
+            .collect();
+        let fix = if missing.iter().any(|(_, f)| *f == Factor::SecurityKey) {
+            "parole approval add-key"
+        } else {
+            "parole approval totp-setup"
+        };
+        return check(
+            "approval_levels",
+            Warn,
+            format!(
+                "{} but none is enrolled: those actions are refused",
+                list.join("; ")
+            ),
+            Some(fix),
+        );
+    }
+    let strong: Vec<String> = Severity::ALL
+        .iter()
+        .filter(|s| {
+            let r = p.requirement(**s);
+            r.needs(Factor::SecurityKey) || r.needs(Factor::Totp)
+        })
+        .map(|s| format!("{}: {}", s.as_str(), p.requirement(*s).describe()))
+        .collect();
+    if strong.is_empty() {
+        check(
+            "approval_levels",
+            Info,
+            "every approval level uses Touch ID / Apple Watch / password; a security key can guard \
+             high and critical actions"
+                .into(),
+            Some("parole approval add-key"),
+        )
+    } else {
+        check("approval_levels", Pass, strong.join("; "), None)
+    }
+}
+
 /// `claude_mask`: is Claude Code's `sandbox.credentials` mask mode on? Never affects the grade.
 pub fn claude_mask_check(st: &crate::claude_mask::MaskStatus) -> DoctorCheck {
     use CheckStatus::*;
@@ -523,6 +574,13 @@ pub async fn run_doctor(home: &Path, opts: &DoctorOptions) -> DoctorReport {
 
     // 4b. How approval prompts are answered on this machine (informational).
     checks.push(approval_check(parole_core::touchid::ApprovalMethod::detect()));
+    {
+        let proj = opts.cwd.join("parole.toml");
+        let pol = ParolePolicyConfig::load_merged(home, proj.is_file().then_some(proj.as_path()));
+        if let Ok(store) = parole_core::approval::FactorStore::load(home) {
+            checks.push(approval_levels_check(&pol.approval, &store));
+        }
+    }
 
     // 5. Sandbox
     let (sb_ok, sb_desc) = sandbox_available();
@@ -871,6 +929,28 @@ mod tests {
             assert_eq!(r.grade, Grade::Unsafe);
         }
         assert!(!home.join("vault").exists(), "doctor must not create a vault");
+    }
+
+    #[test]
+    fn approval_levels_flag_missing_factors() {
+        use parole_core::approval::*;
+        let mut p = ApprovalPolicy::default();
+        let store = FactorStore::default();
+        assert_eq!(approval_levels_check(&p, &store).status, CheckStatus::Info);
+        p.high = Requirement::new(vec![Factor::SecurityKey]);
+        let c = approval_levels_check(&p, &store);
+        assert_eq!(c.status, CheckStatus::Warn);
+        assert!(c.summary.contains("high needs a security key"), "{}", c.summary);
+        let mut store = FactorStore::default();
+        store.security_keys.push(SecurityKeyRecord {
+            name: "k".into(),
+            credential_id: "AA==".into(),
+            alg: KeyAlg::Es256,
+            public_key: "AA==".into(),
+            sign_count: 0,
+            added_at: chrono::Utc::now(),
+        });
+        assert_eq!(approval_levels_check(&p, &store).status, CheckStatus::Pass);
     }
 
     #[test]
