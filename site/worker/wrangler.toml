@@ -11,7 +11,7 @@ routes = [
 directory = "../public"
 binding = "ASSETS"
 # Requests the Worker sees first: to count them, and to send AI readers the Markdown twin (src/stats.ts).
-run_worker_first = ["/", "/index.html", "/terms", "/terms.html", "/index.md", "/terms.md", "/quantum", "/quantum.html", "/quantum.md", "/quantum.json", "/vs-claude-code", "/vs-claude-code.html", "/vs-claude-code.md", "/llms.txt", "/robots.txt", "/sitemap.xml", "/download/*"]
+run_worker_first = ["/", "/index.html", "/terms", "/terms.html", "/index.md", "/terms.md", "/quantum", "/quantum.html", "/quantum.md", "/quantum.json", "/vs-claude-code", "/vs-claude-code.html", "/vs-claude-code.md", "/llms.txt", "/robots.txt", "/sitemap.xml", "/download/*", "/approve", "/approve/*"]
 
 # Daily counters: page views, Buy clicks, downloads, sales. Read them with ./stats.sh.
 [[d1_databases]]
@@ -19,6 +19,22 @@ binding = "STATS"
 database_name = "parole-stats"
 database_id = "db4bd55a-0997-4a15-b6a5-46b209b88f90"
 migrations_dir = "migrations"
+
+# Approve from your phone (src/approve.ts): limits per IP and per pairing, per minute. namespace_id is any
+# number unique within the account; nothing to create beforehand.
+[[ratelimits]]
+name = "APPROVE_RATE"
+namespace_id = "4201"
+simple = { limit = 120, period = 60 }
+
+[[ratelimits]]
+name = "APPROVE_PAIR_RATE"
+namespace_id = "4202"
+simple = { limit = 10, period = 60 }
+
+# Hourly: delete expired phone-approval pairings and requests.
+[triggers]
+crons = ["23 * * * *"]
 
 # Keep the Worker's own console.log/console.error lines (e.g. a failed licence email).
 # Per-request invocation logs stay off: their URLs include Stripe session ids.
@@ -34,6 +50,11 @@ invocation_logs = false
 # - PAROLE_VENDOR_PRIVATE_KEY_1 and _2  (first and second half of private_key_b64url: the whole key is over
 #   Cloudflare's 5.1 kB secret limit; the Worker joins them)
 # Optional secrets / vars:
+# - VAPID_SUBJECT              (contact for push services; default mailto:support@parole.sh)
+# - VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY  (Web Push for "approve from your phone": the P-256 public key as
+#   an uncompressed point and the private scalar d, both base64url; `npx web-push generate-vapid-keys` prints
+#   exactly these two). Without them the relay works but sends no notifications. Before the first deploy with
+#   phone approvals: `npx wrangler d1 migrations apply parole-stats --remote` (adds the approve_* tables).
 # - RESEND_API_KEY             (re_... for backup email delivery)
 # - DMG_DOWNLOAD_URL           (GitHub Releases or Cloudflare R2 URL for Parole-macOS-arm64.dmg)
 

@@ -423,6 +423,50 @@ impl VaultStore {
         let payload = self.load_payload()?;
         Ok(payload.secrets.get(name).cloned())
     }
+
+    fn blob_file(&self, name: &str) -> Result<PathBuf> {
+        if name.is_empty() || name.len() > 64 || !name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+            return Err(anyhow!("invalid vault blob name"));
+        }
+        Ok(self.vault_dir.join(format!("{}.enc", name)))
+    }
+
+    /// Stores private bytes that are not a secret for agents (no phantom, never injected), sealed
+    /// with the vault keys in `vault/<name>.enc`. Used for the phone-approver pairing.
+    pub fn seal_blob(&self, name: &str, data: &[u8]) -> Result<()> {
+        let path = self.blob_file(name)?;
+        let aad = format!("parole.vault.blob.v1/{}", name);
+        let env = self.cnsa_keyring.seal(data, aad.as_bytes())?;
+        let tmp = path.with_extension("enc.tmp");
+        fs::write(&tmp, serde_json::to_string_pretty(&env)?)?;
+        #[cfg(unix)]
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
+        fs::rename(&tmp, &path)?;
+        Ok(())
+    }
+
+    /// Reads a blob written by [`Self::seal_blob`]. `None` when there is none.
+    pub fn open_blob(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        let path = self.blob_file(name)?;
+        let raw = match fs::read_to_string(&path) {
+            Ok(r) => r,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let env: Cnsa2EncryptedEnvelope = serde_json::from_str(&raw).context("corrupted vault blob")?;
+        let aad = format!("parole.vault.blob.v1/{}", name);
+        Ok(Some(self.cnsa_keyring.open(&env, aad.as_bytes())?))
+    }
+
+    /// Deletes a blob. `false` when there was none.
+    pub fn remove_blob(&self, name: &str) -> Result<bool> {
+        let path = self.blob_file(name)?;
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e.into()),
+        }
+    }
 }
 
 pub fn detect_provider(name: &str, value: &str) -> ProviderKind {

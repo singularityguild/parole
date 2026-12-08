@@ -1,7 +1,8 @@
 import { ml_dsa87 } from "@noble/post-quantum/ml-dsa.js";
 import { aiAgent, assetEvents, bump, isProbablyBot, markdownTwin, wantsMarkdown } from "./stats";
+import { APPROVE_PAGE_HEADERS, ApproveEnv, cleanup as cleanupApprovals, handleApprove } from "./approve";
 
-export interface Env {
+export interface Env extends ApproveEnv {
   ASSETS: Fetcher;
   STRIPE_SECRET_KEY: string;
   STRIPE_WEBHOOK_SECRET: string;
@@ -39,6 +40,18 @@ export default {
       env = { ...env, PAROLE_VENDOR_PRIVATE_KEY: env.PAROLE_VENDOR_PRIVATE_KEY_1.trim() + env.PAROLE_VENDOR_PRIVATE_KEY_2.trim() };
     }
     const url = new URL(request.url);
+
+    // Approve from your phone: an untrusted relay for sealed requests (src/approve.ts).
+    if (url.pathname.startsWith("/api/approve/")) {
+      return handleApprove(request, url, env, ctx);
+    }
+    // The phone page and its service worker: strict CSP, no referrer, not counted.
+    if (url.pathname === "/approve" || url.pathname.startsWith("/approve/")) {
+      const page = await env.ASSETS.fetch(request);
+      const h = new Headers(page.headers);
+      for (const [k, v] of Object.entries({ ...SECURITY_HEADERS, ...APPROVE_PAGE_HEADERS })) h.set(k, v);
+      return new Response(page.body, { status: page.status, statusText: page.statusText, headers: h });
+    }
 
     // Works at domain root (`https://parole.sh/api/checkout`) OR mounted under a subpath
     // (`https://example.com/parole/api/checkout` or `https://parole.example.org/api/checkout`).
@@ -107,6 +120,11 @@ export default {
       return withSecurityHeaders(new Response(assetResp.body, { status: 200, headers: h }));
     }
     return withSecurityHeaders(assetResp);
+  },
+
+  // Hourly ([triggers] in wrangler.toml): delete expired phone-approval pairings and requests.
+  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(cleanupApprovals(env.STATS));
   },
 };
 

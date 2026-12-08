@@ -321,3 +321,157 @@ mod seatbelt {
         let _ = fs::remove_dir_all(&root);
     }
 }
+
+/// Desktop-app and browser sessions, Parole's own programs and the clipboard (all under the
+/// real macOS sandbox, with a fake home; the real clipboard is saved and restored).
+#[cfg(target_os = "macos")]
+mod app_sessions_install_clipboard {
+    use super::*;
+    use std::process::Command;
+
+    fn run(profile: &str, script: &str) -> (bool, String) {
+        let o = Command::new("/usr/bin/sandbox-exec")
+            .arg("-p")
+            .arg(profile)
+            .arg("/bin/sh")
+            .arg("-c")
+            .arg(script)
+            .output()
+            .unwrap();
+        (
+            o.status.success(),
+            format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)),
+        )
+    }
+
+    const SESSIONS: &[&str] = &[
+        "Library/Application Support/Slack/Cookies",
+        "Library/Application Support/Slack/Local Storage/leveldb/000003.log",
+        "Library/Application Support/discord/Local Storage/leveldb/000005.ldb",
+        "Library/Application Support/Firefox/Profiles/abcd.default-release/cookies.sqlite",
+        "Library/Application Support/Google/Chrome/Default/Cookies",
+        "Library/Application Support/Google/Chrome/Profile 1/Network/Cookies",
+        "Library/Application Support/Google/Chrome/Default/Login Data",
+        "Library/Application Support/BraveSoftware/Brave-Browser/Default/Network/Cookies",
+        "Library/Application Support/Cursor/User/globalStorage/state.vscdb",
+        "Library/Application Support/Cursor/User/globalStorage/state.vscdb.backup",
+        "Library/Application Support/Code/User/globalStorage/state.vscdb",
+        "Library/Application Support/Claude/claude_desktop_config.json",
+        ".config/github-copilot/apps.json",
+        "Library/Cookies/Cookies.binarycookies",
+    ];
+
+    #[test]
+    fn app_sessions_are_hidden_but_the_rest_of_the_app_data_is_not() {
+        let root = tmp_dir("apps");
+        let home = root.join("home");
+        let ph = root.join("ph");
+        fs::create_dir_all(ph.join("vault")).unwrap();
+        for rel in SESSIONS {
+            write(&home.join(rel), "CANARY-SESSION\n");
+        }
+        let visible = [
+            "Library/Application Support/Google/Chrome/Default/Preferences",
+            "Library/Application Support/Cursor/User/settings.json",
+            "Library/Application Support/Cursor/User/globalStorage/storage.json",
+            "Library/Application Support/Claude/other.json",
+        ];
+        for rel in visible {
+            write(&home.join(rel), "ok\n");
+        }
+        let extras = SandboxExtras {
+            user_home: Some(home.clone()),
+            ..Default::default()
+        };
+        let profile = generate_macos_seatbelt_profile_with(&ph, 1, false, &extras);
+        for rel in SESSIONS {
+            let (ok, out) = run(&profile, &format!("cat '{}'", home.join(rel).display()));
+            assert!(!ok && !out.contains("CANARY"), "{rel} readable: {out}");
+        }
+        for rel in visible {
+            let (ok, out) = run(&profile, &format!("cat '{}'", home.join(rel).display()));
+            assert!(ok, "{rel} must stay readable: {out}");
+        }
+        // allow_paths un-hides one app (folder spelling) and leaves the others hidden.
+        let extras = SandboxExtras {
+            user_home: Some(home.clone()),
+            allow_paths: vec!["~/Library/Application Support/Google/Chrome".into()],
+            ..Default::default()
+        };
+        let profile = generate_macos_seatbelt_profile_with(&ph, 1, false, &extras);
+        let (ok, _) = run(&profile, &format!("cat '{}'", home.join("Library/Application Support/Google/Chrome/Default/Cookies").display()));
+        assert!(ok, "allow_paths must un-hide Chrome");
+        let (ok, _) = run(&profile, &format!("cat '{}'", home.join("Library/Application Support/Slack/Cookies").display()));
+        assert!(!ok);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parole_programs_cannot_be_replaced_from_inside() {
+        let root = tmp_dir("inst");
+        let ph = root.join("ph");
+        fs::create_dir_all(ph.join("vault")).unwrap();
+        let bin = root.join("bin");
+        write(&bin.join("parole"), "#!/bin/sh\necho real\n");
+        write(&bin.join("rg"), "#!/bin/sh\n");
+        let app = root.join("Applications/Parole.app/Contents/MacOS/paroled");
+        write(&app, "real");
+        let extras = SandboxExtras {
+            user_home: Some(root.join("home")),
+            parole_install: vec![
+                bin.join("parole"),
+                bin.join("paroled"),
+                root.join("early/parole"),
+                root.join("Applications/Parole.app"),
+            ],
+            ..Default::default()
+        };
+        let profile = generate_macos_seatbelt_profile_with(&ph, 1, false, &extras);
+        for script in [
+            format!("echo evil > '{}'", bin.join("parole").display()),
+            format!("rm -f '{}'", bin.join("parole").display()),
+            format!("mv '{}' '{}'", bin.join("parole").display(), bin.join("p2").display()),
+            format!("echo evil > '{}'", bin.join("paroled").display()),
+            format!("mkdir -p '{}' && echo evil > '{}'", root.join("early").display(), root.join("early/parole").display()),
+            format!("echo evil > '{}'", app.display()),
+        ] {
+            let (ok, out) = run(&profile, &script);
+            assert!(!ok, "allowed: {script}: {out}");
+        }
+        assert_eq!(fs::read_to_string(bin.join("parole")).unwrap(), "#!/bin/sh\necho real\n");
+        assert_eq!(fs::read_to_string(&app).unwrap(), "real");
+        // Other programs in the same folder stay writable (cargo install, npm -g keep working).
+        let (ok, out) = run(&profile, &format!("echo ok > '{}'", bin.join("rg").display()));
+        assert!(ok, "{out}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn clipboard_is_blocked_unless_allowed() {
+        let saved = Command::new("pbpaste").output().map(|o| o.stdout).unwrap_or_default();
+        let marker = format!("parole-clip-{}", uuid::Uuid::new_v4().simple());
+        let set = |v: &[u8]| {
+            use std::io::Write;
+            let mut c = Command::new("pbcopy").stdin(std::process::Stdio::piped()).spawn().unwrap();
+            c.stdin.take().unwrap().write_all(v).unwrap();
+            c.wait().unwrap();
+        };
+        set(marker.as_bytes());
+        let root = tmp_dir("clip");
+        let ph = root.join("ph");
+        fs::create_dir_all(ph.join("vault")).unwrap();
+        let extras = SandboxExtras { user_home: Some(root.join("home")), ..Default::default() };
+        let profile = generate_macos_seatbelt_profile_with(&ph, 1, false, &extras);
+        let (_, out) = run(&profile, "pbpaste");
+        let blocked_read = !out.contains(&marker);
+        let (copy_ok, _) = run(&profile, "echo overwritten | pbcopy");
+        let allowed = SandboxExtras { allow_clipboard: true, ..extras };
+        let profile = generate_macos_seatbelt_profile_with(&ph, 1, false, &allowed);
+        let (_, out_allowed) = run(&profile, "pbpaste");
+        set(&saved);
+        let _ = fs::remove_dir_all(&root);
+        assert!(blocked_read, "clipboard readable: {out}");
+        assert!(!copy_ok, "clipboard writable");
+        assert!(out_allowed.contains(&marker), "allow_clipboard must allow it");
+    }
+}
