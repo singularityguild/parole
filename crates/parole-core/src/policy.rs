@@ -29,6 +29,12 @@ pub struct ParolePolicyConfig {
     /// Real-looking secrets Parole does not manage, in messages sent to chat, email and
     /// GitHub issue/PR/comment APIs.
     pub outbound: OutboundPolicy,
+    /// Real-looking secrets Parole does not manage, in requests to AI model APIs (the agent's
+    /// own conversation). Global only.
+    pub model: ModelPolicy,
+    /// Rate limits and spending caps (`[[limits]]`). A project may add limits, never remove
+    /// global ones.
+    pub limits: Vec<LimitRule>,
     /// Extra allowed hosts per secret name or provider (useful for staging/enterprise/demo endpoints)
     pub host_overrides: BTreeMap<String, Vec<String>>,
     #[serde(rename = "rules")]
@@ -368,6 +374,8 @@ impl Default for ParolePolicyConfig {
             discord: DiscordPolicy::default(),
             publish: PublishPolicy::default(),
             outbound: OutboundPolicy::default(),
+            model: ModelPolicy::default(),
+            limits: Vec::new(),
             host_overrides: BTreeMap::new(),
             custom_rules: Vec::new(),
             injection: InjectionPolicy::default(),
@@ -411,6 +419,15 @@ impl ParolePolicyConfig {
                         proj_cfg.alerts = global_cfg.alerts.clone();
                         proj_cfg.responses = global_cfg.responses.clone();
                         proj_cfg.taint = global_cfg.taint.clone();
+                        proj_cfg.model = global_cfg.model.clone();
+                        // Limits: a project may add its own, never drop or replace a global one.
+                        let mut limits = global_cfg.limits.clone();
+                        for l in &proj_cfg.limits {
+                            if !limits.iter().any(|g| g.name == l.name) {
+                                limits.push(l.clone());
+                            }
+                        }
+                        proj_cfg.limits = limits;
                         // Approval requirements: a project may add factors or raise a scope's
                         // severity, never remove or lower.
                         proj_cfg.approval = global_cfg.approval.merged_with_project(&proj_cfg.approval);
@@ -578,6 +595,95 @@ pub enum OutboundSecretMode {
     Log,
     /// No check.
     Off,
+}
+
+/// What to do when a request to an AI model API carries a real-looking secret Parole does
+/// not manage (a token the agent read from a file and put in its conversation).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelSecretMode {
+    /// Replace the value with a masked marker before it reaches the model (default).
+    Redact,
+    /// Refuse the request.
+    Block,
+    /// Send it unchanged and record a masked fingerprint.
+    Log,
+    /// No check.
+    Off,
+}
+
+/// `[model]` in the global `parole.toml`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModelPolicy {
+    /// `"redact"` (default), `"block"`, `"log"` or `"off"`.
+    pub secrets: ModelSecretMode,
+    /// More model endpoints, on top of the built-in Anthropic, OpenAI, ChatGPT/Codex, Gemini,
+    /// Vertex, OpenRouter, Mistral, Groq, xAI, DeepSeek, Together and Fireworks ones.
+    pub extra_endpoints: Vec<TaintRule>,
+}
+
+impl Default for ModelPolicy {
+    fn default() -> Self {
+        Self {
+            secrets: ModelSecretMode::Redact,
+            extra_endpoints: Vec::new(),
+        }
+    }
+}
+
+/// What happens when a limit would be exceeded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LimitAction {
+    /// Ask (Touch ID, or your phone): approve to go over (default).
+    #[default]
+    Touchid,
+    /// Refuse until the window frees up.
+    Block,
+}
+
+/// One `[[limits]]` entry: at most `max_requests` matching requests and/or at most
+/// `max_amount` (sum of the body's `amount`, smallest currency unit) per `window_secs`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LimitRule {
+    pub name: String,
+    #[serde(default = "any_host")]
+    pub host: String,
+    #[serde(default)]
+    pub methods: Vec<String>,
+    #[serde(default)]
+    pub path_regex: Option<String>,
+    #[serde(default)]
+    pub max_requests: Option<u64>,
+    /// Spending cap. A matching request whose amount can't be read counts as over the cap.
+    #[serde(default)]
+    pub max_amount: Option<u64>,
+    #[serde(default = "default_limit_window")]
+    pub window_secs: u64,
+    #[serde(default)]
+    pub action: LimitAction,
+}
+
+fn default_limit_window() -> u64 {
+    3600
+}
+
+impl LimitRule {
+    pub fn matches(&self, method: &str, host: &str, path: &str) -> bool {
+        if !host_matches_pattern(host, &self.host) {
+            return false;
+        }
+        if !self.methods.is_empty() && !self.methods.iter().any(|m| m.eq_ignore_ascii_case(method))
+        {
+            return false;
+        }
+        match &self.path_regex {
+            // A broken pattern must not silently switch the limit off: treat it as matching.
+            Some(re) => Regex::new(re).map(|r| r.is_match(path)).unwrap_or(true),
+            None => true,
+        }
+    }
 }
 
 /// `[outbound]` in `parole.toml`.
@@ -1753,7 +1859,8 @@ fn has_valid_postgrest_row_filter(query: &str) -> bool {
     })
 }
 
-fn extract_amount_cents(body: &[u8]) -> Option<u64> {
+/// Largest `amount` in a JSON or form body (Stripe style), in the API's smallest unit.
+pub fn extract_amount_cents(body: &[u8]) -> Option<u64> {
     if let Ok(json) = serde_json::from_slice::<serde_json::Value>(body) {
         if let Some(val) = json.get("amount") {
             if let Some(n) = val.as_u64() {

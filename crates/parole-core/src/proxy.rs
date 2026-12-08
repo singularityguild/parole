@@ -63,6 +63,8 @@ pub struct BrokerState {
     pub policy: RwLock<ParolePolicyConfig>,
     pub leases: LeaseManager,
     pub mutation_rate: MutationRateTracker,
+    /// `[[limits]]` counts (rate limits and spending caps), persisted in the vault directory.
+    pub limits: crate::limits::LimitTracker,
     pub touchid: TouchIdGate,
     pub audit: AuditLedger,
     pub event_tx: broadcast::Sender<WiretapEvent>,
@@ -228,6 +230,7 @@ impl BrokerState {
 
         let upstream_client = Client::builder(TokioExecutor::new()).build(https);
         let audit = AuditLedger::open(&parole_home)?;
+        let limits = crate::limits::LimitTracker::open(&parole_home);
         let agents = AgentRegistry::load(&parole_home);
         let (event_tx, _) = broadcast::channel(1024);
 
@@ -238,6 +241,7 @@ impl BrokerState {
             policy: RwLock::new(policy),
             leases: LeaseManager::new(),
             mutation_rate: MutationRateTracker::new(),
+            limits,
             touchid,
             audit,
             event_tx,
@@ -1214,6 +1218,131 @@ async fn process_l7_request(
     }
     all_secrets.extend(oauth_scrub);
 
+    // Step 0b: secrets in the agent's own conversation. A token the agent read from a file
+    // (~/.pgpass, .mcp.json, a keychain dump) and put in its context goes to the model provider
+    // with every later turn. Redact it before it leaves the machine. Phantoms and vaulted
+    // values are left alone, so the model still sees the fakes it works with.
+    let mut model_note: Option<String> = None;
+    {
+        let known: Vec<&str> = all_secrets
+            .iter()
+            .flat_map(|s| [s.phantom_token.as_str(), s.real_value.as_str()])
+            .collect();
+        let content_encoding = headers
+            .get(http::header::CONTENT_ENCODING)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.to_string());
+        if let Some(scan) = crate::outbound::scan_model_request(
+            &policy_snapshot.model,
+            &method,
+            &host,
+            &path_and_query,
+            content_encoding.as_deref(),
+            &body,
+            &known,
+        ) {
+            let clean_host = authority_host(&host).to_ascii_lowercase();
+            if let Some(enc) = &scan.undecodable {
+                model_note = Some(format!(
+                    "model request to {} not checked for secrets (content-encoding {})",
+                    clean_host, enc
+                ));
+            } else {
+                let what = crate::outbound::OutboundHit {
+                    mode: crate::policy::OutboundSecretMode::Log,
+                    endpoint: scan.endpoint,
+                    findings: scan.findings.clone(),
+                }
+                .describe();
+                match policy_snapshot.model.secrets {
+                    crate::policy::ModelSecretMode::Block => {
+                        let reason = format!(
+                            "Model secret guard ([model] secrets = \"block\"): request to {} ({}) contains what looks like a secret Parole does not manage: {}",
+                            scan.endpoint, clean_host, what
+                        );
+                        state.emit(WiretapEvent {
+                            timestamp: Utc::now(),
+                            verdict: EventVerdict::BlockedPolicy,
+                            method,
+                            host,
+                            path: path_only(&path_and_query),
+                            status_code: 403,
+                            latency_ms: started.elapsed().as_millis() as u64,
+                            secrets_used: vec![],
+                            sigv4_signed: false,
+                            response_scrubbed: false,
+                            reason: reason.clone(),
+                            lease_id: None,
+                            upstream_kx: None,
+                            agent: agent_name.clone(),
+                        });
+                        return json_error_response(
+                            StatusCode::FORBIDDEN,
+                            "parole_model_secret_blocked",
+                            &reason,
+                        );
+                    }
+                    crate::policy::ModelSecretMode::Redact => {
+                        if let Some(new_body) = scan.redacted_body {
+                            body = Bytes::from(new_body);
+                            headers.remove(http::header::CONTENT_ENCODING);
+                            headers.insert(
+                                http::header::CONTENT_LENGTH,
+                                http::HeaderValue::from(body.len()),
+                            );
+                            model_note = Some(format!("redacted before the model saw it: {}", what));
+                        }
+                    }
+                    _ => {
+                        model_note = Some(format!("secret sent to the model (logged): {}", what));
+                    }
+                }
+            }
+        }
+    }
+
+    // Phantoms in a request to a model API are the agent's own conversation (it ran `cat .env`),
+    // which contains phantoms by design and is worthless off their pinned host. Hide them from
+    // the exfiltration scan so the next turn isn't refused; the body sent is unchanged.
+    let model_body_original: Option<Bytes> = {
+        let clean = authority_host(&host).to_ascii_lowercase();
+        let p = path_only(&path_and_query);
+        let is_model = crate::outbound::model_endpoint(&method, &clean, &p).is_some()
+            || policy_snapshot.model.extra_endpoints.iter().any(|r| {
+                r.matches(&method, &clean, &crate::policy::normalize_http_path(&p))
+            });
+        if is_model && !body.is_empty() {
+            let mut masked = body.to_vec();
+            let mut changed = false;
+            for rec in secrets_snapshot.iter() {
+                let ph = rec.phantom_token.as_bytes();
+                if ph.len() < 8 {
+                    continue;
+                }
+                let mut i = 0;
+                while i + ph.len() <= masked.len() {
+                    if &masked[i..i + ph.len()] == ph {
+                        masked[i..i + ph.len()].fill(b'#');
+                        changed = true;
+                        i += ph.len();
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            if changed {
+                let original = body.clone();
+                body = Bytes::from(masked);
+                Some(original)
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+    let masked_body_sent = model_body_original.as_ref().map(|_| body.clone());
+
     // Step 1: Credential inspection, multi-encoding exfil scan, & SigV4 / Basic / Bearer injection
     let transform = match inspect_and_inject_request_with(
         &method,
@@ -1236,6 +1365,12 @@ async fn process_l7_request(
         }
     };
 
+    if let (Some(original), Some(masked)) = (model_body_original, masked_body_sent) {
+        // Put the conversation back unless the inspection rewrote the body itself.
+        if body == masked {
+            body = original;
+        }
+    }
     let (secrets_used, providers_used, sigv4_signed) = match transform {
         CredentialTransform::ExfiltrationBlocked {
             secret_name,
@@ -1481,6 +1616,51 @@ async fn process_l7_request(
             }
         }
     };
+    // Step 2c: rate limits and spending caps (`[[limits]]`).
+    let limit_now = Utc::now().timestamp();
+    let l7_verdict = if matches!(l7_verdict, PolicyVerdict::Deny { .. })
+        || policy_snapshot.limits.is_empty()
+    {
+        l7_verdict
+    } else {
+        let hits = state.limits.check(
+            &policy_snapshot.limits,
+            &method,
+            &host,
+            &path_and_query,
+            &body,
+            limit_now,
+        );
+        if hits.is_empty() {
+            l7_verdict
+        } else if let Some(h) = hits
+            .iter()
+            .find(|h| h.action == crate::policy::LimitAction::Block)
+        {
+            PolicyVerdict::Deny {
+                reason: format!("{} (action = \"block\")", h.describe),
+            }
+        } else {
+            let what = hits.iter().map(|h| h.describe.clone()).collect::<Vec<_>>().join("; ");
+            let scope = hits.iter().map(|h| h.scope.clone()).collect::<Vec<_>>().join("|");
+            match l7_verdict {
+                PolicyVerdict::RequireTouchId {
+                    scope_key,
+                    human_prompt,
+                    reason,
+                } => PolicyVerdict::RequireTouchId {
+                    scope_key: format!("{}|{}", scope_key, scope),
+                    human_prompt: format!("{}. Also: {}", human_prompt, what),
+                    reason: format!("{}; {}", reason, what),
+                },
+                _ => PolicyVerdict::RequireTouchId {
+                    scope_key: scope,
+                    human_prompt: format!("Go over a limit: {} ({} {})", what, method, authority_host(&host)),
+                    reason: what,
+                },
+            }
+        }
+    };
     // Taint: after untrusted content, risky calls need Touch ID even if a lease exists. The
     // taint epoch in the scope keeps leases from before the taint from applying.
     let pinned = is_pinned_host(&host, &all_secrets, &policy_snapshot.host_overrides);
@@ -1694,6 +1874,22 @@ async fn process_l7_request(
         Some(n) => format!("{} | {}", verdict_reason, n),
         None => verdict_reason,
     };
+
+    let verdict_reason = match model_note {
+        Some(n) => format!("{} | {}", verdict_reason, n),
+        None => verdict_reason,
+    };
+    // Everything that gets this far is forwarded: count it against its limits.
+    if !policy_snapshot.limits.is_empty() {
+        state.limits.record(
+            &policy_snapshot.limits,
+            &method,
+            &host,
+            &path_and_query,
+            &body,
+            limit_now,
+        );
+    }
 
     // Step 3: Forward upstream
     if targets_own_listener(&host, &ctx) {

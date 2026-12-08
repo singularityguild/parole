@@ -122,6 +122,8 @@ Read [THREAT_MODEL.md](THREAT_MODEL.md) before relying on `parole`. Every claim 
 - **Phantoms are tripwires:** a phantom sent to a host it is not pinned to is blocked *and* raises a high-severity `TRIPWIRE` event, a macOS notification and, if set, a JSON webhook (`[alerts] webhook_url`, no secret values in it). A phantom showing up in another host's response, or in a file `parole check` scans (outside `.env*` files), means the fake key leaked publicly: same alert. `parole tripwire test` fires a harmless one.
 - **Minted keys never reach the agent:** when a pinned API answers with a new credential (a GitHub installation or OAuth token, a Stripe restricted key or webhook secret, AWS STS session credentials, any `token`/`secret`/`api_key`/`access_key`/`password` field with a key-shaped value; JSON, form-encoded, XML or plain text), Parole vaults it as `<NAME>_MINTED_<id>`, pinned like the key that minted it, and hands the agent a fresh phantom that works through the proxy. `[responses] vault_minted_secrets = true` (default), `max_scan_bytes` caps the size.
 - **Allowed hosts are not blank cheques:** a host being allowed (or pinned for a key) does not make every action on it safe. `git push` to a github.com org outside `allowed_orgs` is denied (or, with `allowed_orgs` empty, needs Touch ID once per org); package publishes need Touch ID and the prompt names the package; Slack incoming webhooks and Discord webhooks need to be listed (`allowed_webhooks`), because the URL, not your key, decides where the message goes; Stripe webhook endpoints and payout destinations, GitHub Actions workflow files, Actions secrets and variables, deploy keys and collaborator changes need Touch ID.
+- **Secrets kept out of the model:** a real-looking secret Parole does not manage (a token the agent read from `~/.pgpass`, `.mcp.json` or a keychain dump) in a request to Anthropic, OpenAI, ChatGPT/Codex, Gemini, Vertex, OpenRouter, Mistral, Groq, xAI, DeepSeek, Together, Fireworks, Cerebras or Perplexity is replaced with `[parole: redacted <kind> <fingerprint>]` before it leaves the Mac (`[model] secrets = "redact"`, the default; `"block"` refuses the request, `"log"` only records it). Fake keys stay, so the agent keeps working, and a conversation that contains them is no longer refused as exfiltration. Bodies Parole can't decode (zstd, br) are sent unchecked and the event says so.
+- **Rate limits and spending caps:** `[[limits]]` counts matching requests and the sum of their `amount` over a sliding window (`window_secs`, default 1 hour). Going over asks for approval (`action = "touchid"`) or is refused (`"block"`). A matching request whose amount can't be read (a Stripe refund with no `amount` refunds the whole charge) counts as over the cap. Counts live in the vault directory, so restarting the agent or the daemon doesn't reset a daily cap. A project policy may add limits, never remove global ones.
 - **Outgoing-message check:** a message body sent to Slack, Discord, Teams, Telegram, SendGrid, Mailgun, Postmark, Resend, Gmail, Twilio or a GitHub issue/PR/comment/gist/release that contains a real-looking secret Parole does not manage (key shapes such as `ghp_`, `AKIA`, `sk_live_`, `xoxb-`, `npm_`, Terraform and Notion tokens; private-key PEM blocks; URLs and `.pgpass` lines with passwords) needs Touch ID (`[outbound] secrets = "touchid"`), is refused (`"block"`) or only logged (`"log"`). Prompts and logs show a masked fingerprint (`ghp_… (len 40, sha256 1a2b3c4d)`), never the value.
 - **Approval levels (beta):** every paused action is low, medium, high or critical. Each level can need the macOS prompt, a FIDO2 security key (YubiKey etc.), an authenticator-app code, or several (`[approval]` in `parole.toml`; `parole approval add-key`, `parole approval totp-setup`). The default is the macOS prompt everywhere. See [docs/approvals.md](docs/approvals.md).
 - **Agents never sit stuck on an approval:** if you don't answer within 10 seconds, the agent gets HTTP 423 with an approval id and is told to carry on with other work and retry. Approve when you're back and its retry goes through with no second prompt; refuse and it's told to report the step as refused. `parole approval pending` / `retry <id>`; for Claude Code, a Stop hook (`parole approval agent-check --hook stop`) keeps it from reporting "done" while an approval waits. See [docs/approvals.md](docs/approvals.md#when-youre-away-the-agent-keeps-working).
@@ -226,6 +228,20 @@ touchid = true # npm, PyPI, crates.io, RubyGems, NuGet publishes/yanks and Docke
 [outbound]
 secrets = "touchid" # "touchid" | "block" | "log" | "off": unmanaged secrets in Slack/Discord/Teams/email/GitHub comment bodies
 extra_endpoints = [] # e.g. [{ host = "chat.example.com", methods = ["POST"], path_regex = "^/api/messages" }]
+
+[model]
+secrets = "redact" # "redact" | "block" | "log" | "off": unmanaged secrets in requests to model APIs (global policy only)
+extra_endpoints = [] # e.g. [{ host = "llm.internal", methods = ["POST"], path_regex = "^/v1/chat" }]
+
+[[limits]]
+name = "stripe refunds"
+host = "api.stripe.com"
+methods = ["POST"]
+path_regex = "^/v1/refunds"
+max_requests = 20     # per window
+max_amount = 50000    # sum of `amount` per window, smallest currency unit ($500.00)
+window_secs = 86400   # default 3600
+action = "touchid"    # "touchid" (default): approve to go over | "block"
 
 [aws]
 allowed_s3_buckets = ["my-prod-bucket"]
