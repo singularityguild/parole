@@ -1,0 +1,31 @@
+# cargo-deny policy for parole. Run: cargo deny check   (brew install cargo-deny)
+# Goal: fail on known advisories, unknown registries/git sources and licences we have not reviewed.
+[graph]
+all-features = true
+
+[advisories]
+yanked = "deny"
+unmaintained = "workspace"   # flag unmaintained crates we depend on directly
+ignore = [
+    # Add "RUSTSEC-xxxx-xxxx" here only with a reason and a date to revisit.
+    # Triaged 2026-12-08, revisit when a fixed release exists:
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained; used widely for timestamps. Replace with a small in-house UTC type or `time` later." },
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek AVX-512 backend bug; we build for ARM Macs where that backend is not compiled. Needs an upstream release." },
+]
+
+[licenses]
+confidence-threshold = 0.9
+allow = [
+    "MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC",
+    "Unicode-3.0", "Unicode-DFS-2016", "Zlib", "CC0-1.0", "MPL-2.0", "OpenSSL", "BSL-1.0", "CDLA-Permissive-2.0",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

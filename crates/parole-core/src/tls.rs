@@ -7,6 +7,7 @@ use rcgen::{
     ExtendedKeyUsagePurpose, Ia5String, IsCa, KeyPair, KeyUsagePurpose, SanType,
     PKCS_ECDSA_P384_SHA384,
 };
+use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::ServerConfig;
 use std::fs;
@@ -48,8 +49,7 @@ impl MitmCertificateAuthority {
             let cert_obj = params
                 .self_signed(&kp)
                 .context("failed to reconstruct CA signer")?;
-            let mut reader = std::io::BufReader::new(cert_pem.as_bytes());
-            let der = rustls_pemfile::certs(&mut reader)
+            let der = CertificateDer::pem_slice_iter(cert_pem.as_bytes())
                 .next()
                 .ok_or_else(|| anyhow::anyhow!("no certificate found in ca.crt.pem"))?
                 .context("invalid PEM in ca.crt.pem")?;
@@ -121,9 +121,7 @@ impl MitmCertificateAuthority {
         let previous_fingerprint_sha384 = fs::read_to_string(&ca_cert_path)
             .ok()
             .and_then(|pem| {
-                let mut r = std::io::BufReader::new(pem.as_bytes());
-                let der = rustls_pemfile::certs(&mut r).next()?.ok();
-                der
+                CertificateDer::pem_slice_iter(pem.as_bytes()).next()?.ok()
             })
             .map(|der| crate::pqc::sha384_hex(der.as_ref()));
 
