@@ -493,6 +493,9 @@ impl GateInner {
                 Factor::Local if approval.approver == crate::remote_approver::ApproverKind::Remote => {
                     self.remote_prompt(approval, scope_key, action_summary, severity, &lasts).await
                 }
+                Factor::Local if approval.approver == crate::remote_approver::ApproverKind::Phone => {
+                    self.phone_prompt(approval, scope_key, action_summary, severity, &lasts).await
+                }
                 Factor::Local => self.local_prompt(action_summary, &lasts).await,
                 Factor::SecurityKey => self.security_key_prompt(action_summary, severity).await,
                 Factor::Totp => self.totp_prompt(action_summary, severity, &lasts).await,
@@ -546,6 +549,64 @@ impl GateInner {
             ra::RemoteOutcome::Denied => TouchIdOutcome::Denied,
             other => {
                 tracing::warn!("remote approver gave no usable answer: {:?}", other);
+                if cfg.fallback == ra::Fallback::Touchid {
+                    return self.local_prompt(action_summary, lasts).await;
+                }
+                match other {
+                    ra::RemoteOutcome::Expired => TouchIdOutcome::Denied,
+                    _ => TouchIdOutcome::Unavailable,
+                }
+            }
+        }
+    }
+
+    /// The `local` factor answered by the paired phone through the parole.sh relay. Only a
+    /// passkey assertion that this Mac verifies against the paired key approves. Fallback rules
+    /// are the remote approver's: Touch ID only after "no answer", and only if configured.
+    async fn phone_prompt(
+        &self,
+        approval: &ApprovalPolicy,
+        scope_key: &str,
+        action_summary: &str,
+        severity: approval::Severity,
+        lasts: &str,
+    ) -> TouchIdOutcome {
+        use crate::phone_approver as pa;
+        use crate::remote_approver as ra;
+        let cfg = &approval.phone;
+        let sink = self.audit_sink.lock().clone();
+        let emit = move |e: crate::events::WiretapEvent| {
+            if let Some(s) = &sink {
+                s(e);
+            }
+        };
+        let outcome = match self.backends.home.as_deref() {
+            None => ra::RemoteOutcome::Failed("phone approver has no Parole home".into()),
+            Some(home) => match (pa::load_pairing(home), ra::load_all_secrets(home)) {
+                (Ok(Some(mut pairing)), Ok(secrets)) => {
+                    let ask = pa::ask_for_scope(action_summary, scope_key, severity.as_str(), &secrets);
+                    let res =
+                        pa::request_approval(&pairing, self.remote_transport.as_ref(), &ask, cfg.timing(), &emit)
+                            .await;
+                    if let Some(n) = res.sign_count {
+                        if n != pairing.sign_count {
+                            pairing.sign_count = n;
+                            if let Err(e) = pa::save_pairing(home, &pairing) {
+                                tracing::warn!("could not record the passkey counter: {}", e);
+                            }
+                        }
+                    }
+                    res.outcome
+                }
+                (Ok(None), _) => ra::RemoteOutcome::Failed("no phone is paired (`parole approver pair`)".into()),
+                (Err(e), _) | (_, Err(e)) => ra::RemoteOutcome::Failed(e),
+            },
+        };
+        match outcome {
+            ra::RemoteOutcome::Approved { .. } => TouchIdOutcome::Approved,
+            ra::RemoteOutcome::Denied => TouchIdOutcome::Denied,
+            other => {
+                tracing::warn!("phone approver gave no usable answer: {:?}", other);
                 if cfg.fallback == ra::Fallback::Touchid {
                     return self.local_prompt(action_summary, lasts).await;
                 }

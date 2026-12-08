@@ -1,4 +1,5 @@
 mod approval_cmd;
+mod approver_cmd;
 mod ca_cmd;
 mod check_cmd;
 mod claude_mask;
@@ -435,6 +436,13 @@ enum Commands {
         action: approval_cmd::ApprovalAction,
     },
 
+    /// Approve from your phone: pair it (`parole approver pair`), test it, or unpair it. parole.sh
+    /// relays sealed messages and cannot read or answer them
+    Approver {
+        #[command(subcommand)]
+        action: approver_cmd::ApproverAction,
+    },
+
     /// Shorthand: `parole claude` -> `parole run -- claude`
     #[command(external_subcommand)]
     External(Vec<String>),
@@ -708,6 +716,7 @@ async fn main() -> Result<()> {
         Commands::Tripwire { action } => cmd_tripwire(&home, action).await,
         Commands::Taint { action } => cmd_taint(&home, action).await,
         Commands::Approval { action } => approval_cmd::cmd_approval(&home, action).await,
+        Commands::Approver { action } => approver_cmd::cmd_approver(&home, action).await,
         Commands::Mcp { no_sandbox, argv } => {
             mcp_runner::run_mcp_stdio_firewall(&home, no_sandbox, &argv).await
         }

@@ -271,6 +271,8 @@ pub struct ApprovalPolicy {
     pub approver: crate::remote_approver::ApproverKind,
     /// The remote approval service. Global policy only: a project file cannot redirect approvals.
     pub remote: crate::remote_approver::RemoteApproverConfig,
+    /// The paired phone (`approver = "phone"`). Global policy only.
+    pub phone: crate::phone_approver::PhoneApproverConfig,
 }
 
 pub const DEFAULT_APPROVAL_WAIT_SECS: u64 = 10;
@@ -288,6 +290,7 @@ impl Default for ApprovalPolicy {
             retry_window_secs: DEFAULT_RETRY_WINDOW_SECS,
             approver: Default::default(),
             remote: Default::default(),
+            phone: Default::default(),
         }
     }
 }
@@ -365,6 +368,7 @@ impl ApprovalPolicy {
             // Global only: where approvals go is the user's decision, never a project's.
             approver: self.approver,
             remote: self.remote.clone(),
+            phone: self.phone.clone(),
         }
     }
 

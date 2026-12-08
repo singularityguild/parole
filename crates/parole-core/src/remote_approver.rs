@@ -42,6 +42,9 @@ pub enum ApproverKind {
     Touchid,
     /// An HTTPS approval service (`[approval.remote]`).
     Remote,
+    /// Your phone, paired with `parole approver pair`, through the parole.sh relay. The Mac
+    /// verifies the phone's passkey assertion itself (`[approval.phone]`).
+    Phone,
 }
 
 /// What to do when the remote service cannot give an answer (unreachable, timeout, bad reply).
@@ -517,6 +520,12 @@ pub fn load_credential(home: &Path, name: &str) -> Result<(String, Vec<SecretRec
         .find(|s| s.name == name)
         .ok_or_else(|| format!("credential '{}' is not in the vault", name))?;
     Ok((rec.real_value.clone(), secrets))
+}
+
+/// Every vaulted secret, so text bound for an approver can be redacted. Fails closed.
+pub fn load_all_secrets(home: &Path) -> Result<Vec<SecretRecord>, String> {
+    let vault = crate::vault::VaultStore::open(home).map_err(|_| "vault is not readable".to_string())?;
+    vault.list_secrets().map_err(|_| "vault is not readable".to_string())
 }
 
 /// Builds the question for a gate prompt: the summary is cleaned, and every vaulted value is
