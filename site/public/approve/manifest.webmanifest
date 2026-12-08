@@ -1,0 +1,14 @@
+{
+  "name": "Parole approvals",
+  "short_name": "Parole",
+  "description": "Approve or deny what your coding agent wants to do, with Face ID or your fingerprint.",
+  "start_url": "/approve/",
+  "scope": "/approve/",
+  "display": "standalone",
+  "background_color": "#110d24",
+  "theme_color": "#1d164d",
+  "icons": [
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png", "purpose": "any" }
+  ]
+}

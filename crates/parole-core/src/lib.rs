@@ -11,6 +11,7 @@ pub mod limits;
 pub mod outbound;
 pub mod minted;
 pub mod policy;
+pub mod phone_approver;
 pub mod pq;
 pub mod pqc;
 pub mod proxy;
