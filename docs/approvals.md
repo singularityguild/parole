@@ -6,7 +6,7 @@ Every action Parole pauses has a **severity**, and you choose what an approval n
 The default is unchanged from earlier releases: every level uses the macOS prompt (Touch ID, then
 Apple Watch, then your login password).
 
-> **Remote approver.** `[approval] approver = "remote"` answers the `local` factor through an HTTPS approval service (for example a phone biometric) instead of the macOS prompt: [remote-approval-spec.md](remote-approval-spec.md).
+> **Remote approver.** `[approval] approver = "remote"` answers the `local` factor through an HTTPS approval service (for example a phone biometric) instead of the macOS prompt: [remote-approval-spec.md](remote-approval-spec.md). To use your own phone through parole.sh, with the passkey checked on your Mac, see [Approve from your phone](#approve-from-your-phone).
 
 ## Severities
 
@@ -123,6 +123,59 @@ it, and cannot change `wait_secs`.
   bigger refund or another repo asks again. Approving later is never broader than approving at
   once. Pending approvals do not survive a `paroled` restart; the agent's retry then just asks
   again.
+
+## Approve from your phone
+
+Away from your Mac? Pair your phone and approvals go there instead of the macOS prompt. You
+approve with a passkey (Face ID, fingerprint or the phone's PIN). parole.sh carries the messages
+but cannot read them or approve anything.
+
+```bash
+parole approver pair     # shows a QR code; open it on your phone and follow the page
+parole approver test     # sends a test approval to the phone
+parole approver status
+parole approver unpair   # back to the macOS prompt
+```
+
+`pair` asks for Touch ID first (it changes who approves), then waits up to 10 minutes for the
+phone. On the phone the page creates a passkey and, on the next tap, turns on notifications.
+**iPhone:** notifications only work from a Home Screen web app. Tap Share, *Add to Home Screen*,
+open Parole from there and paste the pairing code (the page has a button that copies it).
+
+When it is done, `pair` sets `approver = "phone"` in `~/.parole/parole.toml`:
+
+```toml
+[approval]
+approver = "phone"
+
+[approval.phone]          # optional
+timeout_secs = 300        # after that the action is blocked (at most 3600)
+poll_interval_secs = 2
+fallback = "none"         # "touchid": ask the Mac instead, only when NO answer arrived
+```
+
+It answers the `local` factor, like the remote approver. Security keys and authenticator codes
+you require are still asked on the Mac. Async approvals work the same: after `wait_secs` the
+agent gets its 423 and carries on, and your answer on the phone lets its retry through.
+
+How it works:
+
+1. `pair` makes a random 32-byte key K, a pairing id and a token. The link is
+   `https://parole.sh/approve/#<pairing id>.<K>`; browsers never send what follows `#`.
+2. The phone creates a passkey for `parole.sh` and sends its public key back **sealed with K**
+   (AES-256-GCM). The Mac stores the pairing sealed in its vault (`vault/phone_approver.enc`),
+   not in a config file and not as a secret an agent could use.
+3. Each request (action, details, risk, times) is sealed with K. parole.sh stores the ciphertext
+   and sends a push **with no content**: the notification only says "Parole needs your approval".
+4. The phone decrypts the request, shows it, and on Approve signs a challenge with the passkey.
+   The challenge is `SHA-256(request id ‖ SHA-256(request) ‖ 32 random bytes)`; the phone
+   recomputes it from what it decrypted, so it signs exactly what it shows.
+5. The Mac checks the signature itself against the paired public key, plus the challenge, the
+   origin (`https://parole.sh`), the relying party, that the phone verified you (Face ID,
+   fingerprint or PIN, not just a tap) and the signature counter. Anything else is a refusal.
+   Deny needs no passkey.
+
+Text sent to the phone has vaulted values removed first, as with the remote approver.
 
 ## Limits
 
