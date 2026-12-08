@@ -96,6 +96,10 @@ pub struct SandboxPolicy {
     /// macOS: let the agent read the user's keychains (denied by default; see
     /// `sandbox::keychain_rules`). Only honoured in the global policy.
     pub allow_keychain: bool,
+    /// macOS: let the agent read and write the clipboard (`pbpaste`, pasting images into an
+    /// agent). Denied by default: whatever you copied last (a password, a key) is otherwise
+    /// readable. Only honoured in the global policy.
+    pub allow_clipboard: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -442,6 +446,7 @@ impl ParolePolicyConfig {
                             protect_paths: protect,
                             allow_paths: global_cfg.sandbox.allow_paths.clone(),
                             allow_keychain: global_cfg.sandbox.allow_keychain,
+                            allow_clipboard: global_cfg.sandbox.allow_clipboard,
                         };
                         // Never allow a project policy to weaken a stricter global egress mode
                         // (e.g. set via `parole egress mode allowlist` or `Parole.app`) or unblock

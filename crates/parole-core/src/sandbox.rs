@@ -86,6 +86,53 @@ pub const HIDDEN_CREDENTIAL_PATHS: &[&str] = &[
     ".local/share/keyrings",
 ];
 
+/// Desktop apps and browsers that keep a logged-in session in plain files: a Slack `xoxc` token
+/// and its cookie, Discord tokens, Firefox's unencrypted cookie database, Copilot and Cursor
+/// sign-in tokens, MCP keys in Claude Desktop's config. With one of these the agent can act as
+/// you on that service through the proxy. Same rules as [`HIDDEN_CREDENTIAL_PATHS`] (`allow_paths`
+/// un-hides an entry). Chromium-family cookie and password databases are hidden by
+/// [`HIDDEN_APP_SESSION_PATTERNS`].
+pub const HIDDEN_APP_SESSION_PATHS: &[&str] = &[
+    "Library/Application Support/Slack",
+    "Library/Containers/com.tinyspeck.slackmacgap",
+    ".config/Slack",
+    "Library/Application Support/discord",
+    "Library/Application Support/discordcanary",
+    "Library/Application Support/discordptb",
+    ".config/discord",
+    "Library/Application Support/Firefox/Profiles",
+    ".mozilla/firefox",
+    "Library/Application Support/zen/Profiles",
+    "Library/Cookies",
+    ".config/github-copilot",
+    "Library/Application Support/Claude/claude_desktop_config.json",
+    "Library/Application Support/Telegram Desktop",
+    ".local/share/TelegramDesktop",
+];
+
+/// Files under these app folders (relative to home) whose name matches the pattern are hidden.
+/// macOS Seatbelt only (regular expressions); on Linux the whole entries above are hidden but
+/// these are not. `(folder, regex for the rest of the path)`; `allow_paths` naming the folder
+/// (`"~/Library/Application Support/Google/Chrome"`) un-hides it.
+pub const HIDDEN_APP_SESSION_PATTERNS: &[(&str, &str)] = &[
+    // Chromium family: cookies, saved passwords and autofill, in every profile.
+    ("Library/Application Support/Google/Chrome", r"/[^/]+/(Network/)?(Cookies|Login Data|Web Data)"),
+    ("Library/Application Support/Google/Chrome Beta", r"/[^/]+/(Network/)?(Cookies|Login Data|Web Data)"),
+    ("Library/Application Support/Google/Chrome Canary", r"/[^/]+/(Network/)?(Cookies|Login Data|Web Data)"),
+    ("Library/Application Support/Chromium", r"/[^/]+/(Network/)?(Cookies|Login Data|Web Data)"),
+    ("Library/Application Support/BraveSoftware/Brave-Browser", r"/[^/]+/(Network/)?(Cookies|Login Data|Web Data)"),
+    ("Library/Application Support/Microsoft Edge", r"/[^/]+/(Network/)?(Cookies|Login Data|Web Data)"),
+    ("Library/Application Support/Arc/User Data", r"/[^/]+/(Network/)?(Cookies|Login Data|Web Data)"),
+    ("Library/Application Support/Vivaldi", r"/[^/]+/(Network/)?(Cookies|Login Data|Web Data)"),
+    // VS Code family: sign-in tokens live in the global state database (Cursor keeps its access
+    // token there in plain text).
+    ("Library/Application Support/Code/User/globalStorage", r"/state\.vscdb"),
+    ("Library/Application Support/Code - Insiders/User/globalStorage", r"/state\.vscdb"),
+    ("Library/Application Support/Cursor/User/globalStorage", r"/state\.vscdb"),
+    ("Library/Application Support/Windsurf/User/globalStorage", r"/state\.vscdb"),
+    ("Library/Application Support/VSCodium/User/globalStorage", r"/state\.vscdb"),
+];
+
 /// Shell and REPL history files, hidden because they keep every `export KEY=…` the user ever
 /// typed. `$HISTFILE` at launch is hidden too (see [`SandboxExtras::from_environment`]).
 pub const HIDDEN_HISTORY_PATHS: &[&str] = &[
@@ -167,6 +214,12 @@ pub struct SandboxExtras {
     pub allow_paths: Vec<String>,
     /// More paths to hide (e.g. a custom `$HISTFILE`).
     pub extra_hidden: Vec<PathBuf>,
+    /// Parole's own executables and app ([`parole_install_paths`]): never writable, even with
+    /// `--allow-config-writes`.
+    pub parole_install: Vec<PathBuf>,
+    /// macOS: leave the clipboard reachable (`[sandbox] allow_clipboard`,
+    /// `parole run --allow-clipboard`). Denied by default.
+    pub allow_clipboard: bool,
 }
 
 impl SandboxExtras {
@@ -181,6 +234,7 @@ impl SandboxExtras {
     /// leaving protected files writable, un-hides hidden credential and history paths).
     pub fn with_policy(mut self, policy: &crate::policy::SandboxPolicy) -> Self {
         self.allow_keychain |= policy.allow_keychain;
+        self.allow_clipboard |= policy.allow_clipboard;
         for a in &policy.allow_paths {
             if !self.allow_paths.contains(a) {
                 self.allow_paths.push(a.clone());
@@ -209,7 +263,11 @@ impl SandboxExtras {
     /// [`HIDDEN_HISTORY_PATHS`] and `extra_hidden`, minus `allow_paths`.
     pub fn hidden_paths(&self) -> Vec<PathBuf> {
         let mut out = Vec::new();
-        for rel in HIDDEN_CREDENTIAL_PATHS.iter().chain(HIDDEN_HISTORY_PATHS.iter()) {
+        for rel in HIDDEN_CREDENTIAL_PATHS
+            .iter()
+            .chain(HIDDEN_HISTORY_PATHS.iter())
+            .chain(HIDDEN_APP_SESSION_PATHS.iter())
+        {
             if let Some(p) = self.resolve_rel(rel) {
                 if !self.is_unhidden(rel, &p) && !out.contains(&p) {
                     out.push(p);
@@ -223,6 +281,96 @@ impl SandboxExtras {
         }
         out
     }
+
+    /// Seatbelt regular expressions for [`HIDDEN_APP_SESSION_PATTERNS`], minus `allow_paths`.
+    pub fn hidden_patterns(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for (rel, rest) in HIDDEN_APP_SESSION_PATTERNS {
+            let Some(base) = self.resolve_rel(rel) else { continue };
+            if self.is_unhidden(rel, &base) {
+                continue;
+            }
+            for v in path_variants(&base) {
+                let re = format!("^{}{}", regex_escape(&v), rest);
+                if !out.contains(&re) {
+                    out.push(re);
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Escapes a literal path for a Seatbelt (POSIX extended) regular expression.
+fn regex_escape(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for c in s.chars() {
+        if "\\.^$|?*+()[]{}".contains(c) {
+            o.push('\\');
+        }
+        o.push(c);
+    }
+    o
+}
+
+/// Where Parole itself is installed: the running `parole`, `paroled` next to it, the same names
+/// in every `$PATH` directory (existing or not, so a planted copy earlier in `$PATH` is refused
+/// too), Homebrew's keg and the Mac app. The agent may not write any of them: a replaced
+/// `parole` would run with full vault access the next time you use it outside the sandbox.
+pub fn parole_install_paths() -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut push = |p: PathBuf| {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    };
+    // A cargo build directory is left writable (it is only protected if it is on `$PATH`), so
+    // an agent working on Parole's own source can still rebuild it.
+    let is_build_dir = |d: &Path| {
+        let s = d.to_string_lossy();
+        s.contains("/target/release") || s.contains("/target/debug")
+    };
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent().filter(|d| !is_build_dir(d)) {
+            push(dir.join("parole"));
+            push(dir.join("paroled"));
+        }
+        if let Ok(real) = std::fs::canonicalize(&exe) {
+            if let Some(dir) = real.parent().filter(|d| !is_build_dir(d)) {
+                push(dir.join("parole"));
+                push(dir.join("paroled"));
+            }
+            // An app bundle or Homebrew keg: protect the whole thing.
+            for anc in real.ancestors() {
+                let name = anc.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if name.ends_with(".app") {
+                    push(anc.to_path_buf());
+                    break;
+                }
+                if anc.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()) == Some("Cellar") {
+                    push(anc.to_path_buf());
+                    break;
+                }
+            }
+        }
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            if dir.is_absolute() {
+                push(dir.join("parole"));
+                push(dir.join("paroled"));
+            }
+        }
+    }
+    for app in ["/Applications/Parole.app"] {
+        push(PathBuf::from(app));
+    }
+    if let Some(h) = dirs::home_dir() {
+        push(h.join("Applications/Parole.app"));
+        push(h.join(".cargo/bin/parole"));
+        push(h.join(".cargo/bin/paroled"));
+    }
+    out
 }
 
 /// Seatbelt rules that keep the agent out of the user's keychains while TLS and code signing
@@ -267,6 +415,7 @@ impl SandboxExtras {
     pub fn from_environment() -> Self {
         let mut extras = SandboxExtras {
             user_home: dirs::home_dir(),
+            parole_install: parole_install_paths(),
             ..Default::default()
         };
         if let Ok(cwd) = std::env::current_dir() {
@@ -409,6 +558,32 @@ pub fn generate_macos_seatbelt_profile_with(
             sbpl_filters("subpath", &cred_paths)
         )
     };
+    let patterns = extras.hidden_patterns();
+    let creds = if patterns.is_empty() {
+        creds
+    } else {
+        let f = patterns
+            .iter()
+            .map(|r| format!("    (regex #\"{}\")", r.replace('"', "\\\"")))
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!(
+            "{creds};; Logged-in sessions of desktop apps and browsers (cookies, saved passwords, sign-in tokens)\n(deny file-read* file-write*\n{f})\n"
+        )
+    };
+    let install = if extras.parole_install.is_empty() {
+        String::new()
+    } else {
+        format!(
+            ";; Parole's own programs and app: a replaced `parole` would run with vault access outside the sandbox\n(deny file-write*\n{})\n",
+            sbpl_filters("subpath", &extras.parole_install)
+        )
+    };
+    let clipboard = if extras.allow_clipboard {
+        String::new()
+    } else {
+        ";; The clipboard (pbpaste, NSPasteboard): whatever you copied last, a password or a key\n(deny mach-lookup (global-name \"com.apple.pasteboard.1\"))\n".to_string()
+    };
     let keychain = if extras.allow_keychain {
         String::new()
     } else {
@@ -479,7 +654,7 @@ pub fn generate_macos_seatbelt_profile_with(
 (deny file-write*
 {deny_home_write})
 
-{read_only}{creds}{keychain}{schedulers}{socks}{protected}
+{read_only}{creds}{keychain}{schedulers}{socks}{protected}{install}{clipboard}
 ;; 3. Block AppleEvents / osascript automation escape (e.g. telling Terminal.app to run outside sandbox)
 (deny appleevent-send)
 (deny mach-lookup (global-name "com.apple.coreservices.appleevents"))
@@ -603,6 +778,7 @@ pub fn generate_linux_bwrap_args(
         .iter()
         .filter_map(|p| existing_canonical(p))
         .collect();
+    protected.extend(extras.parole_install.iter().filter_map(|p| existing_canonical(p)));
     protected.sort_by_key(|p| p.components().count());
     protected.dedup();
     for p in &protected {

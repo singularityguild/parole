@@ -260,6 +260,7 @@ protect_paths = ["deploy/hooks"]   # a project policy may add paths
 allow_paths = []                   # global policy only: protected paths to leave writable, e.g. [".vscode"],
                                    # and hidden credential files to leave readable, e.g. ["~/.npmrc"]
 allow_keychain = false             # global policy only: true lets agents read your keychains again
+allow_clipboard = false            # global policy only: true lets agents use the clipboard (pbpaste, pasting images into Claude Code)
 
 # The sections below are read from ~/.parole/parole.toml only.
 [rotation]

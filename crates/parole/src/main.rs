@@ -195,6 +195,12 @@ enum Commands {
         #[arg(long)]
         allow_keychain: bool,
 
+        /// macOS: let the agent use the clipboard (pbpaste/pbcopy, pasting images) for this
+        /// session. Denied by default; `[sandbox] allow_clipboard = true` in the global policy
+        /// turns the block off permanently.
+        #[arg(long)]
+        allow_clipboard: bool,
+
         #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
         argv: Vec<String>,
     },
@@ -693,6 +699,7 @@ async fn main() -> Result<()> {
             allow_localhost,
             allow_config_writes,
             allow_keychain,
+            allow_clipboard,
             argv,
         } => {
             cmd_run(
@@ -701,6 +708,7 @@ async fn main() -> Result<()> {
                 allow_localhost,
                 allow_config_writes,
                 allow_keychain,
+                allow_clipboard,
                 &argv,
             )
             .await
@@ -712,7 +720,7 @@ async fn main() -> Result<()> {
             mcp_runner::run_mcp_stdio_firewall(&home, no_sandbox, &argv).await
         }
         Commands::SandboxInit { .. } => unreachable!("handled before home resolution"),
-        Commands::External(argv) => cmd_run(&home, false, true, false, false, &argv).await,
+        Commands::External(argv) => cmd_run(&home, false, true, false, false, false, &argv).await,
         Commands::Watch => cmd_watch(&home).await,
         Commands::Audit { action } => cmd_audit(&home, action),
         Commands::License { action } => cmd_license(&home, action),
@@ -1515,6 +1523,7 @@ async fn cmd_run(
     allow_localhost: bool,
     allow_config_writes: bool,
     allow_keychain: bool,
+    allow_clipboard: bool,
     argv: &[String],
 ) -> Result<()> {
     if argv.is_empty() {
@@ -1555,6 +1564,7 @@ async fn cmd_run(
     let mut secrets = vault.list_secrets()?;
     let mut sandbox_policy = policy.sandbox.clone();
     sandbox_policy.allow_keychain |= allow_keychain;
+    sandbox_policy.allow_clipboard |= allow_clipboard;
     if cfg!(target_os = "macos") && !no_sandbox && !sandbox_policy.allow_keychain {
         if let Some(hint) = keychain_login_hint(argv, &secrets) {
             if offer_keychain_login_setup(home, &vault, argv).await? {
