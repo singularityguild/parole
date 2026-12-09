@@ -76,12 +76,12 @@ Docs: <https://modelcontextprotocol.io/registry/quickstart>, schema <https://sta
 
 ### What is listed
 
-`server.json` at the repo root: name `io.github.singularityguild/parole`, one `cargo` package (`registryBaseUrl` `https://crates.io`, identifier `parole`), stdio transport, argument `mcp-serve`, plus `repository` (GitHub id `1482061040`) and two `icons` served from parole.sh. `mcp-publisher validate server.json` passes against the live registry (mcp-publisher 1.8.23).
+`server.json` at the repo root: name `sh.parole/parole`, one `cargo` package (`registryBaseUrl` `https://crates.io`, identifier `parole`), stdio transport, argument `mcp-serve`, plus `repository` (GitHub id `1482061040`) and two `icons` served from parole.sh. `mcp-publisher validate server.json` passes against the live registry (mcp-publisher 1.8.23).
 
 ### What the registry needs
 
-- Namespace: `io.github.singularityguild/*` needs `mcp-publisher login github` as `singularityguild`.
-- The package version must exist on crates.io (no ranges, no `latest`), and that version's README on crates.io must show the line `mcp-name: io.github.singularityguild/parole` **as visible text** (crates.io strips HTML comments). The repo README has it on line 5 and the published 0.2.0 README already shows it. Keep that line.
+- Namespace: `sh.parole/*` is proved by a DNS TXT record on parole.sh (`mcp-publisher login dns --domain parole.sh`; the Ed25519 key is in the release Mac's keychain).
+- The package version must exist on crates.io (no ranges, no `latest`), and that version's README on crates.io must show the line `mcp-name: sh.parole/parole` **as visible text** (crates.io strips HTML comments). The repo README has it on line 5 and the published 0.2.0 README already shows it. Keep that line.
 - The registry hosts metadata only; the install must be public (crates.io is). It does not require a public GitHub repo, but the listing's repository link 404s while the repo is private, so publish after the repo goes public.
 - Each publish is a new version; `server.json`'s `version` and `packages[0].version` should both match the crate.
 
@@ -94,9 +94,9 @@ cd ~/code/singularityguild/parole
 brew install mcp-publisher
 # set both "version" fields in server.json to 0.3.0
 mcp-publisher validate server.json
-mcp-publisher login github
+mcp-publisher login dns --domain parole.sh   # key from MCP_PRIVATE_KEY
 mcp-publisher publish server.json
-curl -s "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.singularityguild/parole"
+curl -s "https://registry.modelcontextprotocol.io/v0.1/servers?search=sh.parole/parole"
 ```
 
 To list 0.2.0 before launch instead, run the last four commands with `server.json` as it is now.
