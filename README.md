@@ -2,7 +2,7 @@
 
 > **Stop handing agents your `.env`. Put them on `parole`.**
 
-mcp-name: io.github.singularityguild/parole
+mcp-name: sh.parole/parole
 
 `parole` is a local secret broker, same-site misuse firewall, AWS SigV4 signing oracle, MCP `stdio` guardrail, and macOS Touch ID gate for coding agents (Claude Code, Codex, Antigravity, OpenCode, Grok Build and custom scripts).
 
@@ -23,7 +23,9 @@ Tools like Docker Sandboxes, Infisical Agent Vault, and `phantom-secrets` swap p
 ## Quickstart
 
 ```bash
-# Install from crates.io or source
+# Install with Homebrew, crates.io or from source
+brew install --formula singularityguild/tap/parole
+# or:
 cargo install parole
 # or from repo:
 cargo install --path crates/parole

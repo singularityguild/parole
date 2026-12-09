@@ -1,6 +1,6 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.singularityguild/parole",
+  "name": "sh.parole/parole",
   "title": "Parole",
   "description": "Keeps real API keys away from AI agents: key status, leak scans, quantum exposure. Never shows keys.",
   "websiteUrl": "https://parole.sh",
