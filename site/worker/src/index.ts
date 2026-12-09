@@ -54,7 +54,7 @@ export default {
     }
 
     // Works at domain root (`https://parole.sh/api/checkout`) OR mounted under a subpath
-    // (`https://example.com/parole/api/checkout` or `https://parole.example.org/api/checkout`).
+    // (for example `https://example.com/parole/api/checkout`).
     if (url.pathname.endsWith("/api/sales") && request.method === "GET") {
       return jsonResp({ open: env.SALES_PAUSED !== "true" });
     }

@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const pwDir = process.env.PLAYWRIGHT_DIR || join(process.env.HOME, "code/singularityguild/example.com/checks");
+const pwDir = process.env.PLAYWRIGHT_DIR || join(process.env.HOME, "playwright");
 const { chromium } = createRequire(join(pwDir, "package.json"))("playwright");
 const OUT = process.env.OUT || join(process.env.HOME, "data/parole/launch-video");
 const FPS = 30, DUR = 66;
