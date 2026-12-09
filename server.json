@@ -7,27 +7,31 @@
   "repository": {
     "url": "https://github.com/singularityguild/parole",
     "source": "github",
-    "id": "1482061040"
+    "id": "1490465942"
   },
   "icons": [
     {
       "src": "https://parole.sh/favicon.svg",
       "mimeType": "image/svg+xml",
-      "sizes": ["any"]
+      "sizes": [
+        "any"
+      ]
     },
     {
       "src": "https://parole.sh/icon-512.png",
       "mimeType": "image/png",
-      "sizes": ["512x512"]
+      "sizes": [
+        "512x512"
+      ]
     }
   ],
-  "version": "0.2.0",
+  "version": "0.3.0",
   "packages": [
     {
       "registryType": "cargo",
       "registryBaseUrl": "https://crates.io",
       "identifier": "parole",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "transport": {
         "type": "stdio"
       },
