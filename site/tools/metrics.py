@@ -7,6 +7,8 @@ Parole itself sends nothing anywhere. This script reads what already exists arou
   - crates.io download counts for `parole` and `parole-core`
   - GitHub stars, forks, watchers and the 14-day traffic API (views, clones, referrers)
   - whether the MCP Registry lists the server
+  - downloads per crates.io version, and the state of each listing PR (awesome-lists, directories)
+  - unique clones of parole-plugin: adding the plugin marketplace clones it, so this approximates installs
 
 It writes <out>/YYYY-MM-DD.json (a snapshot, so GitHub's 14-day traffic is kept for good) and
 <out>/latest.md (a short digest with 1-day and 7-day changes).
@@ -63,6 +65,8 @@ def crates():
         try:
             d = get(f"https://crates.io/api/v1/crates/{c}")["crate"]
             out[c] = {"downloads": d["downloads"], "recent_90d": d.get("recent_downloads"), "version": d["max_version"]}
+            vs = get(f"https://crates.io/api/v1/crates/{c}/versions")["versions"]
+            out[c]["by_version"] = {v["num"]: v["downloads"] for v in vs}
         except Exception as e:  # noqa: BLE001
             out[c] = {"error": str(e)}
     return out
@@ -85,6 +89,26 @@ def github():
             out[r] = info
         except Exception as e:  # noqa: BLE001
             out[r] = {"error": str(e)}
+    return out
+
+
+LISTING_PRS = [  # owner/repo#number for every listing PR we open; add new ones here
+    "ottosulin/awesome-ai-security#853",
+    "jaywcjlove/awesome-mac#5727",
+]
+
+
+def listing_prs():
+    tok = os.environ.get("GITHUB_TOKEN")
+    h = {"Accept": "application/vnd.github+json", **({"Authorization": f"Bearer {tok}"} if tok else {})}
+    out = {}
+    for ref in LISTING_PRS:
+        repo, num = ref.split("#")
+        try:
+            d = get(f"https://api.github.com/repos/{repo}/pulls/{num}", h)
+            out[ref] = "merged" if d.get("merged_at") else d["state"]
+        except Exception as e:  # noqa: BLE001
+            out[ref] = f"error: {e}"
     return out
 
 
@@ -162,6 +186,18 @@ def digest(snap, prev, week):
     gref = pick(snap, "github", "parole", "referrers") or []
     if gref:
         lines += ["", "GitHub referrers (14 days): " + ", ".join(f"{x['referrer']} {x['count']}" for x in gref[:8])]
+    for c in CRATES:
+        bv = pick(snap, "crates", c, "by_version") or {}
+        if bv:
+            lines.append(f"`{c}` downloads by version: " + ", ".join(f"{k} {v}" for k, v in sorted(bv.items(), key=lambda kv: [int(x) for x in kv[0].split('.') if x.isdigit()], reverse=True)))
+    pc = ((pick(snap, "github", "parole-plugin", "clones") or {}))
+    end = today - dt.timedelta(days=1)
+    week = [v for d, v in pc.items() if (end - dt.timedelta(days=6)).isoformat() <= d <= end.isoformat()]
+    if week:
+        lines.append(f"Plugin installs (approx., unique clones of parole-plugin, 7 days): {sum(x['uniques'] for x in week)}")
+    prs = snap.get("listing_prs") or {}
+    if prs:
+        lines += ["", "Listing PRs: " + ", ".join(f"{k} {v}" for k, v in prs.items())]
     lines += ["", f"MCP Registry lists `{MCP_NAME}`: {'yes' if pick(snap, 'mcp_registry', 'listed') else 'no'}"]
     return "\n".join(lines) + "\n"
 
@@ -170,7 +206,7 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     today = dt.date.today()
     snap = {"date": today.isoformat(), "taken_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-            "site": site_counts(), "crates": crates(), "github": github(), "mcp_registry": mcp_registry()}
+            "site": site_counts(), "crates": crates(), "github": github(), "mcp_registry": mcp_registry(), "listing_prs": listing_prs()}
     (OUT / f"{today.isoformat()}.json").write_text(json.dumps(snap, indent=1, sort_keys=True))
     text = digest(snap, load(today - dt.timedelta(days=1)), load(today - dt.timedelta(days=7)))
     (OUT / "latest.md").write_text(text)
