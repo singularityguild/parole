@@ -25,13 +25,13 @@
       ]
     }
   ],
-  "version": "0.3.0",
+  "version": "0.4.0",
   "packages": [
     {
       "registryType": "cargo",
       "registryBaseUrl": "https://crates.io",
       "identifier": "parole",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "transport": {
         "type": "stdio"
       },
