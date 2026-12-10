@@ -4,12 +4,34 @@
   "title": "Parole",
   "description": "Keeps real API keys away from AI agents: key status, leak scans, quantum exposure. Never shows keys.",
   "websiteUrl": "https://parole.sh",
-  "version": "0.2.0",
+  "repository": {
+    "url": "https://github.com/singularityguild/parole",
+    "source": "github",
+    "id": "1490567240"
+  },
+  "icons": [
+    {
+      "src": "https://parole.sh/favicon.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": [
+        "any"
+      ]
+    },
+    {
+      "src": "https://parole.sh/icon-512.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "512x512"
+      ]
+    }
+  ],
+  "version": "0.4.0",
   "packages": [
     {
       "registryType": "cargo",
+      "registryBaseUrl": "https://crates.io",
       "identifier": "parole",
-      "version": "0.2.0",
+      "version": "0.4.0",
       "transport": {
         "type": "stdio"
       },

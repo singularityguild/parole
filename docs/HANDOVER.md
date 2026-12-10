@@ -148,4 +148,5 @@ Any future agent extending `parole` should understand these boundaries:
 7. **Stripe live mode** on the `parole-site` Worker: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `PAROLE_VENDOR_PRIVATE_KEY_1`/`_2` (the vendor key from `~/.parole-vendor-mldsa87.secret.json`, split in two: over Cloudflare's 5.1 kB secret limit), webhook `https://parole.sh/api/webhook/stripe` for `checkout.session.completed`. One test purchase in Stripe test mode first.
 8. **Open sales:** `SALES_PAUSED = "false"` in `site/worker/wrangler.toml`, deploy.
 9. **Repo public** (the maintainer's decision) and Homebrew: point `packaging/homebrew/parole.rb` at the release tag and fill in its `sha256` once the archive is public.
-10. **Launch posts:** re-run the quantum index first (`docs/launch/quantum-index.md`); expect comparisons with OneCLI, Infisical Agent Proxy and Claude Code mask mode.
+10. **Directory listings:** Claude plugin directory (`integrations/claude-plugin/`, submit from `singularityguild/parole-plugin`) and the MCP Registry (`server.json`, after `cargo publish`). Steps and commands: `docs/launch/directory-submission.md`.
+11. **Launch posts:** re-run the quantum index first (`docs/launch/quantum-index.md`); expect comparisons with OneCLI, Infisical Agent Proxy and Claude Code mask mode.
